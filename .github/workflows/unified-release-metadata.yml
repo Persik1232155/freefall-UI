@@ -1,0 +1,61 @@
+name: Organize unified desktop release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/unified-release-metadata.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  organize:
+    if: github.repository == 'Persik1232155/freefall-UI' && github.event.head_commit.message == 'Organize Freefall Desktop v0.5.7 release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Verify the original release and organize the platform sections
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/desktop-v0.5.7" --jq .object.sha)" = 5a85eaa3e09afbc9f617e42817ce7df893df932b
+          gh api "repos/$GITHUB_REPOSITORY/releases/497000951" > "$RUNNER_TEMP/release.json"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          release = json.loads(Path(os.environ['RUNNER_TEMP'], 'release.json').read_text())
+          assert release['id'] == 497000951 and release['tag_name'] == 'desktop-v0.5.7' and not release['draft']
+          expected = {
+              'Freefall-Desktop-0.5.7-linux-x86_64.AppImage': (84326904, 'sha256:b2ca70feb6caff02ba4bb32930db70af3b4ae16ea683da9079e71db242954a2d'),
+              'freefall-desktop-bin-0.5.7-1-x86_64.pkg.tar.zst': (82504423, 'sha256:7a9ecbec9b5a5396ff3ac3613b04697a2f7e2d2a6e5e615d3d6ae8368ce91d44'),
+              'SHA256SUMS-desktop-0.5.7.txt': (225, 'sha256:a5c10e42a86393897509665cfee6aadfb826d7d09dda15540ccecdfcf506e4cf'),
+          }
+          assert {a['name']: (a['size'], a['digest']) for a in release['assets']} == expected
+          assert all(a['state'] == 'uploaded' for a in release['assets'])
+          body = """Freefall Desktop 0.5.7 refines the optional GSAP typing animation: letters stay closer to the text baseline during fast typing, with subtle velocity-based vertical motion blur and continuous alignment across spaces and wrapping. The desktop also supports automatically discovering configured OpenCode model profiles, an explicit unlimited task timer, ten offline languages, and four light/dark color palettes. The original engine's consent, stop and other safety limits remain in place.
+
+          ## Platform builds
+
+          - **Linux x86-64 — available.** AppImage and Arch/CachyOS package. The launcher checks required libraries and offers supported dependency installation. Requires glibc 2.39 or newer, GTK 3, WebKitGTK 4.1, PipeWire and a compatible desktop. Native tests, UI tests and extracted package checks passed.
+          - **Windows x64 — in progress.** The 0.5.7 port and verified installers will be added to this release when ready. Older preview installers are not included.
+          - **macOS — in progress.** The 0.5.7 native port and package have not yet passed build verification; no macOS installer is currently attached.
+
+          ## Verification
+
+          Linux packages: `SHA256SUMS-desktop-0.5.7.txt`. Linux source commit: `5a85eaa3e09afbc9f617e42817ce7df893df932b`. Native and mock UI tests passed; no live screen capture, model requests or interactive desktop sessions were exercised. Shell additions use MITNC-1.0; upstream MIT and third-party notices remain intact.
+          """
+          Path(os.environ['RUNNER_TEMP'], 'update.json').write_text(json.dumps({'name': 'Freefall Desktop 0.5.7', 'body': body}))
+          PY
+          gh api "repos/$GITHUB_REPOSITORY/releases/497000951" -X PATCH --input "$RUNNER_TEMP/update.json" > "$RUNNER_TEMP/updated.json"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          release = json.loads(Path(os.environ['RUNNER_TEMP'], 'updated.json').read_text())
+          assert release['id'] == 497000951 and release['tag_name'] == 'desktop-v0.5.7' and not release['draft']
+          assert release['name'] == 'Freefall Desktop 0.5.7'
+          assert len(release['assets']) == 3
+          print(release['html_url'])
+          PY
