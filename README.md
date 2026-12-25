@@ -12,7 +12,7 @@ Freefall Desktop adds a native graphical shell to the original Freefall engine. 
 
 | Platform | Status |
 | --- | --- |
-| Linux x86-64 | Desktop 0.5.5: Arch/CachyOS package and AppImage (see Releases for published assets) |
+| Linux x86-64 | Desktop 0.5.6: Arch/CachyOS package and AppImage (see Releases for published assets) |
 | Windows x64 | Desktop port pending; [original upstream Windows installer](https://github.com/walidboulanouar/freefall/releases/tag/v0.3.1) is separate |
 | macOS Apple Silicon | Desktop port pending; [original upstream macOS installer](https://github.com/walidboulanouar/freefall/releases/tag/v0.3.1) is separate |
 
@@ -23,7 +23,7 @@ The installed app appears as Freefall Desktop. Startup failures produce a privat
 - Preview, Guide, and named-application Background tasks; explicit start and screen consent.
 - Model-provider settings, model catalogue, automatic searchable OpenCode inventory and optional local configuration watch.
 - Ten offline interface languages with a persistent language selector; original engine disclosures and user data remain untouched.
-- Auto-growing task composer with optional per-character GSAP rise animation without blur, disabled by default.
+- Auto-growing task composer with optional per-character GSAP rise animation with subtle vertical motion blur, disabled by default.
 - A true no-time-limit task option; the user can stop it and all other original safety/model limits remain.
 - Saved tasks with labels and pins, manual task queue, session history and local workspace import/export.
 - Global shortcut on supported Linux sessions, visible Stop and separate activity panel.

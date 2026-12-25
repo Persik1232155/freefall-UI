@@ -1,4 +1,4 @@
-# Freefall Desktop 0.5.5
+# Freefall Desktop 0.5.6
 
 A Tauri 2 shell for Freefall v0.3.1 with a narrow task timer-only modification on Linux x86-64.
 

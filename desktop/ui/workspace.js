@@ -1,6 +1,6 @@
 'use strict';
 const WORKSPACE_KEYS={tasks:'freefall.savedTasks',profiles:'freefall.modelProfiles',history:'freefall.taskHistory'};
-const APP_VERSION='0.5.5';
+const APP_VERSION='0.5.6';
 function readLocal(key){try{const data=JSON.parse(localStorage.getItem(key)||'[]');return Array.isArray(data)?data:[]}catch{return []}}
 function putLocal(key,items){try{localStorage.setItem(key,JSON.stringify(items));return true}catch{return false}}
 function localId(){return globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)}

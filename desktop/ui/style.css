@@ -276,6 +276,7 @@ button,.new-button,.nav button,.quiet,.icon-button,.primary,.secondary,.badge,.p
 .composer-measure{visibility:hidden;overflow:hidden;pointer-events:none;user-select:none}
 .typing-mark{position:absolute;pointer-events:none;user-select:none;z-index:1;color:inherit;font:15px/1.5 var(--body);white-space:pre}
 .typing-mark::before{content:'';position:absolute;inset:0;background:var(--surface)}
+.typing-filter{position:absolute;width:0;height:0;pointer-events:none;overflow:hidden}
 .typing-glyph{display:block;position:absolute;top:0;left:0;font:inherit;white-space:inherit;pointer-events:none}
 @media(prefers-reduced-motion:reduce){.typing-mark{display:none!important}}
 
