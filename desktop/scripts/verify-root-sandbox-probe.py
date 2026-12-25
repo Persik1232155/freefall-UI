@@ -1,0 +1,18 @@
+import os,pathlib
+assert os.geteuid()!=0 and os.getegid()!=0
+status=dict(line.split(':',1) for line in pathlib.Path('/proc/self/status').read_text().splitlines() if ':' in line)
+assert all(int(status[k].strip(),16)==0 for k in ('CapInh','CapPrm','CapEff','CapBnd','CapAmb'))
+assert status['NoNewPrivs'].strip()=='1'
+assert {l.split(':',1)[0].strip() for l in pathlib.Path('/proc/net/dev').read_text().splitlines()[2:] if ':' in l}=={'lo'}
+assert all(l.split()[0]=='lo' for l in pathlib.Path('/proc/net/route').read_text().splitlines()[1:] if l.strip())
+mounts={}
+for row in pathlib.Path('/proc/self/mountinfo').read_text().splitlines():
+    p=row.split()
+    mounts[p[4]]=set(p[5].split(','))
+assert all('ro' in mounts[p] for p in ('/','/usr','/proc'))
+assert all('rw' in mounts[p] for p in ('/workspace','/home/qa','/tmp'))
+assert not pathlib.Path('/home/runner').exists() and not pathlib.Path('/root').exists()
+assert not os.access('/usr',os.W_OK) and not os.access('/',os.W_OK)
+assert os.getcwd()=='/workspace' and not list(pathlib.Path('.').iterdir())
+os.mkdir('confined-probe',0o700)
+print('PASS: actual root-provisioned disposable target runs nonroot with zero capabilities/no-new-privs, isolated PID/proc, read-only root/usr and writable synthetic workspace/home, loopback only',flush=True)

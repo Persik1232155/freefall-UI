@@ -1,0 +1,31 @@
+name: Verify root-provisioned disposable folder sandbox (no release)
+on:
+  push:
+    branches:
+      - verify-native-folder-sandbox-058
+    paths:
+      - '.github/workflows/verify-root-folder-sandbox-058.yml'
+      - 'desktop/scripts/verify-root-*'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  confined-root:
+    if: github.repository == 'Persik1232155/freefall-UI' && github.ref == 'refs/heads/verify-native-folder-sandbox-058'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install ordinary CI GTK and namespace fixture prerequisites
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends util-linux xvfb xauth dbus-x11 iproute2 xdotool imagemagick tesseract-ocr tesseract-ocr-eng x11-utils python3-gi gir1.2-gtk-3.0 at-spi2-core
+      - name: Actual disposable root-provisioned mount/PID/network sandbox, drop all privileges, scoped GTK proof
+        shell: bash
+        run: |
+          set -euo pipefail
+          timeout 160 sudo unshare --mount --pid --net --fork --mount-proc bash "$PWD/desktop/scripts/verify-root-folder-sandbox.sh" "$(id -u)" "$(id -g)" "$(id -un)" "$RUNNER_TEMP" "$PWD/desktop/scripts"
