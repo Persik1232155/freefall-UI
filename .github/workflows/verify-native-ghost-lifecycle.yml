@@ -6,6 +6,8 @@ on:
     paths:
       - '.github/workflows/verify-native-ghost-lifecycle.yml'
       - 'desktop/src-tauri/src/**'
+      - 'desktop/scripts/test-ghost-native-paint.py'
+      - 'desktop/scripts/verify_ghost_overlay.py'
   workflow_dispatch:
 permissions:
   contents: read
