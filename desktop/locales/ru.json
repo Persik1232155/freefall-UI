@@ -629,7 +629,8 @@
   "No OpenCode models found. Enable the installed OpenCode model list or check your OpenCode configuration.": "Модели OpenCode не найдены. Включите синхронизацию с установленным OpenCode или проверьте его настройки.",
   "Only saved configuration or public catalog metadata is available. Enable the installed OpenCode model list to see connected models.": "Доступны только сохранённые настройки или общедоступный каталог. Включите синхронизацию с установленным OpenCode, чтобы увидеть подключённые модели.",
   "The selected OpenCode model changed. Refresh the model catalog.": "Выбранная модель OpenCode изменилась. Обновите каталог моделей.",
+  "Only explicitly configured models are available. Enable the installed OpenCode model list to see connected models.": "Доступны только явно настроенные модели. Включите синхронизацию с установленным OpenCode, чтобы увидеть подключённые модели.",
   "Windows scans OpenCode configuration, cached catalogs and a running local server automatically. Installed CLI sync is unavailable.": "В Windows Freefall автоматически проверяет конфигурацию OpenCode, кэш каталогов и запущенный локальный сервер. Синхронизация через установленную CLI недоступна.",
   "OpenCode's local server requires sign-in.": "Локальный сервер OpenCode требует входа в аккаунт.",
-  "Only saved configuration or public catalog metadata is available.": "Доступны только сохранённая конфигурация или данные публичного каталога."
+  "Only explicitly configured models are available.": "Доступны только явно настроенные модели."
 }

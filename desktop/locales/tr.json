@@ -629,7 +629,8 @@
   "No OpenCode models found. Enable the installed OpenCode model list or check your OpenCode configuration.": "OpenCode modeli bulunamadı. Yüklü uygulamanın model listesini etkinleştir veya yapılandırmayı kontrol et.",
   "Only saved configuration or public catalog metadata is available. Enable the installed OpenCode model list to see connected models.": "Yalnızca kayıtlı yapılandırma veya genel katalog bilgileri var. Bağlı modelleri görmek için yüklü uygulamanın listesini etkinleştir.",
   "The selected OpenCode model changed. Refresh the model catalog.": "Seçilen OpenCode modeli değişti. Kataloğu yenile.",
+  "Only explicitly configured models are available. Enable the installed OpenCode model list to see connected models.": "Yalnızca açıkça yapılandırılan modeller kullanılabilir. Bağlı modelleri görmek için kurulu OpenCode ile eşitlemeyi etkinleştirin.",
   "Windows scans OpenCode configuration, cached catalogs and a running local server automatically. Installed CLI sync is unavailable.": "Windows’ta Freefall, OpenCode yapılandırmasını, önbellekteki katalogları ve çalışan yerel sunucuyu otomatik olarak tarar. Kurulu CLI üzerinden eşitleme kullanılamıyor.",
   "OpenCode's local server requires sign-in.": "Yerel OpenCode sunucusu oturum açmayı gerektiriyor.",
-  "Only saved configuration or public catalog metadata is available.": "Yalnızca kayıtlı yapılandırma veya herkese açık katalog meta verileri mevcut."
+  "Only explicitly configured models are available.": "Yalnızca açıkça yapılandırılmış modeller kullanılabilir."
 }

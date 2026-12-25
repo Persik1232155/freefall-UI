@@ -629,7 +629,8 @@
   "No OpenCode models found. Enable the installed OpenCode model list or check your OpenCode configuration.": "No OpenCode models found. Enable the installed OpenCode model list or check your OpenCode configuration.",
   "Only saved configuration or public catalog metadata is available. Enable the installed OpenCode model list to see connected models.": "Only saved configuration or public catalog metadata is available. Enable the installed OpenCode model list to see connected models.",
   "The selected OpenCode model changed. Refresh the model catalog.": "The selected OpenCode model changed. Refresh the model catalog.",
+  "Only explicitly configured models are available. Enable the installed OpenCode model list to see connected models.": "Only explicitly configured models are available. Enable the installed OpenCode model list to see connected models.",
   "Windows scans OpenCode configuration, cached catalogs and a running local server automatically. Installed CLI sync is unavailable.": "Windows scans OpenCode configuration, cached catalogs and a running local server automatically. Installed CLI sync is unavailable.",
   "OpenCode's local server requires sign-in.": "OpenCode's local server requires sign-in.",
-  "Only saved configuration or public catalog metadata is available.": "Only saved configuration or public catalog metadata is available."
+  "Only explicitly configured models are available.": "Only explicitly configured models are available."
 }

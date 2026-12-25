@@ -163,7 +163,7 @@ fn v1_catalog(data:&Value)->Result<Catalog,String>{
     let connected:HashSet<_>=data.get("connected").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).collect();
     let mut c=Catalog{source:"Running OpenCode server".into(),..Default::default()};
     for provider in all{if let (Some(id),Some(models))=(provider.get("id").and_then(Value::as_str),provider.get("models").and_then(Value::as_object)){
-        for(model,value)in models{add_catalog_model(&mut c,id,model,Some(provider),Some(value),connected.contains(id));}
+        if connected.contains(id){for(model,value)in models{add_catalog_model(&mut c,id,model,Some(provider),Some(value),true);}}
     }}
     Ok(c)
 }
@@ -171,7 +171,7 @@ fn v2_catalog(data:&Value)->Result<Catalog,String>{
     let models=data.get("data").and_then(Value::as_array).or_else(||data.as_array()).ok_or("OpenCode V2 returned an unsupported model catalog.")?;
     let mut c=Catalog{source:"Running OpenCode server".into(),..Default::default()};
     for value in models{if let (Some(provider),Some(id))=(value.get("providerID").and_then(Value::as_str),value.get("id").and_then(Value::as_str)){
-        if value.get("type").and_then(Value::as_str).is_some_and(|v|v!="chat"){continue;}
+        if value.get("type").and_then(Value::as_str).is_some_and(|v|v!="chat")||value.get("enabled").and_then(Value::as_bool)==Some(false){continue;}
         add_catalog_model(&mut c,provider,id,None,Some(value),value.get("enabled").and_then(Value::as_bool)!=Some(false));
     }}
     Ok(c)
@@ -237,8 +237,20 @@ fn installed_models(_: &Path)->Result<Catalog,String>{Err("Installed OpenCode CL
 fn inventory(data:Value,labels:Vec<String>,mut warnings:Vec<String>,found:bool,public:Option<&Catalog>,server:Option<&Catalog>,cli:Option<&Catalog>,live_status:String)->OpenCodeImport{
     let static_profiles=parse_opencode_value(&data,&[],MAX_CATALOG_MODELS,&mut Vec::new()).unwrap_or_default();
     let static_refs:HashSet<_>=static_profiles.iter().map(|p|format!("{}/{}",p.original_provider,p.original_model)).collect();
-    let mut merged=serde_json::json!({});let mut extra=Vec::new();
-    for c in [public,server,cli].into_iter().flatten(){merge(&mut merged,c.data.clone());extra.extend(c.refs.iter().cloned());}
+    let mut merged=serde_json::json!({});let mut extra:std::collections::BTreeSet<String>=static_refs.iter().cloned().collect();
+    for c in [server,cli].into_iter().flatten(){extra.extend(c.live.iter().cloned());}
+    if let Some(cache)=public{
+        for reference in &extra{
+            let Some((id,model))=reference.split_once('/') else{continue;};
+            if let Some(provider)=cache.data.get("providers").and_then(|v|v.get(id)){
+                let metadata=Value::Object(provider.as_object().into_iter().flatten().filter(|(k,_)|k.as_str()!="models").map(|(k,v)|(k.clone(),v.clone())).collect());
+                merge(&mut merged["providers"][id],metadata);
+                if let Some(value)=provider.get("models").and_then(|v|v.get(model)){merge(&mut merged["providers"][id]["models"][model],value.clone());}
+            }
+        }
+    }
+    for c in [server,cli].into_iter().flatten(){merge(&mut merged,c.data.clone());}
+    let extra:Vec<_>=extra.into_iter().collect();
     merge(&mut merged,data);
     let mut profiles=parse_opencode_value(&merged,&extra,MAX_CATALOG_MODELS,&mut warnings).unwrap_or_default();
     for profile in &mut profiles{
@@ -246,10 +258,11 @@ fn inventory(data:Value,labels:Vec<String>,mut warnings:Vec<String>,found:bool,p
         let explicit=static_refs.contains(&reference);
         if explicit{profile.sources.extend(labels.iter().cloned());}
         for c in [public,server,cli].into_iter().flatten(){if c.refs.contains(&reference){profile.sources.push(c.source.clone());}if c.live.contains(&reference){profile.listed_live=true;}}
-        profile.catalog_only=!explicit&&!profile.listed_live;
+        profile.catalog_only=false;
     }
+    profiles.retain(|p|static_refs.contains(&format!("{}/{}",p.original_provider,p.original_model))||p.listed_live);
     if profiles.is_empty(){warnings.push(if cfg!(windows) { "No OpenCode models found." } else { "No OpenCode models found. Enable the installed OpenCode model list or check your OpenCode configuration." }.into());}
-    else if !profiles.iter().any(|p|p.listed_live){warnings.push(if cfg!(windows) { "Only saved configuration or public catalog metadata is available." } else { "Only saved configuration or public catalog metadata is available. Enable the installed OpenCode model list to see connected models." }.into());}
+    else if !profiles.iter().any(|p|p.listed_live){warnings.push(if cfg!(windows) { "Only explicitly configured models are available." } else { "Only explicitly configured models are available. Enable the installed OpenCode model list to see connected models." }.into());}
     OpenCodeImport{found:found||!profiles.is_empty(),source:"OpenCode model inventory".into(),profiles,warnings,live_status}
 }
 #[cfg(test)]
@@ -257,7 +270,7 @@ pub(super) fn scan_opencode_dir(dir:&Path)->OpenCodeImport{
     let mut sources=Vec::new();add_dir(&mut sources,"",dir);
     let(data,labels,warnings,found)=read_sources(&sources,None);
     let mut preview=inventory(data,labels,warnings,found,None,None,None,String::new());
-    preview.warnings.retain(|w|!w.starts_with("Only saved"));
+    preview.warnings.retain(|w|!w.starts_with("Only explicitly configured"));
     preview
 }
 #[tauri::command]
@@ -319,26 +332,33 @@ mod tests{
     #[test]
     fn actual_catalog_shapes_merge_all_identities_and_never_serialize_secrets(){
         let cache=public_catalog(r#"{"openai":{"name":"OpenAI","npm":"@ai-sdk/openai","api":"https://api.openai.com/v1","models":{"vision":{"name":"Vision","modalities":{"input":["text","image"]}},"text":{"modalities":{"input":["text"]}}}},"foreign":{"name":"Foreign","npm":"@foreign/unsupported","api":"https://foreign.example/v1","models":{"foreign-model":{}}}}"#).unwrap();
-        let v1=v1_catalog(&serde_json::json!({"all":[{"id":"local","name":"Local","models":{"alias":{"name":"Alias","api":{"id":"vendor/model","npm":"@ai-sdk/openai-compatible","url":"https://custom.example/api/openai/v1"},"options":{"apiKey":"SYNTH_SECRET"},"capabilities":{"input":{"image":true}}}}}],"connected":["local"]})).unwrap();
+        let v1=v1_catalog(&serde_json::json!({"all":[{"id":"not-connected","models":{"phantom":{}}},{"id":"local","name":"Local","models":{"alias":{"name":"Alias","api":{"id":"vendor/model","npm":"@ai-sdk/openai-compatible","url":"https://custom.example/api/openai/v1"},"options":{"apiKey":"SYNTH_SECRET"},"capabilities":{"input":{"image":true}}}}}],"connected":["local"]})).unwrap();
         let v2=v2_catalog(&serde_json::json!({"data":[{"providerID":"custom","id":"dynamic","modelID":"real-dynamic","package":"@opencode/ai/providers/openai-compatible","settings":{"baseURL":"https://custom.example/proxy/v1","apiKey":"SYNTH_SECRET_2"},"headers":{"Authorization":"Bearer SYNTH_SECRET_3"},"capabilities":{"input":["text","image"]}},{"providerID":"foreign","id":"image","type":"image"},{"providerID":"foreign","id":"chat","type":"chat","package":"unsupported-plugin"},{"providerID":"bad","id":"bad","package":"@ai-sdk/openai-compatible","settings":{"baseURL":"https://bad.example/v1?token=SYNTH_SECRET_4"}}]})).unwrap();
         let cli=cli_catalog("OpenCode model list\nopenai/vision\nforeign/unknown-runtime\ncustom/dynamic\nforeign/unknown-runtime\nBearer SYNTH_SECRET_5\n").unwrap();
         let preview=inventory(serde_json::json!({}),vec![],vec![],false,Some(&cache),Some(&v2),Some(&cli),"read".into());
         assert!(preview.profiles.iter().any(|p|p.original_provider=="custom"&&p.original_model=="dynamic"&&p.model=="real-dynamic"&&p.available&&p.listed_live));
-        assert!(preview.profiles.iter().any(|p|p.original_model=="text"&&p.vision==Some(false)&&!p.available));
+        assert!(!preview.profiles.iter().any(|p|p.original_model=="text"));
+        assert!(preview.profiles.iter().any(|p|p.original_model=="vision"&&p.vision==Some(true)&&p.listed_live));
         assert!(preview.profiles.iter().any(|p|p.original_model=="unknown-runtime"&&p.listed_live&&!p.available));
         assert!(preview.profiles.iter().any(|p|p.original_provider=="bad"&&!p.available&&p.base_url.is_none()));
-        assert!(preview.profiles.iter().any(|p|p.original_model=="foreign-model"&&p.catalog_only));
+        assert!(!preview.profiles.iter().any(|p|p.original_model=="foreign-model"||p.catalog_only));
         assert!(!serde_json::to_string(&preview).unwrap().contains("SYNTH_SECRET"));
         let preview_v1=inventory(serde_json::json!({}),vec![],vec![],false,None,Some(&v1),None,String::new());
         assert!(preview_v1.profiles.iter().any(|p|p.original_provider=="local"&&p.model=="vendor/model"&&p.available&&p.listed_live));
         assert!(!serde_json::to_string(&preview_v1).unwrap().contains("SYNTH_SECRET"));
+        assert!(!preview_v1.profiles.iter().any(|p|p.original_model=="phantom"));
+        let explicit=inventory(serde_json::json!({"model":"openai/text"}),vec![],vec![],true,Some(&cache),None,None,String::new());
+        assert_eq!(explicit.profiles.len(),1);assert_eq!(explicit.profiles[0].original_model,"text");assert_eq!(explicit.profiles[0].vision,Some(false));
     }
     #[test]
     fn thousands_of_models_across_more_than_a_hundred_providers_are_retained(){
         let mut providers=serde_json::Map::new();
         for p in 0..110{let mut models=serde_json::Map::new();for m in 0..60{models.insert(format!("model-{m}"),serde_json::json!({"name":format!("Model {m}")}));}providers.insert(format!("provider-{p}"),serde_json::json!({"npm":"@ai-sdk/openai-compatible","api":format!("https://provider-{p}.example/v1"),"models":models}));}
         let cache=public_catalog(&Value::Object(providers).to_string()).unwrap();
-        let preview=inventory(serde_json::json!({}),vec![],vec![],false,Some(&cache),None,None,String::new());
+        let empty=inventory(serde_json::json!({}),vec![],vec![],false,Some(&cache),None,None,String::new());
+        assert!(empty.profiles.is_empty());
+        let cli=cli_catalog(&cache.refs.iter().cloned().collect::<Vec<_>>().join("\n")).unwrap();
+        let preview=inventory(serde_json::json!({}),vec![],vec![],false,Some(&cache),None,Some(&cli),String::new());
         assert_eq!(preview.profiles.len(),6600);
         assert_eq!(preview.profiles.iter().map(|p|p.original_provider.as_str()).collect::<HashSet<_>>().len(),110);
         assert!(preview.profiles.iter().any(|p|p.original_provider=="provider-109"&&p.original_model=="model-59"&&p.available));
