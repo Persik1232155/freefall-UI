@@ -73,13 +73,13 @@ async function launch(binary,profile,version,isManaged=false,envKey=null){
  for(let i=0;i<100;i++){try{let info=await request('GET','/api/info');assert.equal(info.version,version);assert.equal(info.pid,ready.pid);return {p,ready,next,exit,request};}catch{await wait(200);}}throw Error('owned service health failed');
 }
 async function stop(s){s.p.stdin.write('stop\n');assert.deepEqual(await s.next(),{type:'stopped',pid:s.ready.pid,exited:true});assert.equal((await s.exit)[0],0);}
-async function model(s,d){for(let i=0;i<40;i++){const inv=await s.request('GET','/api/model'+q(d));assert.equal(inv.location.directory,await realpath(d));const found=inv.data.find(m=>m.providerID===providerID&&m.id===modelAlias);if(found)return found;await wait(150);}throw Error('selected model missing');}
+async function model(s,d){for(let i=0;i<60;i++){let inv;try{inv=await s.request('GET','/api/model'+q(d));}catch(e){if(!/ (404|503)$/.test(String(e)))throw e;await wait(200);continue;}assert.equal(inv.location.directory,await realpath(d));const found=inv.data.find(m=>m.providerID===providerID&&m.id===modelAlias);if(found)return found;await wait(200);}throw Error('selected model missing');}
 function counts(dbPath){const db=new DatabaseSync(dbPath,{readOnly:true});try{return {credentials:db.prepare('SELECT COUNT(*) AS n FROM credential').get().n,sessions:db.prepare('SELECT COUNT(*) AS n FROM session_v2').get().n}}finally{db.close();}}
 try{
  await copyFile(oldCLI,cli);await copyFile(newCLI,localCLI);await copyFile(process.execPath,node);await copyFile(profileHelper,helper);
  for(const p of [cli,localCLI,node,process.execPath])firewall(p);
  const old=await launch(cli,home,'2.3.0');
- const r=await old.request('GET','/api/integration/'+providerID+q(project));assert(r.data.id===providerID);
+ await model(old,project);let r;for(let i=0;i<40;i++){try{r=await old.request('GET','/api/integration/'+providerID+q(project));break;}catch(e){if(!/ (404|503)$/.test(String(e)))throw e;await wait(200);}}assert(r?.data?.id===providerID,'Selected legacy integration unavailable after model warmup');
  let credentialID;
  if(mode==='saved'){
    assert(r.data.methods.some(m=>m.type==='key'));
