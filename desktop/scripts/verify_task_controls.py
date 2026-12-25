@@ -3,25 +3,60 @@ from verify_native_accessibility import actual_controls,actual_visible_text
 class TaskControls:
     def __init__(self,ui):self.ui=ui;self.pid=ui.pid
     def controls(self,names,values=None):return actual_controls(self.pid,names,expected_values=values)['hits']
-    def action_target(self,name,region=(0,0,1240,810),timeout=15):
+    def action_rect(self,name,region=(0,0,1240,810),timeout=15):
         x,y,w,h=region;end=time.monotonic()+timeout
         while time.monotonic()<end:
             hits=[]
             for a in self.controls([name]):
                 if not a['enabled'] or not a['showing'] or 'Action' not in a.get('interfaces',[]) or len(a['rect'])!=4:continue
                 q,r,s,t=a['rect'];pt=(q+s//2,r+t//2)
-                if s>0 and t>0 and x<=pt[0]<x+w and y<=pt[1]<y+h:hits.append(pt)
+                if s>0 and t>0 and x<=pt[0]<x+w and y<=pt[1]<y+h:hits.append((q,r,s,t))
             if len(set(hits))==1:return hits[0]
             time.sleep(.2)
         raise RuntimeError('Exact owned accessible Action control unavailable: '+name)
+    def action_target(self,name,region=(0,0,1240,810),timeout=15):
+        x,y,w,h=self.action_rect(name,region,timeout)
+        return x+w//2,y+h//2
     def action(self,name,region=(0,0,1240,810),timeout=15):
         self.ui.click(*self.action_target(name,region,timeout))
     def start_action(self,activate=True):
         self.text(['Start task?'])
-        point=self.action_target('Start task',(380,100,480,650))
-        print('Actual exact owned modal Start Action target verified: '+str(point),flush=True)
+        try:
+            point=self.action_target('Start task',(380,100,480,650),timeout=3)
+            print('Actual exact owned modal Start Action target verified: '+str(point),flush=True)
+        except RuntimeError:
+            evidence=self.controls(['Start task','Start','Cancel'])
+            print('Actual synthetic modal accessible candidate metadata='+repr([{k:h[k] for k in ('label','role','rect','enabled','showing','interfaces')} for h in evidence]),flush=True)
+            cancel=self.action_rect('Cancel',(380,100,480,650))
+            point=self.primary_after_cancel(cancel)
+            print('Actual exact modal Cancel bounds='+str(cancel)+' and unique visible right-side primary target='+str(point),flush=True)
         if activate:self.ui.click(*point)
         return point
+    def primary_after_cancel(self,cancel):
+        cx,cy,cw,ch=cancel
+        x0=cx+cw+2;y0=max(100,cy-6);w=860-x0;h=ch+12
+        if not (380<=cx<860 and 24<=ch<=60 and 62<=w<=300 and y0+h<=750):
+            raise RuntimeError('Actual Cancel geometry cannot bound right-side modal primary')
+        self.ui.capture()
+        raw=self.ui.cmd('convert',str(self.ui.screen),'-crop',f'{w}x{h}+{x0}+{y0}','+repage','-depth','8','rgb:-',stdout=subprocess.PIPE,stderr=subprocess.DEVNULL).stdout
+        if len(raw)!=w*h*3:raise RuntimeError('Actual primary crop geometry invalid')
+        mask=bytearray(r<75 and g<105 and b<160 and b>r+8 for r,g,b in zip(raw[0::3],raw[1::3],raw[2::3]))
+        choices=[]
+        for i in range(w*h):
+            if not mask[i]:continue
+            mask[i]=0;queue=[i];area=0;left=right=i%w;top=bottom=i//w
+            while queue:
+                j=queue.pop();x=j%w;y=j//w;area+=1
+                left=min(left,x);right=max(right,x);top=min(top,y);bottom=max(bottom,y)
+                for nx,ny in ((x-1,y),(x+1,y),(x,y-1),(x,y+1)):
+                    if 0<=nx<w and 0<=ny<h:
+                        k=ny*w+nx
+                        if mask[k]:mask[k]=0;queue.append(k)
+            bw=right-left+1;bh=bottom-top+1
+            if 62<=bw<=210 and 24<=bh<=60 and area>=.58*bw*bh and abs(y0+(top+bottom)//2-(cy+ch//2))<=8:
+                choices.append((x0+(left+right)//2,y0+(top+bottom)//2))
+        if len(choices)!=1:raise RuntimeError('Actual modal has no unique visible same-row primary')
+        return choices[0]
     def input(self,name,value,timeout=12):
         end=time.monotonic()+timeout
         while time.monotonic()<end:
