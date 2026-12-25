@@ -637,5 +637,8 @@
   "Model endpoint missing or unsupported": "Endpoint model tidak ada atau tidak didukung",
   "Provider unavailable on this platform": "Penyedia tidak tersedia di platform ini",
   "Sign in to Codex before starting.": "Masuk ke Codex sebelum memulai.",
-  "Credential format is invalid.": "Format kredensial tidak valid."
+  "Credential format is invalid.": "Format kredensial tidak valid.",
+  "Use saved OpenCode API key for this task": "Gunakan kunci API OpenCode tersimpan untuk tugas ini",
+  "Saved API key availability is checked after approval.": "Ketersediaan kunci API tersimpan diperiksa setelah persetujuanmu.",
+  "Saved-key reuse needs a compatible running OpenCode service and a fresh model selection.": "Penggunaan ulang kunci tersimpan memerlukan layanan OpenCode kompatibel yang berjalan dan pemilihan model ulang."
 }

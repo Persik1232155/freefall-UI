@@ -1,4 +1,5 @@
 use super::*;
+use crate::opencode_bridge::{self,BackendSelection};
 
 const MAX_CATALOG_BYTES:u64=32*1024*1024;
 const MAX_CATALOG_MODELS:usize=20000;
@@ -19,9 +20,52 @@ struct InventoryState {
     cli_busy:bool,
     profiles:Vec<ImportedProfile>,
     cli_status:String,
+    bridge_models:std::collections::BTreeMap<String,BackendSelection>,
+    bridge_port:Option<u16>,
+    selected_bridge:Option<BridgeSnapshot>,
 }
 static STATE:OnceLock<Mutex<InventoryState>>=OnceLock::new();
 fn state()->&'static Mutex<InventoryState>{STATE.get_or_init(||Mutex::new(InventoryState::default()))}
+
+#[derive(Clone,PartialEq,Eq)]
+pub struct BridgeSnapshot {pub settings:ProviderSettings,pub selection:BackendSelection,pub port:u16}
+
+pub fn clear_bridge_selection(){if let Ok(mut cache)=state().lock(){cache.selected_bridge=None;}}
+
+pub fn bridge_selection(settings:&ProviderSettings)->Result<BridgeSnapshot,String>{
+    let cache=state().lock().map_err(|_|"OpenCode inventory is busy.")?;
+    let chosen=cache.selected_bridge.as_ref().filter(|s|&s.settings==settings).ok_or("Reselect this exact model from a verified running OpenCode V2 service.")?;
+    if cache.bridge_port!=Some(chosen.port)||cache.bridge_models.get(&chosen.selection.core_model())!=Some(&chosen.selection){return Err("OpenCode model metadata changed. Refresh and reselect the model.".into());}
+    Ok(chosen.clone())
+}
+
+async fn probe_bridge_models(port:u16)->Result<std::collections::BTreeMap<String,BackendSelection>,String>{
+    let client=reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).connect_timeout(Duration::from_millis(300)).timeout(Duration::from_secs(3)).build().map_err(|_|"Could not initialize the local OpenCode connection.")?;
+    let info=local_json(&client,port,"/api/info").await?;
+    if !opencode_bridge::exact_bridge_version(&info){return Err("Saved-key reuse requires a verified compatible OpenCode V2.4.5 service.".into());}
+    let models=local_json(&client,port,"/api/model").await?;
+    opencode_bridge::bridge_candidates(&models)
+}
+
+async fn reverify_bridge_metadata(port:u16,expected:&BackendSelection)->Result<BackendSelection,String>{
+    let fresh=probe_bridge_models(port).await?;
+    if fresh.get(&expected.core_model())!=Some(expected){return Err("OpenCode model or recipient changed. Rescan and reselect it before starting.".into());}
+    let client=reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).connect_timeout(Duration::from_millis(300)).timeout(Duration::from_secs(3)).build().map_err(|_|"Could not initialize the local OpenCode connection.")?;
+    let provider=&expected.provider_id;
+    if provider.is_empty()||provider.len()>120||!provider.bytes().all(|c|c.is_ascii_alphanumeric()||b"-_.@+".contains(&c)){return Err("OpenCode did not provide a valid provider identity.".into());}
+    let metadata=local_json(&client,port,&format!("/api/provider/{provider}")).await?;
+    let mut selection=metadata.get("data").and_then(|v|opencode_bridge::backend_provider_metadata(expected,v)).ok_or("OpenCode did not provide compatible exact provider metadata. No task started.")?;
+    let integration=selection.integration_id.as_deref().unwrap_or(&selection.provider_id);
+    if integration.is_empty()||integration.len()>120||!integration.bytes().all(|c|c.is_ascii_alphanumeric()||b"-_.@+".contains(&c)){return Err("OpenCode did not provide a valid credential integration identity.".into());}
+    let metadata=local_json(&client,port,&format!("/api/integration/{integration}")).await?;
+    selection.credential_id=Some(opencode_bridge::integration_credential_id(&metadata,integration).ok_or("OpenCode does not report an exact active saved API-key connection for this model. OAuth and external credentials are not supported.")?);selection.validate()?;
+    Ok(selection)
+}
+pub async fn reverify_bridge_selection(snapshot:&BridgeSnapshot)->Result<BackendSelection,String>{
+    let selection=reverify_bridge_metadata(snapshot.port,&snapshot.selection).await?;
+    if bridge_selection(&snapshot.settings)?!=*snapshot{return Err("OpenCode selection changed while checking the recipient.".into());}
+    Ok(selection)
+}
 
 fn read_metadata(path:&Path,limit:u64)->Result<Option<String>,String>{
     let real=match path.canonicalize(){Ok(p)=>p,Err(e) if e.kind()==std::io::ErrorKind::NotFound=>return Ok(None),Err(_)=>return Err("Could not inspect the OpenCode metadata file.".into())};
@@ -341,6 +385,7 @@ pub async fn preview_opencode_import(app:AppHandle,live:Option<bool>,force:Optio
     let public=scan_public_cache(&home,&mut warnings);
     let port=data.pointer("/server/port").and_then(Value::as_u64).filter(|v|(1..=65535).contains(v)).unwrap_or(4096) as u16;
     let server_result=probe_server(port).await;
+    let bridge_models=if opencode_bridge::packaging_declared(){probe_bridge_models(port).await.unwrap_or_default()}else{std::collections::BTreeMap::new()};
     let server_status;
     {
         let mut cache=state().lock().map_err(|_|"OpenCode inventory is busy.")?;
@@ -361,13 +406,18 @@ pub async fn preview_opencode_import(app:AppHandle,live:Option<bool>,force:Optio
     let mut cache=state().lock().map_err(|_|"OpenCode inventory is busy.")?;
     let live_status=if live==Some(true)&&!cache.cli_status.is_empty(){cache.cli_status.clone()}else{server_status};
     let result=inventory(data,labels,warnings,found,public.as_ref(),cache.server.as_ref(),if live==Some(true){cache.cli.as_ref()}else{None},live_status);
+    cache.bridge_port=if bridge_models.is_empty(){None}else{Some(port)};
+    cache.bridge_models=bridge_models;
     cache.profiles=result.profiles.clone();Ok(result)
 }
 #[tauri::command]
 pub fn apply_opencode_profile(app:AppHandle,profile:ImportedProfile)->Result<ProviderSettings,String>{
-    let cache=state().lock().map_err(|_|"OpenCode inventory is busy.")?;
-    let chosen=cache.profiles.iter().find(|p|p.available&&*p==&profile).ok_or("The selected OpenCode model changed. Refresh the model catalog.")?;
-    write_settings(&settings_path(&app)?,ProviderSettings{provider:chosen.id.clone(),model:chosen.model.clone(),base_url:chosen.base_url.clone(),open_code_sync:true})
+    let mut cache=state().lock().map_err(|_|"OpenCode inventory is busy.")?;
+    let chosen=cache.profiles.iter().find(|p|p.available&&*p==&profile).cloned().ok_or("The selected OpenCode model changed. Refresh the model catalog.")?;
+    let settings=write_settings(&settings_path(&app)?,ProviderSettings{provider:chosen.id.clone(),model:chosen.model.clone(),base_url:chosen.base_url.clone(),open_code_sync:true})?;
+    let reference=format!("{}/{}",chosen.original_provider,chosen.original_model);
+    let snapshot=if chosen.listed_live {cache.bridge_port.and_then(|port|cache.bridge_models.get(&reference).filter(|s|s.model_id==settings.model&&settings.base_url.as_deref()==Some(s.recipient.as_str())).map(|s|BridgeSnapshot{settings:settings.clone(),selection:s.clone(),port}))}else{None};
+    cache.selected_bridge=snapshot;Ok(settings)
 }
 
 #[cfg(test)]
@@ -513,4 +563,32 @@ mod tests{
         });
         let result=tauri::async_runtime::block_on(probe_server(port)).unwrap();worker.join().unwrap();assert!(result.live.contains("openai/vision"));
     }
+    #[test]
+    fn bridge_reverification_requests_only_exact_provider_and_integration_metadata(){
+        use std::{net::TcpListener,io::{Read,Write}};
+        let listener=TcpListener::bind("127.0.0.1:0").unwrap();let port=listener.local_addr().unwrap().port();
+        let model=serde_json::json!({"providerID":"fixture-gateway","id":"vision-alias","modelID":"upstream/vision","type":"chat","package":"@opencode/ai/providers/openai-compatible","settings":{"baseURL":"https://fixture.invalid/v1"},"capabilities":{"tools":false,"input":["text/plain","image/png"],"output":["text/plain"]},"limit":{"context":100000,"output":8192},"enabled":true,"status":"active"});
+        let expected=opencode_bridge::backend_from_v2_model(&model).unwrap();
+        let bodies=[("/api/info",serde_json::json!({"version":"2.4.5"})),("/api/model",serde_json::json!({"location":{"directory":"/fixture"},"data":[model]})),("/api/provider/fixture-gateway",serde_json::json!({"location":{"directory":"/fixture"},"data":{"id":"fixture-gateway","activation":"enabled","package":"@opencode/ai/providers/openai-compatible","integrationID":"fixture-integration","settings":{"baseURL":"https://fixture.invalid/v1"}}})),("/api/integration/fixture-integration",serde_json::json!({"location":{"directory":"/fixture"},"data":{"id":"fixture-integration","connections":[{"type":"credential","id":"cred_synthetic-only","method":"key","label":"SYNTH_SECRET_NOT_EXPORTED"}]}}))];
+        let worker=std::thread::spawn(move||{for(endpoint,body)in bodies{let(mut socket,_)=listener.accept().unwrap();let mut request=Vec::new();while !request.ends_with(b"\r\n\r\n")&&request.len()<8192{let mut b=[0];socket.read_exact(&mut b).unwrap();request.push(b[0]);}let header=String::from_utf8(request).unwrap();assert!(header.starts_with(&format!("GET {endpoint} HTTP/1.1")));assert!(!header.to_ascii_lowercase().contains("authorization:"));let json=body.to_string();socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{json}",json.len()).as_bytes()).unwrap();}});
+        let selection=tauri::async_runtime::block_on(reverify_bridge_metadata(port,&expected)).unwrap();worker.join().unwrap();assert_eq!(selection.integration_id.as_deref(),Some("fixture-integration"));assert_eq!(selection.credential_id.as_deref(),Some("cred_synthetic-only"));assert_eq!(selection.recipient,"https://fixture.invalid/v1");assert!(!serde_json::to_string(&selection).unwrap().contains("SYNTH_SECRET"));
+    }
+
+    #[test]
+    fn changed_model_version_or_first_auth_connection_stops_before_companion(){
+        use std::{net::TcpListener,io::{Read,Write}};
+        let model=serde_json::json!({"providerID":"fixture-gateway","id":"vision-alias","modelID":"upstream/vision","type":"chat","package":"@opencode/ai/providers/openai-compatible","settings":{"baseURL":"https://fixture.invalid/v1"},"capabilities":{"input":["text/plain","image/png"],"output":["text/plain"]},"limit":{"output":8192},"enabled":true,"status":"active"});
+        let expected=opencode_bridge::backend_from_v2_model(&model).unwrap();
+        let info=serde_json::json!({"version":"2.4.5"});let models=serde_json::json!({"data":[model.clone()]});let mut changed=models.clone();changed["data"][0]["settings"]["baseURL"]="https://different.invalid/v1".into();
+        let provider=serde_json::json!({"data":{"id":"fixture-gateway","activation":"enabled","package":"@opencode/ai/providers/openai-compatible","integrationID":"fixture-integration","settings":{"baseURL":"https://fixture.invalid/v1"}}});
+        let oauth_first=serde_json::json!({"data":{"id":"fixture-integration","connections":[{"type":"credential","id":"cred_wrong","method":"oauth"},{"type":"credential","id":"cred_other","method":"key"}]}});
+        let mut expired=oauth_first.clone();expired["data"]["connections"][0]["method"]="key".into();expired["data"]["connections"][0]["status"]=serde_json::json!({"status":"needs_auth"});
+        let cases=vec![(vec![("/api/info",serde_json::json!({"version":"2.4.6"}))],"compatible"),(vec![("/api/info",info.clone()),("/api/model",changed)],"recipient changed"),(vec![("/api/info",info.clone()),("/api/model",models.clone()),("/api/provider/fixture-gateway",provider.clone()),("/api/integration/fixture-integration",oauth_first)],"active saved API-key"),(vec![("/api/info",info),("/api/model",models),("/api/provider/fixture-gateway",provider),("/api/integration/fixture-integration",expired)],"active saved API-key")];
+        for (endpoints,reason) in cases{
+            let listener=TcpListener::bind("127.0.0.1:0").unwrap();let port=listener.local_addr().unwrap().port();
+            let worker=std::thread::spawn(move||{for(endpoint,body)in endpoints{let(mut socket,_)=listener.accept().unwrap();let mut request=Vec::new();while !request.ends_with(b"\r\n\r\n")&&request.len()<8192{let mut b=[0];socket.read_exact(&mut b).unwrap();request.push(b[0]);}let header=String::from_utf8(request).unwrap();assert!(header.starts_with(&format!("GET {endpoint} HTTP/1.1")));assert!(!header.to_ascii_lowercase().contains("authorization:"));let json=body.to_string();socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{json}",json.len()).as_bytes()).unwrap();}listener.set_nonblocking(true).unwrap();std::thread::sleep(Duration::from_millis(100));assert!(listener.accept().is_err_and(|e|e.kind()==std::io::ErrorKind::WouldBlock),"unexpected metadata request");});
+            let result=tauri::async_runtime::block_on(reverify_bridge_metadata(port,&expected));assert!(result.err().is_some_and(|e|e.contains(reason)));worker.join().unwrap();
+        }
+    }
+
 }

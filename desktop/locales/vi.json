@@ -637,5 +637,8 @@
   "Model endpoint missing or unsupported": "Thiếu hoặc không hỗ trợ điểm cuối mô hình",
   "Provider unavailable on this platform": "Nhà cung cấp không khả dụng trên nền tảng này",
   "Sign in to Codex before starting.": "Đăng nhập vào Codex trước khi bắt đầu.",
-  "Credential format is invalid.": "Định dạng thông tin xác thực không hợp lệ."
+  "Credential format is invalid.": "Định dạng thông tin xác thực không hợp lệ.",
+  "Use saved OpenCode API key for this task": "Dùng khóa API OpenCode đã lưu cho tác vụ này",
+  "Saved API key availability is checked after approval.": "Khả năng sử dụng khóa API đã lưu sẽ được kiểm tra sau khi bạn đồng ý.",
+  "Saved-key reuse needs a compatible running OpenCode service and a fresh model selection.": "Để dùng lại khóa đã lưu, cần dịch vụ OpenCode tương thích đang chạy và chọn lại mô hình."
 }

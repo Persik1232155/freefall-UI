@@ -637,5 +637,8 @@
   "Model endpoint missing or unsupported": "Model uç noktası eksik veya desteklenmiyor",
   "Provider unavailable on this platform": "Sağlayıcı bu platformda kullanılamıyor",
   "Sign in to Codex before starting.": "Başlamadan önce Codex’te oturum aç.",
-  "Credential format is invalid.": "Kimlik bilgisi biçimi geçersiz."
+  "Credential format is invalid.": "Kimlik bilgisi biçimi geçersiz.",
+  "Use saved OpenCode API key for this task": "Bu görev için kayıtlı OpenCode API anahtarını kullan",
+  "Saved API key availability is checked after approval.": "Kayıtlı API anahtarının kullanılabilirliği onayından sonra kontrol edilir.",
+  "Saved-key reuse needs a compatible running OpenCode service and a fresh model selection.": "Kayıtlı anahtarı kullanmak için uyumlu bir OpenCode hizmeti çalışıyor olmalı ve model yeniden seçilmelidir."
 }

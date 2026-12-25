@@ -35,7 +35,7 @@ done
 runtime_sha=617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46
 runtime_license_sha=aa154fc9070614bbe7921f89db11efd1dba7a1f3a41685958110e2230f9c0ca1
 core="$desktop/src-tauri/resources/core/Freefall-linux-x86_64.AppImage"
-if [[ "$version" = 0.5.7 && "$revision" =~ ^[345]$ && -n "${FREEFALL_VERIFIED_CORE_DIR:-}" ]]; then
+if [[ "$version" = 0.5.7 && "$revision" =~ ^[3456]$ && -n "${FREEFALL_VERIFIED_CORE_DIR:-}" ]]; then
   verified="$FREEFALL_VERIFIED_CORE_DIR"
   expected_core=7f882b6d494b1deb94100d986d611565279ed40193982435092ecd261c30af0c
   expected_patch=78e954c5a5ab084f900990597c459eeaf43274da5607acd8d3d4ad1dabe197d6
@@ -64,6 +64,9 @@ printf '%s  %s\n' "$runtime_sha" "$tmp/runtime" | sha256sum -c -
 curl "${curl_args[@]}" -o "$tmp/LICENSE-AppImage-runtime" 'https://raw.githubusercontent.com/AppImage/type2-runtime/main/LICENSE'
 printf '%s  %s\n' "$runtime_license_sha" "$tmp/LICENSE-AppImage-runtime" | sha256sum -c -
 
+export FREEFALL_OPENCODE_MANIFEST="$tmp/opencode-companion.manifest"
+bash "$desktop/scripts/prepare-opencode-companion.sh" "$FREEFALL_OPENCODE_MANIFEST"
+companion="$desktop/src-tauri/resources/opencode-companion"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-"$desktop/src-tauri/target"}"
 mkdir -p "$CARGO_TARGET_DIR"
 export CARGO_TARGET_DIR="$(cd -- "$CARGO_TARGET_DIR" && pwd)"
@@ -94,6 +97,7 @@ install -Dm755 "$binary" "$stage/usr/bin/freefall-desktop"
 install -Dm755 "$desktop/scripts/freefall-desktop-launch" "$stage/usr/bin/freefall-desktop-launch"
 install -Dm755 "$desktop/scripts/freefall-linux-preflight" "$stage/usr/bin/freefall-linux-preflight"
 install -Dm755 "$core" "$resource/resources/core/Freefall-linux-x86_64.AppImage"
+cp -a "$companion" "$resource/resources/opencode-companion"
 install -Dm644 "$desktop/src-tauri/resources/core/SHA256SUMS" "$resource/resources/core/SHA256SUMS"
 install -Dm644 "$desktop/src-tauri/resources/core/CORE-BUILD.txt" "$resource/resources/core/CORE-BUILD.txt"
 install -Dm644 "$desktop/src-tauri/resources/core/CORE-BUILD.txt" "$license/CORE-BUILD.txt"
@@ -149,6 +153,9 @@ PY
 verify_tree() {
   local root="$1" unpacked_core="$1/usr/lib/Freefall Desktop/resources/core/Freefall-linux-x86_64.AppImage"
   test -x "$unpacked_core"
+  python3 "$desktop/scripts/verify-opencode-companion.py" "$root/usr/lib/Freefall Desktop/resources/opencode-companion" "$FREEFALL_OPENCODE_MANIFEST"
+  manifest_first="$(head -n1 "$FREEFALL_OPENCODE_MANIFEST")"
+  grep -aFq "$manifest_first" "$root/usr/bin/freefall-desktop"
   printf '%s  %s\n' "$core_sha" "$unpacked_core" | sha256sum --strict -c -
   cmp "$desktop/src-tauri/resources/core/SHA256SUMS" "$root/usr/lib/Freefall Desktop/resources/core/SHA256SUMS"
   cmp "$desktop/src-tauri/resources/core/CORE-BUILD.txt" "$root/usr/lib/Freefall Desktop/resources/core/CORE-BUILD.txt"
@@ -217,6 +224,9 @@ size = $size
 arch = x86_64
 license = custom:MITNC-1.0
 license = MIT
+license = Apache-2.0
+license = ISC
+license = BSD-3-Clause
 license = custom:GSAP
 license = OFL-1.1
 license = CC0-1.0

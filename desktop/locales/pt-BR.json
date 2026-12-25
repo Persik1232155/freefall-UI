@@ -637,5 +637,8 @@
   "Model endpoint missing or unsupported": "Endpoint ausente ou não compatível",
   "Provider unavailable on this platform": "Provedor indisponível nesta plataforma",
   "Sign in to Codex before starting.": "Entre no Codex antes de iniciar.",
-  "Credential format is invalid.": "O formato das credenciais é inválido."
+  "Credential format is invalid.": "O formato das credenciais é inválido.",
+  "Use saved OpenCode API key for this task": "Usar a chave de API do OpenCode salva para esta tarefa",
+  "Saved API key availability is checked after approval.": "A disponibilidade da chave de API salva é verificada após sua aprovação.",
+  "Saved-key reuse needs a compatible running OpenCode service and a fresh model selection.": "Para reutilizar a chave salva, é necessário um serviço OpenCode compatível em execução e selecionar o modelo novamente."
 }

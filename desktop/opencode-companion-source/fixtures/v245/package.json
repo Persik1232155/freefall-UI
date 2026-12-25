@@ -1,0 +1,1 @@
+{"private":true,"type":"module","dependencies":{"@opencode/core":"2.4.5","@opencode/ai":"2.4.5","@opencode/schema":"2.4.5","@opencode/util":"2.4.5","@effect/sql-sqlite-node":"4.1.0","effect":"4.1.0"},"scripts":{"test":"node test.mjs"}}

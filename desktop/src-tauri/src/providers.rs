@@ -216,7 +216,7 @@ pub fn provider_settings(app: AppHandle) -> Result<ProviderSettings, String> {
 }
 
 #[tauri::command]
-pub fn save_provider_settings(app: AppHandle, settings: ProviderSettings) -> Result<ProviderSettings, String> { write_settings(&settings_path(&app)?, settings) }
+pub fn save_provider_settings(app: AppHandle, settings: ProviderSettings) -> Result<ProviderSettings, String> { let saved=write_settings(&settings_path(&app)?, settings)?;opencode_inventory::clear_bridge_selection();Ok(saved) }
 
 #[derive(Deserialize)]
 #[serde(rename_all="camelCase")]

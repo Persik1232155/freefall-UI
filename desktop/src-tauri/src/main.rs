@@ -1,6 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod providers;
 mod runner;
+mod bridge_consent;
+mod opencode_bridge;
 mod desktop_shell;
 #[cfg(target_os = "linux")]
 mod hyprland_shortcut;
@@ -14,7 +16,7 @@ fn main() {
             providers::provider_catalog, providers::provider_settings, providers::save_provider_settings, providers::discover_models,
             providers::opencode_inventory::preview_opencode_import, providers::opencode_inventory::apply_opencode_profile,
             providers::codex_status, providers::codex_login, providers::cancel_codex_login,
-            runner::engine_status, runner::verify_engine_integrity, runner::start_task, runner::stop_task, runner::answer_consent,
+            runner::engine_status, runner::verify_engine_integrity, runner::opencode_bridge_status, runner::start_task, runner::stop_task, runner::answer_consent,
             local_export::export_local_file,
             desktop_shell::reveal_main, desktop_shell::hide_overlay, desktop_shell::stop_active, desktop_shell::configure_shortcut
         ])

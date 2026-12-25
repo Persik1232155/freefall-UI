@@ -637,5 +637,8 @@
   "Model endpoint missing or unsupported": "Адрес API отсутствует или не поддерживается",
   "Provider unavailable on this platform": "Провайдер недоступен на этой платформе",
   "Sign in to Codex before starting.": "Войдите в Codex перед запуском.",
-  "Credential format is invalid.": "Неверный формат учётных данных."
+  "Credential format is invalid.": "Неверный формат учётных данных.",
+  "Use saved OpenCode API key for this task": "Использовать сохранённый ключ API OpenCode для этой задачи",
+  "Saved API key availability is checked after approval.": "Доступность сохранённого ключа API проверяется после вашего согласия.",
+  "Saved-key reuse needs a compatible running OpenCode service and a fresh model selection.": "Для использования сохранённого ключа нужен совместимый запущенный сервис OpenCode и повторный выбор модели."
 }

@@ -71,6 +71,7 @@ jobs:
           if [[ "$REF_TYPE" == branch && "$REF_NAME" == main && "$COMMIT_MESSAGE" == "Build Freefall Desktop v0.5.7 revision 3" && "$version" == 0.5.7 ]]; then revision=3; fi
           if [[ "$REF_TYPE" == branch && "$REF_NAME" == main && "$COMMIT_MESSAGE" == "Build Freefall Desktop v0.5.7 revision 4" && "$version" == 0.5.7 ]]; then revision=4; fi
           if [[ "$REF_TYPE" == branch && "$REF_NAME" == main && "$COMMIT_MESSAGE" == "Build Freefall Desktop v0.5.7 revision 5" && "$version" == 0.5.7 ]]; then revision=5; fi
+          if [[ "$REF_TYPE" == branch && "$REF_NAME" == main && "$COMMIT_MESSAGE" == "Build Freefall Desktop v0.5.7 revision 6" && "$version" == 0.5.7 ]]; then revision=6; fi
           printf 'version=%s\nartifact=freefall-desktop-linux-%s-r%s-%s\nrevision=%s\n' "$version" "$version" "$revision" "$GITHUB_SHA" "$revision" >> "$GITHUB_OUTPUT"
 
       - name: Install Linux build and packaging prerequisites
@@ -102,19 +103,22 @@ jobs:
           mkdir -p screenshots
           node build-locales.cjs
           git diff --exit-code -- ui/locales
-          for script in integration-test.cjs workspace-test.cjs advanced-test.cjs palette-test.cjs utilities-test.cjs motion-test.cjs composer-test.cjs composer-start-test.cjs localization-test.cjs hotkey-test.cjs opencode-inventory-test.cjs; do
+          for script in integration-test.cjs workspace-test.cjs advanced-test.cjs palette-test.cjs utilities-test.cjs motion-test.cjs composer-test.cjs composer-start-test.cjs localization-test.cjs hotkey-test.cjs opencode-inventory-test.cjs opencode-bridge-ui-test.cjs; do
             timeout 180 node "$script"
           done
 
       - name: Recover unchanged checksummed core from verified previous revision
-        if: steps.version.outputs.revision == '3' || steps.version.outputs.revision == '4' || steps.version.outputs.revision == '5'
+        if: steps.version.outputs.revision == '3' || steps.version.outputs.revision == '4' || steps.version.outputs.revision == '5' || steps.version.outputs.revision == '6'
         env:
           REVISION: ${{ steps.version.outputs.revision }}
         shell: bash
         run: |
           set -euo pipefail
           archive="$RUNNER_TEMP/verified-prior.pkg.tar.zst"
-          if [[ "$REVISION" = 5 ]]; then
+          if [[ "$REVISION" = 6 ]]; then
+            prior=5
+            expected=15acea1f53ee30582720f6221db85b5794d6d51b8ca2e4cf5a190b2d7a7f6924
+          elif [[ "$REVISION" = 5 ]]; then
             prior=4
             expected=8e34c6035b65fe286e42c110bd01850ff3909824463ca00b5da8dd660a50ef54
           elif [[ "$REVISION" = 4 ]]; then
