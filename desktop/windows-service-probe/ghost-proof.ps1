@@ -29,20 +29,41 @@ public static class GhostFixture {
  [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(Point p);
  [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr h,uint flags);
  [DllImport("user32.dll",EntryPoint="GetWindowLongW")] public static extern int GetWindowLong(IntPtr h,int index);
- public static IntPtr[] Find(int pid) {
-  var found=new List<IntPtr>(); EnumWindows((h,p)=>{uint id;GetWindowThreadProcessId(h,out id);if(id==pid&&IsWindowVisible(h)){var t=new StringBuilder(128);GetWindowText(h,t,t.Capacity);if(t.ToString()=="Freefall virtual cursor")found.Add(h);}return true;},IntPtr.Zero);return found.ToArray();
+ public static IntPtr[] FindAll(int pid,bool visibleOnly) {
+  var found=new List<IntPtr>(); EnumWindows((h,p)=>{uint id;GetWindowThreadProcessId(h,out id);if(id==pid&&(!visibleOnly||IsWindowVisible(h))){var t=new StringBuilder(128);GetWindowText(h,t,t.Capacity);if(t.ToString()=="Freefall virtual cursor")found.Add(h);}return true;},IntPtr.Zero);return found.ToArray();
  }
+ public static IntPtr[] Find(int pid){return FindAll(pid,true);}
+ public static bool OwnedSurface(Point p,int pid){var h=GetAncestor(WindowFromPoint(p),2);uint owner;GetWindowThreadProcessId(h,out owner);var t=new StringBuilder(128);GetWindowText(h,t,t.Capacity);return owner==pid&&t.ToString()=="Freefall synthetic paint surface";}
  public static bool OldRejected(Rect r) {
   using(var b=new Bitmap(r.R-r.L,r.B-r.T))using(var g=Graphics.FromImage(b)){try{g.CopyFromScreen(r.L,r.T,0,0,b.Size,CopyPixelOperation.SourceCopy|CopyPixelOperation.CaptureBlt);return false;}catch(System.ComponentModel.InvalidEnumArgumentException){return true;}}
  }
- public static int ExactBand=0,TransparentCorners=0;
+ public static int ExactBand=0,TransparentCorners=0,AfterEqual=0,HiddenBaseline=0,OpaqueSamples=0;
+ static Rect Recorded;static int[] Corners=null;
+ static Bitmap Read(Rect r,bool composite){
+  int w=r.R-r.L,h=r.B-r.T;if(w<24||h<24||w>128||h>128)throw new ArgumentException();
+  var b=new Bitmap(w,h);
+  try{using(var g=Graphics.FromImage(b)){if(!composite)g.CopyFromScreen(r.L,r.T,0,0,b.Size,CopyPixelOperation.SourceCopy);
+  else{var src=GetDC(IntPtr.Zero);if(src==IntPtr.Zero)throw new System.ComponentModel.Win32Exception();
+  try{var dst=g.GetHdc();try{if(!BitBlt(dst,0,0,w,h,src,r.L,r.T,0x40CC0020u))throw new System.ComponentModel.Win32Exception();}finally{g.ReleaseHdc(dst);}}finally{ReleaseDC(IntPtr.Zero,src);}}}return b;}catch{b.Dispose();throw;}
+ }
+ static int[] Edges(Bitmap b){int w=b.Width,h=b.Height;return new[]{b.GetPixel(1,1).ToArgb(),b.GetPixel(w-2,1).ToArgb(),b.GetPixel(1,h-2).ToArgb(),b.GetPixel(w-2,h-2).ToArgb()};}
+ static bool Same(int[] a,int[] b){for(int i=0;i<4;i++)if(a[i]!=b[i])return false;return true;}
+ static bool SameRect(Rect a,Rect b){return a.L==b.L&&a.T==b.T&&a.R==b.R&&a.B==b.B;}
+ public static void Baseline(Rect r){
+  using(var a=Read(r,true))using(var b=Read(r,false)){
+   var c=Edges(a);if(!Same(c,Edges(b)))throw new InvalidOperationException("Independent hidden desktop captures differ.");
+   var first=Color.FromArgb(c[0]);if(first.R<180||first.G>90||first.B<100)throw new InvalidOperationException("Synthetic magenta background not attested.");
+   foreach(var x in c)if(x!=c[0])throw new InvalidOperationException("Synthetic region not uniform.");
+   Recorded=r;Corners=c;HiddenBaseline++;
+  }
+ }
+ public static void After(Rect r){if(!SameRect(r,Recorded))throw new InvalidOperationException("Hidden geometry changed.");using(var a=Read(r,true))using(var b=Read(r,false)){if(Same(Corners,Edges(a))&&Same(Corners,Edges(b)))AfterEqual++;}}
  public static int Paint(Rect r) {
-  int w=r.R-r.L,h=r.B-r.T;if(w<24||h<24||w>128||h>128)return 0;
-  using(var b=new Bitmap(w,h))using(var g=Graphics.FromImage(b)){
-   var src=GetDC(IntPtr.Zero);if(src==IntPtr.Zero)throw new System.ComponentModel.Win32Exception();
-   try{var dst=g.GetHdc();try{if(!BitBlt(dst,0,0,w,h,src,r.L,r.T,0x40CC0020u))throw new System.ComponentModel.Win32Exception();}finally{g.ReleaseHdc(dst);}}finally{ReleaseDC(IntPtr.Zero,src);}
-   int n=0,exact=0;bool corners=true;foreach(var p in new[]{new System.Drawing.Point(1,1),new System.Drawing.Point(w-2,1),new System.Drawing.Point(1,h-2),new System.Drawing.Point(w-2,h-2)}){var q=b.GetPixel(p.X,p.Y);corners=corners&&q.R>=245&&q.G>=245&&q.B>=245;}
-   for(int y=0;y<h;y++)for(int x=0;x<w;x++){var c=b.GetPixel(x,y);if(c.R==133&&c.G==173&&c.B==205)exact++;if((Math.Abs(c.R-133)<=8&&Math.Abs(c.G-173)<=8&&Math.Abs(c.B-205)<=8)||(Math.Abs(c.R-181)<=8&&Math.Abs(c.G-213)<=8&&Math.Abs(c.B-234)<=8))n++;}ExactBand=Math.Max(ExactBand,exact);if(corners&&exact>=200)TransparentCorners++;return n;
+  if(!SameRect(r,Recorded))throw new InvalidOperationException("Visible geometry changed.");
+  using(var b=Read(r,true)){
+   int w=b.Width,h=b.Height,n=0,exact=0;bool corners=Same(Corners,Edges(b));
+   for(int y=0;y<h;y++)for(int x=0;x<w;x++){var c=b.GetPixel(x,y);if(c.R==133&&c.G==173&&c.B==205)exact++;if((Math.Abs(c.R-133)<=8&&Math.Abs(c.G-173)<=8&&Math.Abs(c.B-205)<=8)||(Math.Abs(c.R-181)<=8&&Math.Abs(c.G-213)<=8&&Math.Abs(c.B-234)<=8))n++;}
+   ExactBand=Math.Max(ExactBand,exact);if(corners&&exact>=200)TransparentCorners++;if(!corners&&exact>=200)OpaqueSamples++;return n;
   }
  }
 }
@@ -54,6 +75,13 @@ Stage 'baseline'
 $ready=Join-Path $Root 'ghost-ready';$stop=Join-Path $Root 'ghost-stop';$out=Join-Path $Root 'ghost-result.json'
 if (@([GhostFixture]::Find($TargetPid)).Count -ne 0) { Stage 'pre-consent-visible'; throw 'Native ghost visible before core consent' }
 Stage 'pre-consent-absent'
+$hidden=@([GhostFixture]::FindAll($TargetPid,$false))
+if($hidden.Count -ne 1){throw 'Expected exact hidden owned cursor'}
+$rect=New-Object GhostFixture+Rect
+if(![GhostFixture]::GetWindowRect($hidden[0],[ref]$rect)){throw 'Hidden cursor geometry unavailable'}
+$probePoint=New-Object GhostFixture+Point;$probePoint.X=$rect.L+12;$probePoint.Y=$rect.T+12
+if(![GhostFixture]::OwnedSurface($probePoint,$TargetPid)){throw 'Hidden cursor not over owned synthetic background'}
+[GhostFixture]::Baseline($rect)
 [IO.File]::WriteAllText($ready,'ready')
 Stage 'ready'
 $visible=0;$painted=0;$paintErrors=0;$oldRejected=0;$clickThrough=0;$pointerStable=$true;$notFocused=$true;$multiple=$false;$preConsent=$false
@@ -66,6 +94,7 @@ while (![IO.File]::Exists($stop) -and [DateTime]::UtcNow -lt $deadline) {
   $h=$windows[0];$r=New-Object GhostFixture+Rect;$p=New-Object GhostFixture+Point
   if ([GhostFixture]::GetWindowRect($h,[ref]$r) -and [GhostFixture]::GetCursorPos([ref]$p)) {
    $visible++
+   if(![GhostFixture]::OwnedSurface($probePoint,$TargetPid)){throw 'Visible cursor not over owned synthetic background'}
    if ($p.X -ne $baseline.X -or $p.Y -ne $baseline.Y) {$pointerStable=$false}
    if ([GhostFixture]::GetForegroundWindow() -eq $h) {$notFocused=$false}
    try {if ([GhostFixture]::OldRejected($r)){$oldRejected++};if ([GhostFixture]::Paint($r) -ge 20) {$painted++}} catch {$paintErrors++}
@@ -76,5 +105,9 @@ while (![IO.File]::Exists($stop) -and [DateTime]::UtcNow -lt $deadline) {
  }
  Start-Sleep -Milliseconds 25
 }
+if(@([GhostFixture]::Find($TargetPid)).Count -ne 0){throw 'Cursor remains visible after hide'}
+$after=New-Object GhostFixture+Rect
+if(![GhostFixture]::GetWindowRect($hidden[0],[ref]$after)){throw 'After-hide cursor geometry unavailable'}
+[GhostFixture]::After($after)
 Stage 'finished'
-[IO.File]::WriteAllText($out,([pscustomobject]@{visible=$visible;painted=$painted;paintErrors=$paintErrors;oldRejected=$oldRejected;exactBand=[GhostFixture]::ExactBand;transparentCorners=[GhostFixture]::TransparentCorners;clickThrough=$clickThrough;pointerStable=$pointerStable;notFocused=$notFocused;multiple=$multiple;preConsent=$preConsent} | ConvertTo-Json -Compress))
+[IO.File]::WriteAllText($out,([pscustomobject]@{visible=$visible;painted=$painted;paintErrors=$paintErrors;oldRejected=$oldRejected;exactBand=[GhostFixture]::ExactBand;transparentCorners=[GhostFixture]::TransparentCorners;opaqueSamples=[GhostFixture]::OpaqueSamples;hiddenBaseline=[GhostFixture]::HiddenBaseline;afterEqual=[GhostFixture]::AfterEqual;clickThrough=$clickThrough;pointerStable=$pointerStable;notFocused=$notFocused;multiple=$multiple;preConsent=$preConsent} | ConvertTo-Json -Compress))

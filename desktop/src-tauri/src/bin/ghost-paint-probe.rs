@@ -9,6 +9,7 @@ fn main(){
  ghost.set_ignore_cursor_events(true)?;ghost.set_focusable(false)?;
  let monitor=background.current_monitor()?.unwrap();let scale=monitor.scale_factor();let n=(48.0*scale).round() as u32;
  let p=background.inner_position()?;ghost.set_size(Size::Physical(PhysicalSize::new(n,n)))?;ghost.set_position(Position::Physical(PhysicalPosition::new(p.x+100,p.y+100)))?;
+ background.set_focus()?;
  let a=app.handle().clone();
  thread::spawn(move||{
  thread::sleep(Duration::from_secs(3));std::fs::write(root.join("probe-ready"),"ready").unwrap();

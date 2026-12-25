@@ -61,5 +61,5 @@ jobs:
             if($o.ExitCode){throw 'Native observer failed'}
             $r=Get-Content (Join-Path $root 'ghost-result.json') -Raw|ConvertFrom-Json
             Write-Host ('Native cursor paint A/B '+($r|ConvertTo-Json -Compress))
-            if($r.visible -lt 3 -or $r.painted -lt 3 -or $r.clickThrough -lt 3 -or !$r.pointerStable -or !$r.notFocused -or $r.multiple -or $r.preConsent -or $r.paintErrors -or $r.oldRejected -lt 3 -or $r.exactBand -lt 200 -or $r.transparentCorners -lt 3){throw 'Actual native independent desktop paint incomplete'}
+            if($r.visible -lt 3 -or $r.painted -lt 3 -or $r.clickThrough -lt 3 -or !$r.pointerStable -or !$r.notFocused -or $r.multiple -or $r.preConsent -or $r.paintErrors -or $r.oldRejected -lt 3 -or $r.exactBand -lt 200 -or $r.transparentCorners -lt 3 -or $r.hiddenBaseline -ne 1 -or $r.afterEqual -ne 1 -or $r.opaqueSamples -gt 3){throw 'Actual native independent desktop paint incomplete'}
           }finally{[IO.File]::WriteAllText((Join-Path $root 'probe-stop'),'stop');if(!$p.WaitForExit(5000)){Stop-Process -Id $p.Id -Force}}
