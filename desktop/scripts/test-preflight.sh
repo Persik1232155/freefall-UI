@@ -59,6 +59,20 @@ printf '%s\n' "$MOCK_APT"
 MOCK
 printf '#!/bin/sh\nexit 97\n' >"$tmp/bin/sudo"
 chmod +x "$tmp/bin/"*
+mkdir -p "$tmp/atspi/usr/share/dbus-1/services" "$tmp/atspi/usr/share/dbus-1/accessibility-services" "$tmp/atspi/usr/libexec"
+touch "$tmp/atspi/usr/share/dbus-1/services/org.a11y.Bus.service" "$tmp/atspi/usr/share/dbus-1/accessibility-services/org.a11y.atspi.Registry.service"
+touch "$tmp/atspi/usr/libexec/at-spi-bus-launcher" "$tmp/atspi/usr/libexec/at-spi2-registryd"
+chmod +x "$tmp/atspi/usr/libexec/"*
+atspi_components_at "$tmp/atspi"
+mv "$tmp/atspi/usr/libexec" "$tmp/atspi/usr/lib"
+atspi_components_at "$tmp/atspi"
+rm "$tmp/atspi/usr/lib/at-spi2-registryd"
+! atspi_components_at "$tmp/atspi"
+export MOCK_ATSPI=healthy
+atspi_available() { [[ "$MOCK_ATSPI" == healthy ]]; }
+[[ "$(MOCK_ATSPI=missing deps "$tmp/fixture" | sed '/^$/d')" == at-spi2-core ]]
+[[ "$(package_for arch at-spi2-core)" == at-spi2-core ]]
+[[ "$(package_for debian at-spi2-core)" == at-spi2-core ]]
 [[ -z "$(deps "$tmp/fixture" | sed '/^$/d')" ]]
 [[ "$(MOCK_LDD=missing deps "$tmp/fixture")" == libwebkit2gtk-4.1.so.0 ]]
 [[ "$(MOCK_LDD=incompatible deps "$tmp/fixture")" == incompatible ]]
@@ -122,7 +136,7 @@ notice() { printf 'notice: %s\n' "$1" >>"$MOCK_LOG"; }
 ask() { printf 'ask\n' >>"$MOCK_LOG"; return "${MOCK_ANSWER:-0}"; }
 install_terminal() {
     printf 'terminal %s\n' "$*" >>"$MOCK_LOG"
-    export MOCK_LDD=healthy MOCK_CACHE=healthy
+    export MOCK_LDD=healthy MOCK_CACHE=healthy MOCK_ATSPI=healthy
 }
 : >"$MOCK_LOG"
 main "$here/freefall-linux-preflight" "$tmp/fixture"
@@ -150,6 +164,16 @@ grep -q "^terminal .* arch webkit2gtk-4.1$" "$MOCK_LOG"
 : >"$MOCK_LOG"
 MOCK_LDD=missing MOCK_DISTRO=debian main "$here/freefall-linux-preflight" "$tmp/fixture"
 grep -q "^terminal .* debian libwebkit2gtk-4.1-0$" "$MOCK_LOG"
+: >"$MOCK_LOG"
+! MOCK_ATSPI=missing MOCK_ANSWER=1 main "$here/freefall-linux-preflight" "$tmp/fixture"
+grep -Fxq ask "$MOCK_LOG"
+! grep -Eq 'terminal|checkupdates|pacman' "$MOCK_LOG"
+: >"$MOCK_LOG"
+MOCK_ATSPI=missing MOCK_PLAN=at-spi2-core main "$here/freefall-linux-preflight" "$tmp/fixture"
+grep -q "^terminal .* arch at-spi2-core$" "$MOCK_LOG"
+: >"$MOCK_LOG"
+MOCK_ATSPI=missing MOCK_DISTRO=debian main "$here/freefall-linux-preflight" "$tmp/fixture"
+grep -q "^terminal .* debian at-spi2-core$" "$MOCK_LOG"
 mkdir "$tmp/entry" "$tmp/home"
 cp "$here/freefall-linux-preflight" "$here/freefall-desktop-launch" "$tmp/entry/"
 printf '#!/bin/sh\nprintf launched >"$FREEFALL_TEST_SENTINEL"\n' >"$tmp/entry/freefall-desktop"

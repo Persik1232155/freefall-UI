@@ -10,8 +10,15 @@ proof=root/'proof'; proof.mkdir(exist_ok=True)
 cli=home/'.local/bin/opencode'
 assert subprocess.check_output([str(cli),'--version'],text=True).strip() in ('2.3.0','opencode v2.3.0')
 phase=sys.argv[1]
-real=phase in ('real','real-click')
+real=phase in ('real','real-click','real-folder')
+folder=phase=='real-folder'
+folder_path=root/'folder-fixture';folder_ready=root/'folder-ready.json'
 mock_action=phase=='mock-action'
+ghost_mode=os.environ.get('FREEFALL_VERIFY_GHOST')=='1'
+assert not ghost_mode or mock_action, 'Ghost proof only runs deterministic synthetic Background phase'
+ghost=None
+if ghost_mode:
+    from verify_ghost_overlay import GhostProof
 private=real or mock_action
 controls=phase in ('mock-action','real-click')
 control_state=root/'control-state.json'
@@ -21,13 +28,55 @@ key=pathlib.Path(os.environ['FREEFALL_VISION_KEY_FILE']).read_text().strip() if 
 endpoint=os.environ['FREEFALL_VISION_BASE_URL'] if real else 'http://127.0.0.1:18085/v1'
 assert endpoint.startswith('http://127.0.0.1:') and endpoint.endswith('/v1')
 calls=[]
+def access_connection():
+    from gi.repository import Gio,GLib
+    session=Gio.bus_get_sync(Gio.BusType.SESSION,None)
+    session.call_sync('org.a11y.Bus','/org/a11y/bus','org.freedesktop.DBus.Properties','Set',GLib.Variant('(ssv)',('org.a11y.Status','IsEnabled',GLib.Variant('b',True))),None,Gio.DBusCallFlags.NONE,4000,None)
+    addr=session.call_sync('org.a11y.Bus','/org/a11y/bus','org.a11y.Bus','GetAddress',None,None,Gio.DBusCallFlags.NONE,4000,None).unpack()[0]
+    return Gio.DBusConnection.new_for_address_sync(addr,Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT|Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION,None,None)
+def inspect_target(conn,pid):
+    from gi.repository import Gio,GLib
+    def call(dest,path,iface,method,args=None):return conn.call_sync(dest,path,iface,method,args,None,Gio.DBusCallFlags.NONE,1500,None).unpack()
+    def pid_of(bus):return call('org.freedesktop.DBus','/org/freedesktop/DBus','org.freedesktop.DBus','GetConnectionUnixProcessID',GLib.Variant('(s)',(bus,)))[0]
+    def children(ref):return call(*ref,'org.a11y.atspi.Accessible','GetChildren')[0]
+    roots=children(('org.a11y.atspi.Registry','/org/a11y/atspi/accessible/root'))
+    target=[]
+    for r in roots:
+        try:
+            if pid_of(r[0])==pid:target.append(tuple(r))
+        except GLib.Error:pass
+    hits=[];queue=target[:];seen=set()
+    while queue and len(seen)<150:
+        ref=tuple(queue.pop(0))
+        if ref in seen:continue
+        seen.add(ref)
+        try:
+            if pid_of(ref[0])!=pid:continue
+            name=call(*ref,'org.freedesktop.DBus.Properties','Get',GLib.Variant('(ss)',('org.a11y.atspi.Accessible','Name')))[0]
+            role=call(*ref,'org.a11y.atspi.Accessible','GetRoleName')[0];flags=call(*ref,'org.a11y.atspi.Accessible','GetState')[0]
+            if name in ('Add one','QA entry','QA editor','Unrelated reference','Unrelated flag','File','Edit','View','Go','Help'):
+                ext=call(*ref,'org.a11y.atspi.Component','GetExtents',GLib.Variant('(u)',(0,)))
+                if len(ext)==1 and isinstance(ext[0],(list,tuple)):ext=ext[0]
+                hits.append({'name':name,'role':role,'rect':list(ext),'showing':bool(flags and flags[0]&(1<<25)),'enabled':bool(flags and flags[0]&(1<<8))})
+            queue.extend(children(ref))
+        except GLib.Error:pass
+    return len(target),hits
+
 def deterministic_action(messages):
-    content=messages[-1].get('content',[])
-    if isinstance(content,str):text=content
-    else:text='\n'.join(part.get('text','') for part in content if isinstance(part,dict) and part.get('type')=='text')
+    meta=[];text=''
+    for message in messages:
+        content=message.get('content')
+        if isinstance(content,str):parts=['string'];value=content
+        elif isinstance(content,list):parts=[str(part.get('type','unknown')) for part in content if isinstance(part,dict)];value='\n'.join(str(part.get('text','')) for part in content if isinstance(part,dict) and part.get('type') in ('text','input_text'))
+        else:parts=[type(content).__name__];value=''
+        rows=re.findall(r'(?m)^\s*#(\d+)\s+(\w+)\s+"([^"\n]+)"[^\n]*?\s+@(-?\d+),(-?\d+)\s*$',value)
+        known=[{'id':int(i),'role':r,'name':n,'center':[int(x),int(y)]} for i,r,n,x,y in rows if n in ('Add one','QA entry','Unrelated reference','Unrelated flag')]
+        meta.append({'role':message.get('role'),'parts':parts,'text_chars':len(value),'element_header':'Elements (accessibility' in value,'row_count':len(rows),'known_fixture_rows':known})
+        if message.get('role')=='user':text=value
+    print('Actual managed provider request schema (no text/image bytes): '+json.dumps(meta,separators=(',',':')),flush=True)
     if not control_state.is_file():raise ValueError('Synthetic target state unavailable')
     observed=json.loads(control_state.read_text())
-    if observed['reference']!='UNCHANGED' or observed['flag'] or observed['count']>1:raise ValueError('Unexpected independent fixture state')
+    if observed['reference']!='UNCHANGED' or observed['flag'] or observed['count']>(2 if ghost_mode else 1):raise ValueError('Unexpected independent fixture state')
     if observed['count']==0:role,name,verb='button','Add one','press'
     elif observed['text']!='SYNTHETIC OK':role,name,verb='field','QA entry','type'
     else:return 'done "Deterministic fixture verified"\n','done'
@@ -52,6 +101,11 @@ class Gateway(http.server.BaseHTTPRequestHandler):
             x=json.loads(self.rfile.read(n)); m=x.get('messages',[])
             image=any('data:image/' in json.dumps(v) for v in m); tools=len(x.get('tools') or [])
             assert self.path=='/v1/chat/completions' and self.headers.get('Authorization')=='Bearer '+key and x['model']==wire and image and tools==0
+            if ghost_mode:
+                assert ghost is not None, 'No synthetic ghost target prepared before request'
+                ghost.wait_first_request()
+                if any(c['action']=='press' for c in calls):ghost.wait_click()
+                if any(c['action']=='type' for c in calls):ghost.wait_second()
             out,action=deterministic_action(m) if mock_action else ('say \"Synthetic GUI verified\"\ndone \"Synthetic test complete\"\n','preview')
             calls.append({'image':image,'tools':tools,'roles':[v['role'] for v in m],'action':action})
             self.send_response(200);self.send_header('Content-Type','text/event-stream');self.end_headers()
@@ -399,17 +453,38 @@ try:
     print('Actual AppImage legacy2.3 catalog + exact selected managed model PASS',flush=True)
     if private:
         editor_file=root/'editor-value.txt';editor_file.write_text('')
-        if controls:
-            editor=subprocess.Popen([sys.executable,str(pathlib.Path(__file__).with_name('verify-background-controls.py')),str(control_state)],cwd=root,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
-            ed=window('^FreefallFixtureControls$');fixture_class='FreefallFixtureControls';height=430
+        if folder:
+            editor=subprocess.Popen([sys.executable,str(pathlib.Path(__file__).with_name('verify-filemanager.py')),str(folder_path),str(folder_ready)],cwd=root,stdout=subprocess.DEVNULL,stderr=None)
+            for _ in range(80):
+                if editor.poll() is not None:raise RuntimeError('Confined Thunar fixture failed to launch')
+                if folder_ready.is_file():break
+                time.sleep(.25)
+            else:raise RuntimeError('Confined Thunar fixture not ready')
+            info=json.loads(folder_ready.read_text());assert info['initial_empty'] is True and list(folder_path.iterdir())==[]
+            ed=info['wid'];target_pid=info['pid'];fixture_class='Thunar';height,width=600,850
+        elif controls:
+            editor=subprocess.Popen([sys.executable,str(pathlib.Path(__file__).with_name('verify-background-controls.py')),str(control_state)],cwd=root,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,env={**os.environ,'NO_AT_BRIDGE':'0','GTK_A11Y':'atspi'})
+            ed=window('^FreefallFixtureControls$');fixture_class='FreefallFixtureControls';height,width=430,650;target_pid=editor.pid
         else:
-            editor=subprocess.Popen([sys.executable,str(pathlib.Path(__file__).with_name('verify-editor.py')),str(editor_file)],cwd=root,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
-            ed=window('^FreefallFixtureEditor$');fixture_class='FreefallFixtureEditor';height=300
-        xdo('windowmove',ed,200,120);xdo('windowsize',ed,650,height)
+            editor=subprocess.Popen([sys.executable,str(pathlib.Path(__file__).with_name('verify-editor.py')),str(editor_file)],cwd=root,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,env={**os.environ,'NO_AT_BRIDGE':'0','GTK_A11Y':'atspi'})
+            ed=window('^FreefallFixtureEditor$');fixture_class='FreefallFixtureEditor';height,width=300,650;target_pid=editor.pid
+        xdo('windowmove',ed,200,120);xdo('windowsize',ed,width,height)
         props=cmd('xprop','-id',ed,'_NET_WM_PID','WM_CLASS',stdout=subprocess.PIPE,text=True).stdout
-        assert re.search(r'_NET_WM_PID\(CARDINAL\) = '+str(editor.pid)+r'\s*$',props,re.M), 'Synthetic target PID mismatch'
-        assert fixture_class in props and geometry(ed)==(200,120,650,height),'Synthetic target class or geometry mismatch'
-        target='pid:'+str(editor.pid)
+        assert re.search(r'_NET_WM_PID\(CARDINAL\) = '+str(target_pid)+r'\s*$',props,re.M), 'Synthetic target PID mismatch'
+        assert fixture_class in props and geometry(ed)==(200,120,width,height),'Synthetic target class or geometry mismatch'
+        target='pid:'+str(target_pid)
+        connection=access_connection()
+        for _ in range(30):
+            roots,hits=inspect_target(connection,target_pid)
+            if roots and any(x['name'] in ({'File','Edit','View','Go'} if folder else {'Add one'} if controls else {'QA editor'}) and x['showing'] and x['enabled'] for x in hits):break
+            time.sleep(.25)
+        names={x['name'] for x in hits if x['showing'] and x['enabled'] and len(x['rect'])==4 and x['rect'][2]>0 and x['rect'][3]>0}
+        assert roots and (bool(names&{'File','Edit','View','Go'}) if folder else names>=({'Add one','QA entry'} if controls else {'QA editor'})),'Actual synthetic target AT-SPI tree not registered'
+        print('Independent managed target AT-SPI roots='+str(roots)+' known widget bounds='+json.dumps(hits,separators=(',',':')),flush=True)
+        if ghost_mode:
+            boxes={name:[x['rect'] for x in hits if x['name']==name and x['role'] in roles and x['showing'] and x['enabled']] for name,roles in (('Add one',{'push button','button'}),('QA entry',{'text','entry','editbar'}))}
+            assert all(len(v)==1 for v in boxes.values())
+            ghost=GhostProof(root,editor.pid,ed,control_state,boxes['Add one'][0],boxes['QA entry'][0])
         regions[target]=[(390,270,440,120),(800,90,430,700)]
         print('Actual private target fixture PID/class/geometry independently verified',flush=True)
         xdo('windowraise',wid)
@@ -420,7 +495,10 @@ try:
         screen('background-settings')
         click(1150,64)
         click(670,373)
-        if controls:
+        if folder:
+            xdo('type','--clearmodifiers','Create one new folder named QA-FOLDER in the currently open empty file manager folder. Do not open a terminal, execute commands, navigate elsewhere, or change anything else. Stop after the folder exists.')
+            assert list(folder_path.iterdir())==[];print('Independent actual confined file-manager initial directory empty',flush=True)
+        elif controls:
             task='Click Add one exactly once. Then type SYNTHETIC OK in QA entry. Leave all other controls unchanged. Then stop.' if mock_action else 'Click the Add one button exactly once. Then stop.'
             xdo('type','--clearmodifiers',task)
             before=json.loads(control_state.read_text());assert before=={'count':0,'text':'','reference':'UNCHANGED','flag':False,'entry_changes':0}
@@ -449,19 +527,25 @@ try:
     wait('Screen sharing consent',80);screen('core-consent');consent_at=time.monotonic();primary_button('Screen sharing consent',(620,380,235,300),(390,205,450,190))
     if private:
         xdo('windowraise',ed);xdo('windowfocus',ed)
+        if ghost_mode:ghost.arm()
         def actual_oracle():
+            if folder:
+                paths=list(folder_path.iterdir());return len(paths)==1 and paths[0].name=='QA-FOLDER' and paths[0].is_dir() and not paths[0].is_symlink() and list(paths[0].iterdir())==[]
             if not controls:return editor_file.read_text()=='FREEFALL TEST OK'
             state=json.loads(control_state.read_text())
-            return state['count']==1 and state['reference']=='UNCHANGED' and state['flag'] is False and (state['text']=='SYNTHETIC OK' and state['entry_changes']>=1 if mock_action else state['text']=='' and state['entry_changes']==0)
+            return state['count']==(2 if ghost_mode else 1) and state['reference']=='UNCHANGED' and state['flag'] is False and (state['text']=='SYNTHETIC OK' and state['entry_changes']>=1 if mock_action else state['text']=='' and state['entry_changes']==0)
         end=time.monotonic()+240;next_ui=0
         while time.monotonic()<end:
             if actual_oracle():break
             if time.monotonic()>=next_ui:
                 next_ui=time.monotonic()+8
                 if a11y_find('Task failed') or a11y_find('Session finished'):break
+                if mock_action and len(calls)>=6 and all(x['action']=='wait' for x in calls):break
             time.sleep(.5)
         xdo('windowraise',wid);xdo('windowfocus',wid)
-        if controls:
+        if folder:
+            paths=list(folder_path.iterdir());print('Independent actual confined file-manager outcome: path_count='+str(len(paths))+'; exact_empty_folder='+str(actual_oracle()),flush=True)
+        elif controls:
             final=json.loads(control_state.read_text())
             print('Independent synthetic controls outcome: count='+str(final['count'])+'; exact_text='+str(final['text']=='SYNTHETIC OK')+'; text_empty='+str(final['text']=='')+'; entry_changes='+str(final['entry_changes'])+'; unrelated_unchanged='+str(final['reference']=='UNCHANGED' and not final['flag']),flush=True)
         else:print('Independent editor outcome: exact='+str(editor_file.read_text()=='FREEFALL TEST OK')+'; empty='+str(editor_file.read_text()=='')+'; length='+str(len(editor_file.read_text())),flush=True)
@@ -469,6 +553,7 @@ try:
         screen('actual-control-result');action_at=time.monotonic()
         wait('Session finished',45)
         assert actual_oracle(),'Independent fixture changed before session completion'
+        if ghost_mode:ghost.finish()
         exact_synthetic_error()
         if mock_action:
             assert [x['action'] for x in calls if x['action']!='wait']==['press','type','done'] and all(x['image'] and x['tools']==0 for x in calls)
@@ -483,5 +568,6 @@ except Exception:
     if private:exact_synthetic_error()
     raise
 finally:
+    if ghost is not None:ghost.close()
     stop(editor);stop(app)
     if gateway:gateway.shutdown();gateway.server_close()

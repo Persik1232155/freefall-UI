@@ -1,6 +1,6 @@
 # Freefall Desktop 0.5.7
 
-A Tauri 2 shell for Freefall v0.3.1 with a narrow task timer-only modification on Linux x86-64.
+A Tauri 2 shell for Freefall v0.3.1 with a narrow task timer modification and visual-only client telemetry on Linux x86-64.
 
 ## Build from source
 
@@ -15,7 +15,7 @@ cargo test --release --locked --features tauri/custom-protocol
 cargo build --release --locked --features tauri/custom-protocol
 ```
 
-The core build script checks out the pinned upstream commit, verifies and applies the timer-only source patch, runs offline tests and builds the AppImage with the upstream packaging script. The artifact SHA-256 and source provenance are generated and included in each package. It does not execute live tasks. The binary resource is intentionally untracked in git. For a graphical package, install the official Tauri CLI and use `cargo tauri build --bundles appimage`; packaging may require the additional Tauri Linux bundling tools. The published thin AppImage and Arch package are Linux x86-64 builds.
+The core build script checks out the pinned upstream commit, verifies and applies the timer and visual-only client observer patches, runs offline tests and builds the AppImage with the upstream packaging script. The artifact SHA-256 and source provenance are generated and included in each package. It does not execute live tasks. The binary resource is intentionally untracked in git. For a graphical package, install the official Tauri CLI and use `cargo tauri build --bundles appimage`; packaging may require the additional Tauri Linux bundling tools. The published thin AppImage and Arch package are Linux x86-64 builds.
 
 UI tests run in Chromium with mock IPC instead of real capture/model calls. Install Playwright in a local development environment, set `FREEFALL_CHROME` to an installed Chromium executable and run the test scripts:
 
@@ -50,3 +50,5 @@ English, Spanish, French, Brazilian Portuguese, Russian, German, Indonesian, Tur
 ## Hyprland shortcut
 
 Choose Ctrl+Space or Ctrl+Shift+Space in Preferences and enable the Hyprland shortcut. Freefall registers its dedicated Wayland global-shortcut action and checks the current compositor bindings before adding a session binding. It does not edit your Hyprland configuration or replace a conflicting shortcut. If you reload Hyprland’s configuration, reapply the shortcut in Preferences. The tray remains available. When registered, the shortcut opens or hides the assistant, or stops an active task; closing the idle window keeps the registered shortcut available until Quit. Other Wayland compositors may not support this integration.
+
+The virtual cursor is a separate, click-through visual for an owned task on X11 and Windows. It receives only authenticated numeric geometry after the original consent and only for a bound private application. Preview/Guide proposals do not mean a click happened; completed action feedback is emitted only after the existing native client accepts and executes the original action. It never warps the system pointer and never changes Drive, capture, input, stop or confirmation behavior. Full-screen capture is excluded because the overlay must not alter what the model sees. Wayland/Hyprland private portal streams do not expose an independently verifiable global window origin or selected-window identity; no global cursor is displayed on those sessions until an exact binding and compositor-specific rendering path can be verified.

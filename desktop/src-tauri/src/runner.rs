@@ -225,6 +225,8 @@ fn classify_failure(line: &str) -> Option<Diagnostic> {
         ("pipewire-stream", "Freefall reported a PipeWire capture problem. Check the system’s screen-sharing services and retry in the desktop session.")
     } else if any(&["screencast", "remote desktop portal", "org.freedesktop.portal", "portal:"]) {
         ("screen-portal", "Freefall reported a desktop screen-sharing portal problem. Check the desktop’s XDG portal backend and screen-share permission.")
+    } else if any(&["private mode needs the at-spi bus", "org.a11y.bus", "at-spi2-core"]) {
+        ("accessibility-bus", "Private app control requires the Linux accessibility service (at-spi2-core). Check that it is installed and available in your desktop session before retrying.")
     } else if any(&["no display", "no visible window", "x11 connect", "failed to open display", "display is not set", "display unavailable"]) {
         ("display", "Freefall reported an unavailable display or target window. Open the intended app in the active graphical session and retry.")
     } else if any(&["owner proof", "owner handshake", "owner token", "brain did not prove", "brain identity"]) {
@@ -544,6 +546,8 @@ pub fn stop_task(app: AppHandle, state: State<'_, RunnerState>, run_id: u64) -> 
     Ok(())
 }
 
+pub(crate) fn ghost_permitted(state:&RunnerState,id:u64)->bool{state.0.lock().unwrap_or_else(|e|e.into_inner()).active.as_ref().is_some_and(|a|a.id==id&&a.phase=="running"&&!a.stop&&!a.awaiting_consent)}
+
 pub fn is_running(state: &RunnerState) -> bool {
     state.0.lock().unwrap_or_else(|e| e.into_inner()).active.is_some()
 }
@@ -799,6 +803,7 @@ fn run(
         ("FREEFALL_OWNER_TOKEN".into(), token.clone()),
         ("FREEFALL_OWNER_BRAIN".into(), brain_url.clone()),
     ]);
+    let _ghost=crate::ghost_cursor::GhostRun::start(app,state,id,request.private_target.as_deref().is_some_and(|s|!s.trim().is_empty())).map(|(guard,env)|{client_env.extend(env);guard});
     let brain_env = owned_brain_env(&request, provider_env, token);
     let mut brain = start_brain(path, addr, &config.0, &brain_env)?;
     drop(brain_env);
@@ -995,6 +1000,7 @@ mod tests {
         assert!(!d.message.contains("private.invalid"));
         assert_eq!(classify_failure("error: port 43210 is already in use").unwrap().code, "port-busy");
         assert_eq!(classify_failure("error: Freefall's Linux client needs PipeWire's library (libpipewire-0.3.so.0)").unwrap().code, "pipewire-library");
+        assert_eq!(classify_failure("error: Private mode needs the AT-SPI bus (at-spi2-core): private details").unwrap().code, "accessibility-bus");
         assert!(classify_failure("arbitrary unrecognized trace with secret").is_none());
     }
 

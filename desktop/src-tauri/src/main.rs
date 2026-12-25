@@ -4,6 +4,7 @@ mod runner;
 mod bridge_consent;
 mod opencode_bridge;
 mod desktop_shell;
+mod ghost_cursor;
 #[cfg(target_os = "linux")]
 mod hyprland_shortcut;
 mod local_export;
@@ -23,6 +24,7 @@ fn main() {
         ])
         .setup(|app| {
             desktop_shell::initialize(app);
+            ghost_cursor::initialize(app);
             let show = MenuItem::with_id(app, "show", "Open Freefall", true, None::<&str>)?;
             let stop = MenuItem::with_id(app, "stop", "Stop active task", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
