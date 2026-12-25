@@ -1,10 +1,10 @@
-name: Attach verified Linux 0.5.7 revision 4
+name: Attach verified Linux 0.5.7 revision 5
 
 on:
-  workflow_run:
-    workflows: ['Freefall Desktop Linux release']
-    types: [completed]
+  push:
     branches: [main]
+    paths:
+      - '.github/workflows/unified-linux-r4.yml'
 
 permissions:
   actions: read
@@ -12,16 +12,16 @@ permissions:
 
 jobs:
   attach:
-    if: github.repository == 'Persik1232155/freefall-UI' && github.event.workflow_run.id == 51748459909 && github.event.workflow_run.head_sha == 'f20ed9e775cd21ed020e9f5089f664439824de53' && github.event.workflow_run.conclusion == 'success'
+    if: github.repository == 'Persik1232155/freefall-UI' && github.event.head_commit.message == 'Attach verified Linux 0.5.7 revision 5'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - name: Download the exact verified Linux build
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          name: freefall-desktop-linux-0.5.7-r4-f20ed9e775cd21ed020e9f5089f664439824de53
+          name: freefall-desktop-linux-0.5.7-r5-add413edb04caea2d8f7efbd72d03a0ea92bb429
           path: candidate
-          run-id: 51748459909
+          run-id: 51751981809
           github-token: ${{ github.token }}
       - name: Verify and append the new Linux revision to the unified release
         env:
@@ -31,8 +31,8 @@ jobs:
           set -euo pipefail
           tag=desktop-v0.5.7
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha)" = 5a85eaa3e09afbc9f617e42817ce7df893df932b
-          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/51748459909" --jq .head_sha)" = f20ed9e775cd21ed020e9f5089f664439824de53
-          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/51748459909" --jq .conclusion)" = success
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/51751981809" --jq .head_sha)" = add413edb04caea2d8f7efbd72d03a0ea92bb429
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/51751981809" --jq .conclusion)" = success
           gh api "repos/$GITHUB_REPOSITORY/releases/497000951" > "$RUNNER_TEMP/initial.json"
           python3 - <<'PY'
           import hashlib, json, os
@@ -40,23 +40,25 @@ jobs:
           release = json.loads(Path(os.environ['RUNNER_TEMP'], 'initial.json').read_text())
           assert release['id'] == 497000951 and release['tag_name'] == 'desktop-v0.5.7' and not release['draft']
           old = {
-              'Freefall-Desktop-0.5.7-linux-x86_64-r3.AppImage': (939196841,84531704,'sha256:591af8bd1d9afec5b4719735f487314c9daf1697a63af2f52c86a89461278401'),
-              'freefall-desktop-bin-0.5.7-3-x86_64.pkg.tar.zst': (939196839,82673206,'sha256:9c0be49b3badec4e6cec853c7be68c2eb5df8c654d2ac3b91013e96977fbff73'),
-              'SHA256SUMS-desktop-0.5.7-r3.txt': (939196844,228,'sha256:dadc5af793a8fa38da19706956a6cf180f87e8b401b726cc6a2ac204f4954ff3'),
+              'Freefall-Desktop-0.5.7-linux-x86_64-r4.AppImage': (939284508,84552184,'sha256:791553b7a79e34f8a14eb8d9b7970753a277d21b39f7a54e2954b9613f96698c'),
+              'freefall-desktop-bin-0.5.7-4-x86_64.pkg.tar.zst': (939284510,82680963,'sha256:8e34c6035b65fe286e42c110bd01850ff3909824463ca00b5da8dd660a50ef54'),
+              'SHA256SUMS-desktop-0.5.7-r4.txt': (939284509,228,'sha256:f7462e8c04bb3f879ca0e348a27ee11664835fb0f37d039c04ee41b4e79897b3'),
           }
           windows = {
-              'Freefall-Desktop-0.5.7-windows-x86_64-setup.exe': (939214991,32635167,'sha256:ea07e3d770a3dc5304ee1693364e66435b52818589b16630cd640b36d9d28701'),
-              'Freefall-Desktop-0.5.7-windows-x86_64.msi': (939214975,45273212,'sha256:b2b7e2cf3dc6508559a6dff4400579b1bf57d512af4b1d98e8ba83b321ab4e56'),
-              'SHA256SUMS-windows-0.5.7.txt': (939214988,224,'sha256:a4988c52d0d5f56542400798728fe2d11432e9492374ec5a21b242671e3132b2'),
+              'Freefall-Desktop-0.5.7-windows-x86_64-r4-setup.exe': (939298061,32647363,'sha256:e740f6a2ba078e388b1f5ac43801f0014ecde016ae557ccbf3c0924179e5a845'),
+              'Freefall-Desktop-0.5.7-windows-x86_64-r4.msi': (939298069,45281404,'sha256:fb180f5ce08a3a37f10c35cb8837df8404bf1ce010e63eea8b2045513ac287a8'),
+              'SHA256SUMS-windows-0.5.7-r4.txt': (939298067,228,'sha256:1dba91deb566851e5969c1d7e89261cb9ac572d085aa7821577c0e3cfce28e0d'),
           }
           assert {a['name']: (a['id'], a['size'], a['digest']) for a in release['assets']} == {**old,**windows}
           old = {name:(size,digest) for name,(_,size,digest) in old.items()}
           windows = {name:(size,digest) for name,(_,size,digest) in windows.items()}
           files = {p.name:p for p in Path('candidate').iterdir() if p.is_file()}
-          assert set(files) == {'Freefall-Desktop-0.5.7-linux-x86_64-r4.AppImage', 'freefall-desktop-bin-0.5.7-4-x86_64.pkg.tar.zst', 'SHA256SUMS-desktop-0.5.7-r4.txt'}
-          sums = files['SHA256SUMS-desktop-0.5.7-r4.txt'].read_text().splitlines()
-          assert len(sums) == 2 and {line.split()[1] for line in sums} == set(files)-{'SHA256SUMS-desktop-0.5.7-r4.txt'}
+          assert set(files) == {'Freefall-Desktop-0.5.7-linux-x86_64-r5.AppImage', 'freefall-desktop-bin-0.5.7-5-x86_64.pkg.tar.zst', 'SHA256SUMS-desktop-0.5.7-r5.txt'}
+          sums = files['SHA256SUMS-desktop-0.5.7-r5.txt'].read_text().splitlines()
+          assert len(sums) == 2 and {line.split()[1] for line in sums} == set(files)-{'SHA256SUMS-desktop-0.5.7-r5.txt'}
           records = {name:(p.stat().st_size, 'sha256:'+hashlib.file_digest(p.open('rb'),'sha256').hexdigest()) for name,p in files.items()}
+          assert records['Freefall-Desktop-0.5.7-linux-x86_64-r5.AppImage']==(84560376,'sha256:14413bb19359e71ef87adb9e4a58c95b5e1264091d828337cff78c13a34e1a91')
+          assert records['freefall-desktop-bin-0.5.7-5-x86_64.pkg.tar.zst']==(82697364,'sha256:15acea1f53ee30582720f6221db85b5794d6d51b8ca2e4cf5a190b2d7a7f6924')
           for line in sums:
               digest, name = line.split()
               assert records[name][1] == 'sha256:'+digest
@@ -64,8 +66,8 @@ jobs:
           Path(os.environ['RUNNER_TEMP'], 'new.json').write_text(json.dumps({**windows,**records}))
           print(json.dumps(records))
           PY
-          (cd candidate && sha256sum --strict -c SHA256SUMS-desktop-0.5.7-r4.txt)
-          gh release upload "$tag" candidate/Freefall-Desktop-0.5.7-linux-x86_64-r4.AppImage candidate/freefall-desktop-bin-0.5.7-4-x86_64.pkg.tar.zst candidate/SHA256SUMS-desktop-0.5.7-r4.txt --repo "$GITHUB_REPOSITORY"
+          (cd candidate && sha256sum --strict -c SHA256SUMS-desktop-0.5.7-r5.txt)
+          gh release upload "$tag" candidate/Freefall-Desktop-0.5.7-linux-x86_64-r5.AppImage candidate/freefall-desktop-bin-0.5.7-5-x86_64.pkg.tar.zst candidate/SHA256SUMS-desktop-0.5.7-r5.txt --repo "$GITHUB_REPOSITORY"
           gh api "repos/$GITHUB_REPOSITORY/releases/497000951" > "$RUNNER_TEMP/updated.json"
           python3 - <<'PY'
           import json, os
@@ -74,19 +76,19 @@ jobs:
           expected = json.loads(Path(os.environ['RUNNER_TEMP'],'expected.json').read_text())
           assert {a['name']:[a['size'],a['digest']] for a in release['assets']}==expected
           assert all(a['state']=='uploaded' for a in release['assets'])
-          body = """Freefall Desktop 0.5.7 revision 4 improves automatic resolution of OpenCode models. It retrieves resolved model metadata from the installed OpenCode V1 verbose model list or V2 model API, where enabled and supported. It preserves compatible endpoint, protocol, alias and image capability details rather than guessing from provider names. The composer remains searchable and contains only actual OpenCode models. Unsupported protocols, missing endpoints and image-input limitations are explained separately; provider authentication is still separate and credentials are not copied.
+          body = """Freefall Desktop 0.5.7 revision 5 expands automatic model resolution using OpenCode's pinned generated provider capability table and verified direct Chat Completions transports. It keeps Start in the composer instead of automatically redirecting to model settings; missing credentials, endpoints, and unsupported protocols are explained inline. Models requiring a provider API key still need the credential for the direct adapter; the saved OpenCode credential companion is not included in this revision.
 
           ## Platform builds
 
-          - **Linux x86-64 — revision 4 available.** Use the new AppImage or Arch/CachyOS package below. Requires glibc 2.39 or newer, GTK 3, WebKitGTK 4.1, PipeWire and a compatible desktop.
-          - **Windows x64 — revision 4 in verification.** The attached revision 3 installers have a known limitation when resolving some OpenCode providers. Use the corrected revision 4 when published.
-          - **macOS Apple Silicon — revision 4 in verification.** No macOS installer is currently attached.
+          - **Linux x86-64 — revision 5 available.** AppImage or Arch/CachyOS package. Requires glibc 2.39 or newer, GTK 3, WebKitGTK 4.1, PipeWire and a compatible desktop.
+          - **Windows x64 — revision 4 available.** The next integrated update is in development.
+          - **macOS Apple Silicon — in verification.** No macOS installer is currently attached.
 
           ## Verification
 
-          Linux revision 4 passed native and mock UI tests, extracted-package verification, and the model-resolution regression using actual official OpenCode v2.4.5 metadata emitted by an isolated configured gateway. The official OpenCode CLI was separately tested from a cold start through model-list initialization and the model API. The unchanged core was reused by exact SHA-256. No actual user credentials, live capture or external model inference were exercised. The optional checksum file verifies download integrity.
+          Linux revision 5 passed 31 native tests and the sandbox UI suite including Start-button validation, actual official OpenCode v2.4.5 metadata for an isolated configured DeepSeek gateway, the pinned upstream protocol table, and extracted-package verification. The original Freefall streaming provider was independently tested against a local fixture with actual resolved model/endpoint metadata and a synthetic image. No live user authentication or external model inference was exercised. The unchanged core was reused by exact SHA-256. Checksums are optional for installation.
 
-          [Revision 4 source](https://github.com/Persik1232155/freefall-UI/tree/f20ed9e775cd21ed020e9f5089f664439824de53) · [Exact source archive](https://github.com/Persik1232155/freefall-UI/archive/f20ed9e775cd21ed020e9f5089f664439824de53.tar.gz)
+          [Linux revision 5 source](https://github.com/Persik1232155/freefall-UI/tree/add413edb04caea2d8f7efbd72d03a0ea92bb429) · [Windows revision 4 source](https://github.com/Persik1232155/freefall-UI/tree/74076e4d93a84dc187dc38c33f41f6a0f27de070)
 
           Shell additions use MITNC-1.0; upstream MIT and third-party notices remain intact.
           """
@@ -102,7 +104,7 @@ jobs:
           assert r['tag_name']=='desktop-v0.5.7' and not r['draft'] and len(r['assets'])==9
           print(r['html_url'])
           PY
-          for id in 939196841 939196839 939196844; do
+          for id in 939284508 939284510 939284509; do
             gh api "repos/$GITHUB_REPOSITORY/releases/assets/$id" -X DELETE
           done
           gh api "repos/$GITHUB_REPOSITORY/releases/497000951" > "$RUNNER_TEMP/final.json"
