@@ -629,5 +629,11 @@
   "No OpenCode models found. Enable the installed OpenCode model list or check your OpenCode configuration.": "No se encontraron modelos de OpenCode. Activa la lista del programa instalado o revisa tu configuración.",
   "Only saved configuration or public catalog metadata is available. Enable the installed OpenCode model list to see connected models.": "Solo hay configuración guardada o metadatos de catálogo público. Activa la lista del programa instalado para ver los modelos conectados.",
   "The selected OpenCode model changed. Refresh the model catalog.": "El modelo de OpenCode seleccionado cambió. Actualiza el catálogo.",
-  "Only explicitly configured models are available. Enable the installed OpenCode model list to see connected models.": "Solo están disponibles los modelos configurados explícitamente. Activa la sincronización de OpenCode instalado para ver los modelos conectados."
+  "Only explicitly configured models are available. Enable the installed OpenCode model list to see connected models.": "Solo están disponibles los modelos configurados explícitamente. Activa la sincronización de OpenCode instalado para ver los modelos conectados.",
+  "OpenCode requires custom request settings": "OpenCode requiere parámetros de solicitud especiales",
+  "Model disabled in OpenCode": "Modelo desactivado en OpenCode",
+  "Free model restricted to OpenCode": "Modelo gratuito exclusivo de OpenCode",
+  "Unsupported provider protocol": "Protocolo del proveedor no compatible",
+  "Model endpoint missing or unsupported": "Falta el endpoint o no es compatible",
+  "Provider unavailable on this platform": "Proveedor no disponible en esta plataforma"
 }

@@ -629,5 +629,11 @@
   "No OpenCode models found. Enable the installed OpenCode model list or check your OpenCode configuration.": "No OpenCode models found. Enable the installed OpenCode model list or check your OpenCode configuration.",
   "Only saved configuration or public catalog metadata is available. Enable the installed OpenCode model list to see connected models.": "Only saved configuration or public catalog metadata is available. Enable the installed OpenCode model list to see connected models.",
   "The selected OpenCode model changed. Refresh the model catalog.": "The selected OpenCode model changed. Refresh the model catalog.",
-  "Only explicitly configured models are available. Enable the installed OpenCode model list to see connected models.": "Only explicitly configured models are available. Enable the installed OpenCode model list to see connected models."
+  "Only explicitly configured models are available. Enable the installed OpenCode model list to see connected models.": "Only explicitly configured models are available. Enable the installed OpenCode model list to see connected models.",
+  "OpenCode requires custom request settings": "OpenCode requires custom request settings",
+  "Model disabled in OpenCode": "Model disabled in OpenCode",
+  "Free model restricted to OpenCode": "Free model restricted to OpenCode",
+  "Unsupported provider protocol": "Unsupported provider protocol",
+  "Model endpoint missing or unsupported": "Model endpoint missing or unsupported",
+  "Provider unavailable on this platform": "Provider unavailable on this platform"
 }

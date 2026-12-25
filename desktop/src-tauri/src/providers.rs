@@ -69,6 +69,7 @@ pub struct ImportedProfile {
     #[serde(default)] pub listed_live: bool,
     #[serde(default)] pub vision: Option<bool>,
     #[serde(default)] pub catalog_only: bool,
+    #[serde(default)] pub unavailable_reason: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -217,7 +218,7 @@ pub fn provider_settings(app: AppHandle) -> Result<ProviderSettings, String> {
 pub fn save_provider_settings(app: AppHandle, settings: ProviderSettings) -> Result<ProviderSettings, String> { write_settings(&settings_path(&app)?, settings) }
 
 fn map_opencode(id: &str, definition: Option<&Value>, model: Option<&Value>) -> Option<&'static str> {
-    let canonical=definition.and_then(|d|d.get("canonical")).and_then(Value::as_str).unwrap_or(id);
+    let canonical=model.and_then(|d|d.get("canonical")).or_else(||definition.and_then(|d|d.get("canonical"))).and_then(Value::as_str).unwrap_or(id);
     let known = match canonical {
         "openai" => Some("openai"), "chatgpt" | "codex" => Some("chatgpt"), "anthropic" | "claude" => Some("anthropic"),
         "deepseek" => Some("deepseek"), "xai" | "grok" => Some("grok"), "moonshot" | "moonshotai" | "kimi" => Some("kimi"),
@@ -225,27 +226,30 @@ fn map_opencode(id: &str, definition: Option<&Value>, model: Option<&Value>) -> 
         "ollama" => Some("ollama"), "lmstudio" | "lm-studio" => Some("lmstudio"), "vllm" => Some("vllm"), "vercel" => Some("vercel"),
         "openai-compatible" => Some("openai-compatible"), _ => None,
     };
-    let package = model.and_then(|d| d.get("package").or_else(||d.get("npm")).or_else(||d.pointer("/api/npm"))).or_else(||definition.and_then(|d|d.get("package").or_else(||d.get("npm")))).and_then(Value::as_str);
-
-    if package.is_some_and(|p| matches!(p, "@ai-sdk/openai-compatible" | "aisdk:@ai-sdk/openai-compatible" | "aisdk:openai-compatible" | "@opencode/ai/providers/openai-compatible" | "openai-compatible")) {
+    let package = model.and_then(|d| d.get("package").or_else(||d.get("npm")).or_else(||d.pointer("/api/npm"))).or_else(||definition.and_then(|d|d.get("package").or_else(||d.get("npm")))).and_then(Value::as_str).map(|p|p.strip_prefix("aisdk:").unwrap_or(p));
+    let protocol=model.and_then(|d|d.get("protocol")).and_then(Value::as_str);
+    let endpoint=import_endpoint(definition,model,"openai-compatible").ok().flatten();
+    if matches!(package,Some("@ai-sdk/openai-compatible" | "openai-compatible" | "@opencode/ai/providers/openai-compatible" | "@opencode/ai/providers/openai/chat")) ||
+       (protocol==Some("chat-completions") && matches!(package,Some("@ai-sdk/openai"|"@opencode/ai/providers/openai"))) {
         return if matches!(known,Some("ollama"|"lmstudio"|"vllm")) {known} else {Some("openai-compatible")};
     }
     if let Some(package) = package {
-        let transport = package.strip_prefix("aisdk:").unwrap_or(package);
-        let matching = match known {
-            Some("openai") => matches!(transport,"@ai-sdk/openai"|"@opencode/ai/providers/openai"),
-            Some("anthropic") => matches!(transport,"@ai-sdk/anthropic"|"@opencode/ai/providers/anthropic"),
-            Some("deepseek") => matches!(transport,"@ai-sdk/deepseek"|"@opencode/ai/providers/deepseek"),
-            Some("grok") => matches!(transport,"@ai-sdk/xai"|"@opencode/ai/providers/xai"),
-            Some("gemini") => matches!(transport,"@ai-sdk/google"|"@opencode/ai/providers/google"),
-            Some("vertex") => matches!(transport,"@ai-sdk/google-vertex"|"@opencode/ai/providers/google-vertex"),
-            Some("openrouter") => matches!(transport,"@openrouter/ai-sdk-provider"|"@opencode/ai/providers/openrouter"),
-            Some("kimi") => matches!(transport,"@ai-sdk/moonshotai"|"@opencode/ai/providers/moonshotai"),
-            Some("vercel") => matches!(transport,"@ai-sdk/gateway"|"@opencode/ai/providers/gateway"),
-            _ => false,
-        };
-        return if matching {known} else {None};
+        let native = match package {
+            "@ai-sdk/openai"|"@opencode/ai/providers/openai"|"@opencode/ai/providers/openai/responses" => Some("openai"),
+            "@ai-sdk/anthropic"|"@opencode/ai/providers/anthropic" => Some("anthropic"),
+            "@ai-sdk/deepseek"|"@opencode/ai/providers/deepseek" => Some("deepseek"),
+            "@ai-sdk/xai"|"@opencode/ai/providers/xai" => Some("grok"),
+            "@ai-sdk/google"|"@opencode/ai/providers/google" => Some("gemini"),
+            "@ai-sdk/google-vertex"|"@opencode/ai/providers/google-vertex"|"@opencode/ai/providers/google-vertex/gemini" => None,
+            "@opencode/ai/providers/google-vertex/chat" => Some("vertex"),
+            "@openrouter/ai-sdk-provider"|"@opencode/ai/providers/openrouter" => Some("openrouter"),
+            "@ai-sdk/moonshotai"|"@opencode/ai/providers/moonshotai" => Some("kimi"),
+            "@ai-sdk/gateway"|"@opencode/ai/providers/gateway" => Some("vercel"),
+            _ => None,
+        }?;
+        return if known==Some(native) || endpoint.as_deref().is_some_and(|url| info(native).is_some_and(|p|p.default_base_url==Some(url))) {Some(native)} else {None};
     }
+    if known.is_none()&&endpoint.is_some()&&definition.and_then(|d|d.get("implicitCompatible")).and_then(Value::as_bool)==Some(true){return Some("openai-compatible");}
     known
 }
 
@@ -297,10 +301,12 @@ fn profile_from(model_ref: &str, map: &serde_json::Map<String, Value>) -> Result
         validate(ProviderSettings { provider:id.into(), model:normalized.clone(), base_url, open_code_sync:true }).ok()
     });
     let base_url = settings.as_ref().and_then(|s| s.base_url.clone()).or_else(|| import_endpoint(def,model_def,"openai-compatible").ok().flatten());
+    let custom_request=[def,model_def].into_iter().flatten().any(|d|d.get("manualSetup").and_then(Value::as_bool)==Some(true));
     let enabled = [def,model_def].into_iter().flatten().all(|d|d.get("enabled").and_then(Value::as_bool)!=Some(false)&&d.get("disabled").and_then(Value::as_bool)!=Some(true)&&d.get("activation").and_then(Value::as_str)!=Some("disabled")&&d.get("manualSetup").and_then(Value::as_bool)!=Some(true));
     let vision=model_def.and_then(model_vision);
+    let unavailable_reason=if vision==Some(false){Some("Image input required")}else if custom_request{Some("OpenCode requires custom request settings")}else if !enabled{Some("Model disabled in OpenCode")}else if provider=="opencode"&&(model_id.ends_with("-free")||model_def.and_then(|d|d.get("openCodeFree")).and_then(Value::as_bool)==Some(true)){Some("Free model restricted to OpenCode")}else if mapped.is_none(){Some("Unsupported provider protocol")}else if settings.is_none(){Some("Model endpoint missing or unsupported")}else if p.is_none_or(|p|!p.available){Some("Provider unavailable on this platform")}else{None};
     let fallback_name = if mapped == Some("openai-compatible") && provider != "openai-compatible" { provider.to_owned() } else { p.map(|x| x.name.to_owned()).unwrap_or_else(|| provider.to_owned()) };
-    Ok(ImportedProfile { id: mapped.map(str::to_owned).unwrap_or_else(|| provider.to_owned()), name: metadata_name(def.and_then(|d|d.get("name"))).unwrap_or(fallback_name), model: settings.as_ref().map(|s|s.model.clone()).unwrap_or(normalized), base_url, auth:p.map(|p|p.auth).unwrap_or("manual").into(), available:enabled && vision!=Some(false) && settings.is_some() && p.is_some_and(|p|p.available), original_provider:provider.into(), original_model:model_id.into(), model_name:metadata_name(model_def.and_then(|d|d.get("name"))), sources:vec![], listed_live:false, vision, catalog_only:false })
+    Ok(ImportedProfile { id: mapped.map(str::to_owned).unwrap_or_else(|| provider.to_owned()), name: metadata_name(def.and_then(|d|d.get("name"))).unwrap_or(fallback_name), model: settings.as_ref().map(|s|s.model.clone()).unwrap_or(normalized), base_url, auth:p.map(|p|p.auth).unwrap_or("manual").into(), available:unavailable_reason.is_none(), original_provider:provider.into(), original_model:model_id.into(), model_name:metadata_name(model_def.and_then(|d|d.get("name"))), sources:vec![], listed_live:false, vision, catalog_only:false, unavailable_reason:unavailable_reason.map(str::to_owned) })
 }
 
 fn profile_key(p:&ImportedProfile)->(String,String,String,String,Option<String>,String,Option<String>,bool) {
@@ -312,7 +318,7 @@ const MAX_OPENCODE_MODELS: usize=4096;
 fn model_vision(value:&Value)->Option<bool>{
     if let Some(b)=value.pointer("/capabilities/input/image").and_then(Value::as_bool){return Some(b);}
     for path in ["/capabilities/input","/modalities/input"] {
-        if let Some(a)=value.pointer(path).and_then(Value::as_array){return Some(a.iter().any(|v|v.as_str()==Some("image")));}
+        if let Some(a)=value.pointer(path).and_then(Value::as_array){return Some(a.iter().any(|v|v.as_str().is_some_and(|s|s=="image"||s.starts_with("image/"))));}
     }
     value.get("vision").and_then(Value::as_bool)
 }
@@ -358,7 +364,7 @@ fn parse_opencode_value(data:&Value, additional:&[String],limit:usize,warnings:&
             Ok(mut profile)=>{
                 let disabled=data.get("disabled_providers").and_then(Value::as_array).is_some_and(|a|a.iter().any(|v|v.as_str()==Some(profile.original_provider.as_str())));
                 let allowed=data.get("enabled_providers").and_then(Value::as_array).is_none_or(|a|a.iter().any(|v|v.as_str()==Some(profile.original_provider.as_str())));
-                profile.available &= !disabled && allowed;
+                if disabled||!allowed{profile.available=false;profile.unavailable_reason=Some("Model disabled in OpenCode".into());}
                 if seen.insert(profile_key(&profile)){result.push(profile);}
             },
             Err(())=>omitted+=1

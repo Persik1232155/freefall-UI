@@ -629,5 +629,11 @@
   "No OpenCode models found. Enable the installed OpenCode model list or check your OpenCode configuration.": "Không tìm thấy mô hình OpenCode. Bật danh sách từ ứng dụng đã cài đặt hoặc kiểm tra cấu hình.",
   "Only saved configuration or public catalog metadata is available. Enable the installed OpenCode model list to see connected models.": "Chỉ có cấu hình đã lưu hoặc dữ liệu danh mục công khai. Bật danh sách từ ứng dụng đã cài đặt để xem các mô hình đã kết nối.",
   "The selected OpenCode model changed. Refresh the model catalog.": "Mô hình OpenCode đã chọn đã thay đổi. Hãy làm mới danh mục.",
-  "Only explicitly configured models are available. Enable the installed OpenCode model list to see connected models.": "Chỉ các mô hình được cấu hình rõ ràng mới khả dụng. Bật đồng bộ với OpenCode đã cài đặt để xem các mô hình đã kết nối."
+  "Only explicitly configured models are available. Enable the installed OpenCode model list to see connected models.": "Chỉ các mô hình được cấu hình rõ ràng mới khả dụng. Bật đồng bộ với OpenCode đã cài đặt để xem các mô hình đã kết nối.",
+  "OpenCode requires custom request settings": "OpenCode yêu cầu thiết lập yêu cầu riêng",
+  "Model disabled in OpenCode": "Mô hình bị tắt trong OpenCode",
+  "Free model restricted to OpenCode": "Mô hình miễn phí chỉ dùng trong OpenCode",
+  "Unsupported provider protocol": "Không hỗ trợ giao thức nhà cung cấp",
+  "Model endpoint missing or unsupported": "Thiếu hoặc không hỗ trợ điểm cuối mô hình",
+  "Provider unavailable on this platform": "Nhà cung cấp không khả dụng trên nền tảng này"
 }

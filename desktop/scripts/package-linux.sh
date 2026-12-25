@@ -35,7 +35,7 @@ done
 runtime_sha=617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46
 runtime_license_sha=aa154fc9070614bbe7921f89db11efd1dba7a1f3a41685958110e2230f9c0ca1
 core="$desktop/src-tauri/resources/core/Freefall-linux-x86_64.AppImage"
-if [[ "$version" = 0.5.7 && "$revision" = 3 && -n "${FREEFALL_VERIFIED_CORE_DIR:-}" ]]; then
+if [[ "$version" = 0.5.7 && "$revision" =~ ^[34]$ && -n "${FREEFALL_VERIFIED_CORE_DIR:-}" ]]; then
   verified="$FREEFALL_VERIFIED_CORE_DIR"
   expected_core=7f882b6d494b1deb94100d986d611565279ed40193982435092ecd261c30af0c
   expected_patch=78e954c5a5ab084f900990597c459eeaf43274da5607acd8d3d4ad1dabe197d6

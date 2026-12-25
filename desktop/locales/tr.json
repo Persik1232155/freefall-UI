@@ -629,5 +629,11 @@
   "No OpenCode models found. Enable the installed OpenCode model list or check your OpenCode configuration.": "OpenCode modeli bulunamadı. Yüklü uygulamanın model listesini etkinleştir veya yapılandırmayı kontrol et.",
   "Only saved configuration or public catalog metadata is available. Enable the installed OpenCode model list to see connected models.": "Yalnızca kayıtlı yapılandırma veya genel katalog bilgileri var. Bağlı modelleri görmek için yüklü uygulamanın listesini etkinleştir.",
   "The selected OpenCode model changed. Refresh the model catalog.": "Seçilen OpenCode modeli değişti. Kataloğu yenile.",
-  "Only explicitly configured models are available. Enable the installed OpenCode model list to see connected models.": "Yalnızca açıkça yapılandırılan modeller kullanılabilir. Bağlı modelleri görmek için kurulu OpenCode ile eşitlemeyi etkinleştirin."
+  "Only explicitly configured models are available. Enable the installed OpenCode model list to see connected models.": "Yalnızca açıkça yapılandırılan modeller kullanılabilir. Bağlı modelleri görmek için kurulu OpenCode ile eşitlemeyi etkinleştirin.",
+  "OpenCode requires custom request settings": "OpenCode özel istek ayarları gerektiriyor",
+  "Model disabled in OpenCode": "Model OpenCode içinde devre dışı",
+  "Free model restricted to OpenCode": "Ücretsiz model yalnızca OpenCode içinde kullanılabilir",
+  "Unsupported provider protocol": "Sağlayıcı protokolü desteklenmiyor",
+  "Model endpoint missing or unsupported": "Model uç noktası eksik veya desteklenmiyor",
+  "Provider unavailable on this platform": "Sağlayıcı bu platformda kullanılamıyor"
 }
