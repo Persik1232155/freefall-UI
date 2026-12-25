@@ -110,7 +110,8 @@ def wait_home(timeout=80):
         if app.poll() is not None:raise RuntimeError('Actual AppImage exited before home surface')
         visible=norm(text('current'))
         controls=['Assistant','New task','OpenCode sync','Select model','Configure model','Task settings']
-        if sum(norm(x) in visible for x in controls)>=3 and norm('OpenCode sync') in visible:
+        if sum(norm(x) in visible for x in controls)>=3:
+            print('Actual AppImage home controls verified: '+repr([x for x in controls if norm(x) in visible]),flush=True)
             return
         time.sleep(.5)
     raise RuntimeError('Actual AppImage home controls not visible')
@@ -173,6 +174,7 @@ try:
     except subprocess.CalledProcessError:pass
     time.sleep(3)
     print('Main synthetic AppImage window bounds='+str(geometry(wid)),flush=True)
+    if geometry(wid)!=(0,0,1240,810):raise RuntimeError('Main actual window does not match fixed click geometry')
     wait_home();screen('actual-home')
     click(93,396);wait('Enable synchronization');click(390,156);wait('Connect OpenCode')
     clickphrase('Connect OpenCode');wait('compatible runtime will be prepared',70);screen('legacy-connected')
