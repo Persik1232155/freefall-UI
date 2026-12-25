@@ -1,0 +1,39 @@
+name: Verify Windows platform UI locales and native editor fixture (no release)
+on:
+  push:
+    branches:
+      - windows-058-platform-ui-probe
+permissions:
+  contents: read
+jobs:
+  native:
+    if: github.repository == 'Persik1232155/freefall-UI' && github.ref == 'refs/heads/windows-058-platform-ui-probe'
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Exact JavaScript syntax and canonical locales
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          node --check desktop/ui/app.js
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+          node --check desktop/windows-service-probe/gui-start.mjs
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+          node desktop/build-locales.cjs
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+          git diff --exit-code -- desktop/ui/locales
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+          node -e "const fs=require('fs');const ids=['en','es','fr','pt-BR','ru','de','id','tr','vi','it'];for(const id of ids){const d=JSON.parse(fs.readFileSync('desktop/locales/'+id+'.json'));if(Object.keys(d).length!==703)process.exit(1)}console.log('PASS canonical 703 strings in all 10 languages')"
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+      - name: Actual exact native editor identity and independent marker
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          dotnet build desktop/windows-service-probe/editor/FreefallCoreFixtureEditor.csproj -c Release
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+          $editor=(Resolve-Path 'desktop/windows-service-probe/editor/bin/Release/net8.0-windows/FreefallCoreFixtureEditor.exe').Path
+          node desktop/windows-service-probe/editor-proof.mjs $editor
+          if($LASTEXITCODE){exit $LASTEXITCODE}
