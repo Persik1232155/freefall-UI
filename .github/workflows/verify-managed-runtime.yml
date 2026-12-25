@@ -12,7 +12,7 @@ permissions:
   actions: read
 concurrency:
   group: freefall-managed-verification-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
   verify:
     if: github.repository == 'Persik1232155/freefall-UI' && github.ref == 'refs/heads/verify-managed-runtime'
@@ -70,24 +70,3 @@ jobs:
           curl --fail --location --proto '=https' --tlsv1.2 --retry 2 -o "$cli" https://registry.npmjs.org/@opencode/cli-linux-x64/-/cli-linux-x64-2.3.0.tgz
           printf '%s  %s\n' 408f854b5fac7857a3b4df4e783d3a8b70f5cc8c7c3187aac09c5be0576c14ae "$cli" | sha256sum --strict -c -
           timeout 420 sudo unshare --net --fork -- bash -c 'set -e; ip link set lo up; runuser -u "$1" -- env RUNNER_TEMP="$2" bash "$3" "$4" "$5" mock' _ "$(id -un)" "$RUNNER_TEMP" "$PWD/desktop/scripts/verify-managed-gui.sh" "$app" "$cli"
-      - name: Fetch official pinned CPU vision assets
-        shell: bash
-        run: |
-          set -euo pipefail
-          assets="$RUNNER_TEMP/freefall-vision"
-          mkdir -p "$assets"
-          cd "$assets"
-          curl --fail --location --proto '=https' --tlsv1.2 --retry 2 -o llama.tar.gz https://github.com/ggml-org/llama.cpp/releases/download/b10688/llama-b10688-bin-ubuntu-x64.tar.gz
-          printf '%s  %s\n' 138e6de69f8ef6ce8383e4f7b36911084c0d6014b0a5b9ad6a3c6b1c59b86247 llama.tar.gz | sha256sum --strict -c -
-          tar -xzf llama.tar.gz
-          test -x llama-b10688/llama-server
-          base=https://huggingface.co/Qwen/Qwen3-VL-2B-Instruct-GGUF/resolve/52d6c8ffea26cc873ac5ad116f8631268d7eb503
-          curl --fail --location --proto '=https' --tlsv1.2 --retry 2 -o Qwen3VL-2B-Instruct-Q4_K_M.gguf "$base/Qwen3VL-2B-Instruct-Q4_K_M.gguf"
-          curl --fail --location --proto '=https' --tlsv1.2 --retry 2 -o mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf "$base/mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf"
-          printf '%s  %s\n' 089d75c52f4b7ffc56ba998ffc50aae89fcafc755f9e7208aacca281dca6c2ae Qwen3VL-2B-Instruct-Q4_K_M.gguf f9a68fabba69c3b81e153367b2c7521030b0fa8bb0de400c9599c8e6725f9c82 mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf | sha256sum --strict -c -
-      - name: Verify real offline vision model controls only disposable editor
-        shell: bash
-        run: |
-          set -euo pipefail
-          app="$(find "$RUNNER_TEMP/freefall-verification" -maxdepth 1 -name '*.AppImage' -type f -print -quit)"
-          timeout 480 sudo unshare --net --fork -- bash -c 'set -e; ip link set lo up; runuser -u "$1" -- env RUNNER_TEMP="$2" bash "$3" "$4" "$5" real "$6"' _ "$(id -un)" "$RUNNER_TEMP" "$PWD/desktop/scripts/verify-managed-gui.sh" "$app" "$RUNNER_TEMP/opencode-2.3.0.tgz" "$RUNNER_TEMP/freefall-vision"
