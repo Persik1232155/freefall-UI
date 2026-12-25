@@ -1,6 +1,6 @@
 param(
   [Parameter(Mandatory=$true)][int]$TargetPid,
-  [Parameter(Mandatory=$true)][ValidateSet('snapshot','click','type','select')][string]$Operation,
+  [Parameter(Mandatory=$true)][ValidateSet('snapshot','click','type','select','selected')][string]$Operation,
   [string]$Name='',
   [ValidateSet('','Button','Edit','ComboBox','Text','CheckBox','Hyperlink','ListItem')][string]$Type='',
   [ValidateSet('exact','contains')][string]$Match='exact',
@@ -82,6 +82,24 @@ if ($matches.Count -ne 1) { throw "Expected unique enabled visible $Type control
 $target=$matches[0]
 $element=$target.Element
 $method=$null
+$selectedValue=$null
+function VerifyTimeoutChoice {
+  if ($Name -cne 'Task timeout' -or $Type -cne 'ComboBox' -or $AutomationId -cne 'timeout' -or $Value -cne '300 seconds') {throw 'Only the synthetic test timeout choice is permitted'}
+  $current=@((Elements) | Where-Object {$_.Enabled -and $_.Name -ceq $Name -and $_.Type -ceq $Type -and $_.Id -ceq $AutomationId})
+  if ($current.Count -ne 1) {throw 'Native timeout selector changed or is not uniquely visible'}
+  $control=$current[0].Element
+  $valuePattern=$null
+  if ($control.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern,[ref]$valuePattern)) {
+    $actual=([System.Windows.Automation.ValuePattern]$valuePattern).Current.Value
+    if ($actual -ceq $Value -or $actual -ceq '300') {return $Value}
+  }
+  $selectionPattern=$null
+  if ($control.TryGetCurrentPattern([System.Windows.Automation.SelectionPattern]::Pattern,[ref]$selectionPattern)) {
+    $items=@(([System.Windows.Automation.SelectionPattern]$selectionPattern).Current.GetSelection())
+    if ($items.Count -eq 1 -and $items[0].Current.Name -ceq $Value) {return $Value}
+  }
+  throw 'Native collapsed timeout selected value could not be verified'
+}
 switch ($Operation) {
   'click' {
     $method=$null
@@ -135,7 +153,7 @@ switch ($Operation) {
     }
   }
   'select' {
-    if ($Name -ne 'Task timeout' -or $Type -ne 'ComboBox' -or $Value -ne '300 seconds') { throw 'Only the synthetic test timeout choice is permitted' }
+    if ($Name -cne 'Task timeout' -or $Type -cne 'ComboBox' -or $AutomationId -cne 'timeout' -or $Value -cne '300 seconds') { throw 'Only the synthetic test timeout choice is permitted' }
     [void][NativeFixtureFocus]::SetForegroundWindow($hwnd)
     $element.SetFocus()
     $pattern=$null
@@ -143,11 +161,8 @@ switch ($Operation) {
     Start-Sleep -Milliseconds 150
     [System.Windows.Forms.SendKeys]::SendWait('{HOME}{DOWN}{DOWN}{DOWN}{ENTER}')
     Start-Sleep -Milliseconds 150
-    $selection=@((Elements) | Where-Object { $_.Name -eq $Value -and ($_.Type -eq 'Text' -or $_.Type -eq 'ListItem') })
-    $valuePattern=$null
-    $verified=$false
-    if ($element.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern,[ref]$valuePattern)) { $verified=(([System.Windows.Automation.ValuePattern]$valuePattern).Current.Value -eq $Value) }
-    if (!$verified -and $selection.Count -eq 0) { throw 'Native timeout choice could not be verified' }
+    $selectedValue=VerifyTimeoutChoice
   }
+  'selected' {$selectedValue=VerifyTimeoutChoice}
 }
-[pscustomobject]@{ok=$true;operation=$Operation;name=$target.Name;id=$target.Id;type=$target.Type;method=$method;bounds=$target.Bounds} | ConvertTo-Json -Compress
+[pscustomobject]@{ok=$true;operation=$Operation;name=$target.Name;id=$target.Id;type=$target.Type;method=$method;selectedValue=$selectedValue;bounds=$target.Bounds} | ConvertTo-Json -Compress

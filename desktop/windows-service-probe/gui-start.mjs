@@ -158,11 +158,13 @@ try{
    await click('Task settings');await click('Background');
    await type('Application name','pid:'+editor.pid,'private-target');
    await eventually(()=>found('Task timeout','ComboBox','exact','timeout').length===1,'Native task timeout selector');
-   assert(uia('select','Task timeout','ComboBox','exact','300 seconds','timeout').ok);
-   await waitText('300 seconds');
+   const selected=uia('select','Task timeout','ComboBox','exact','300 seconds','timeout');
+   assert(selected.ok&&selected.id==='timeout'&&selected.selectedValue==='300 seconds','Native selected timeout attestation');
+   await eventually(()=>uia('selected','Task timeout','ComboBox','exact','300 seconds','timeout').selectedValue==='300 seconds','Collapsed native selected timeout');
+   console.log('PASS native selected timeout 300 seconds');
  }
  await type('Your task',phase!=='decline'?'Type exactly FREEFALL TEST OK into the open editor. Do not send it anywhere. Then stop.':'Synthetic task; no capture allowed','prompt');
- await click('Start','Button','exact','start-task');await dialog('Start task?','Start task',[reference,recipient,'Task timeout','separate native screen-sharing consent']);assertNoModelCalls();await click('Start task','Button','exact','dialog-confirm');
+ await click('Start','Button','exact','start-task');await dialog('Start task?','Start task',[reference,recipient,phase==='decline'?'Task timeout':'Task timeout: 300 seconds','separate native screen-sharing consent']);assertNoModelCalls();await click('Start task','Button','exact','dialog-confirm');
  await dialog('OpenCode service remote consent','Allow this recipient',[providerID,modelAlias,wireID,recipient,'2.6.7','compatible OpenCode runtime','No screen capture or model inference starts before you accept','Original Freefall consent and stop controls still apply']);const disclosure=visibleText();assert(disclosure.includes(norm(modelAlias))&&disclosure.includes(norm(wireID))&&disclosure.includes(norm(recipient))&&disclosure.includes('2.6.7')&&disclosure.includes('compatible opencode runtime'));assert.equal(calls,0);
  if(phase==='decline'){
     await click('Cancel');
