@@ -15,7 +15,7 @@ concurrency:
 jobs:
   native:
     if: github.repository == 'Persik1232155/freefall-UI' && github.ref == 'refs/heads/verify-macos-managed-058'
-    runs-on: xcode-27
+    runs-on: macos-15
     timeout-minutes: 90
     env:
       MACOSX_DEPLOYMENT_TARGET: '14.0'

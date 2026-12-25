@@ -9,6 +9,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
+APPEARANCE_HASH = "6f1211defd10e550bbfce995a2cc7b2eb93f9dcc4ff70121ba760a04fbf69c00"
 TIMER_HASH = "78e954c5a5ab084f900990597c459eeaf43274da5607acd8d3d4ad1dabe197d6"
 
 def run(*args, **kwargs):
@@ -55,6 +56,9 @@ def main():
     assert version == json.loads((a.root / "desktop/src-tauri/tauri.conf.json").read_text())["version"]
     build = str(sum(int(n)*100**(2-i) for i,n in enumerate(version.split("."))))
     assert a.cross or a.companion_manifest is not None
+    appearance = a.root / "desktop/core-patches/upstream-macos-ghost-appearance.patch"
+    assert sha(appearance) == APPEARANCE_HASH
+    run("git", "-C", a.upstream, "apply", "--reverse", "--check", appearance)
     patch = a.root / "desktop/core-patches/upstream-no-time-limit.patch"
     assert sha(patch) == TIMER_HASH
     run("git", "-C", a.upstream, "apply", "--check", patch)
@@ -142,7 +146,7 @@ def main():
     (dist / "SHA256SUMS").write_text(f"{sha(dmg)}  {dmg.name}\n")
     head = subprocess.check_output(["git", "-C", a.root, "rev-parse", "HEAD"], text=True).strip()
     scope = "Cross-built on Intel. ARM64 runtime, helper, app and mounted DMG architecture/signatures were checked statically. ARM code was not executed: native app launch, WKWebView, runtime imports and TCC remain unverified." if a.cross else "Mounted app integrity, native metadata and WKWebView UI-load checks passed."
-    (dist / "BUILD.txt").write_text(f"Freefall Desktop {version}\nArchitecture: {a.arch}\nSource: {head}\nShared candidate source: 903b7f093f332260aa68b4a1ef05ef76e6d128ad\nCore: 88520b21c6afdb85ad616d3486ca6cf988a40eeb + timer patch {TIMER_HASH}\nRuntime: {brain.RUNTIME['asset']} ({brain.RUNTIME['sha256']})\nAd hoc signed CI candidate only, not notarized. {scope} No capture, model call, or TCC UI exercised.\n")
+    (dist / "BUILD.txt").write_text(f"Freefall Desktop {version}\nArchitecture: {a.arch}\nSource: {head}\nShared candidate source: 7c4c2faa9a97f3c101f600dbd5b2fe53d04bac55\nCore: 88520b21c6afdb85ad616d3486ca6cf988a40eeb + timer patch {TIMER_HASH}\nNative Swift appearance patch: {APPEARANCE_HASH}\nRuntime: {brain.RUNTIME['asset']} ({brain.RUNTIME['sha256']})\nAd hoc signed CI candidate only, not notarized. {scope} No capture, model call, or TCC UI exercised.\n")
 
 if __name__ == "__main__":
     main()

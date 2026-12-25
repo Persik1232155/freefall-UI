@@ -35,22 +35,8 @@ done
 runtime_sha=617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46
 runtime_license_sha=aa154fc9070614bbe7921f89db11efd1dba7a1f3a41685958110e2230f9c0ca1
 core="$desktop/src-tauri/resources/core/Freefall-linux-x86_64.AppImage"
-if [[ "$version" = 0.5.7 && "$revision" =~ ^[3456]$ && -n "${FREEFALL_VERIFIED_CORE_DIR:-}" ]]; then
-  verified="$FREEFALL_VERIFIED_CORE_DIR"
-  expected_core=7f882b6d494b1deb94100d986d611565279ed40193982435092ecd261c30af0c
-  expected_patch=78e954c5a5ab084f900990597c459eeaf43274da5607acd8d3d4ad1dabe197d6
-  printf '%s  %s\n' "$expected_patch" "$desktop/core-patches/upstream-no-time-limit.patch" | sha256sum --strict -c -
-  printf '%s  %s\n' "$expected_core" "$verified/Freefall-linux-x86_64.AppImage" | sha256sum --strict -c -
-  cmp <(printf '%s  Freefall-linux-x86_64.AppImage\n' "$expected_core") "$verified/SHA256SUMS"
-  grep -Fxq 'Upstream commit: 88520b21c6afdb85ad616d3486ca6cf988a40eeb' "$verified/CORE-BUILD.txt"
-  grep -Fxq "Timer patch SHA-256: $expected_patch" "$verified/CORE-BUILD.txt"
-  grep -Fxq "Core SHA-256: $expected_core" "$verified/CORE-BUILD.txt"
-  install -Dm755 "$verified/Freefall-linux-x86_64.AppImage" "$core"
-  install -Dm644 "$verified/SHA256SUMS" "$(dirname "$core")/SHA256SUMS"
-  install -Dm644 "$verified/CORE-BUILD.txt" "$(dirname "$core")/CORE-BUILD.txt"
-else
-  bash "$desktop/fetch-core.sh"
-fi
+bash "$desktop/fetch-core.sh"
+grep -Fxq 'Visual client observer patch SHA-256: 2603c509aa9976cc85dbe51ad4b0a7d631ebd11d6ac6a43132012ba0bb05f597' "$desktop/src-tauri/resources/core/CORE-BUILD.txt"
 core_sha="$(awk '{print $1}' "$desktop/src-tauri/resources/core/SHA256SUMS")"
 [[ "$core_sha" =~ ^[0-9a-f]{64}$ ]]
 printf '%s  %s\n' "$core_sha" "$core" | sha256sum --strict -c -
@@ -235,6 +221,7 @@ depend = libpipewire
 depend = libayatana-appindicator
 depend = webkit2gtk-4.1
 depend = gtk3
+depend = at-spi2-core
 provides = freefall-desktop
 conflict = freefall-desktop
 PKGINFO

@@ -1,10 +1,17 @@
 from pathlib import Path
 import shutil
 import sys
+import hashlib
+import subprocess
 
 app = Path(sys.argv[1]).resolve()
 port = Path(__file__).resolve().parent
 src = app / "Sources/FreefallApp"
+appearance_patch = port.parents[1] / "core-patches/upstream-macos-ghost-appearance.patch"
+if hashlib.sha256(appearance_patch.read_bytes()).hexdigest() != "6f1211defd10e550bbfce995a2cc7b2eb93f9dcc4ff70121ba760a04fbf69c00":
+    raise SystemExit("Pinned cursor appearance patch mismatch")
+subprocess.run(["git", "-C", str(app.parent), "apply", "--check", str(appearance_patch)], check=True)
+subprocess.run(["git", "-C", str(app.parent), "apply", str(appearance_patch)], check=True)
 
 def replace(path, changes):
     text = path.read_text()

@@ -584,7 +584,8 @@
   "Theme": "Tema",
   "These checks do not send a screenshot, call a model, or start the engine.": "Estas comprobaciones no envían capturas de pantalla, no invocan ningún modelo ni inician el motor.",
   "This OpenCode sign-in cannot be used with the compatible runtime. Choose another OpenCode model or update OpenCode.": "No se puede usar este inicio de sesión de OpenCode con el entorno compatible. Elige otro modelo de OpenCode o actualiza OpenCode.",
-  "This build cannot connect OpenCode. Install the verified Linux build.": "Esta versión no puede conectar OpenCode. Instala la versión verificada para Linux.",
+  "The bundled OpenCode runtime could not be verified. Reinstall the verified build for your operating system.": "No se pudo verificar el entorno de ejecución de OpenCode incluido. Reinstala la versión verificada para tu sistema operativo.",
+  "The OpenCode service is not supported on this platform in this build.": "El servicio de OpenCode no es compatible con esta plataforma en esta versión.",
   "This is a visual preview. Install the desktop build to run Freefall.": "Esta es una vista previa visual. Instala la versión de escritorio para ejecutar Freefall.",
   "This is the model API, not the local Freefall brain.": "Esta es la API del modelo, no el componente de razonamiento local de Freefall.",
   "This profile is already saved.": "Este perfil ya está guardado.",
@@ -694,5 +695,8 @@
   "· balanced": "· equilibrado",
   "· configured": "· configurado",
   "· detected": "· detectado",
-  "· unavailable": "· no disponible"
+  "· unavailable": "· no disponible",
+  "Private app control requires the Linux accessibility service (at-spi2-core). Check that it is installed and available in your desktop session before retrying.": "Para controlar una aplicación de forma aislada, se necesita el servicio de accesibilidad de Linux (at-spi2-core). Comprueba que esté instalado y disponible en tu sesión de escritorio antes de volver a intentarlo.",
+  "The Windows temporary folder path is too long for OpenCode. Choose a shorter user-owned temporary folder, then restart Freefall.": "La ruta de la carpeta temporal de Windows es demasiado larga para OpenCode. Elige una carpeta temporal propia con una ruta más corta y reinicia Freefall.",
+  "The private compatible OpenCode profile could not be prepared. No task started.": "No se pudo preparar el perfil privado compatible de OpenCode. No se inició ninguna tarea."
 }

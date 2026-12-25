@@ -59,6 +59,9 @@ jobs:
           assert re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', v)
           assert v == json.loads((p / 'tauri.conf.json').read_text())['version']
           assert [x['version'] for x in tomllib.loads((p / 'Cargo.lock').read_text())['package'] if x['name'] == 'freefall-desktop'] == [v]
+          ui = p.parent / 'ui'
+          assert re.findall(r"const APP_VERSION='([^']+)'", (ui / 'workspace.js').read_text()) == [v]
+          assert re.findall(r'Desktop edition <span>v([^<]+)</span>', (ui / 'index.html').read_text()) == [v]
           print(v)
           PY
           )"
@@ -242,14 +245,14 @@ jobs:
           cat > "$RUNNER_TEMP/desktop-release-notes.md" <<NOTES
           # Freefall Desktop $VERSION
 
-          Linux x86-64 desktop shell for Freefall v0.3.1 with a narrow source-level task timeout modification. Shell additions are licensed under MITNC-1.0; upstream and third-party terms are preserved.
+          Linux x86-64 desktop shell for Freefall v0.3.1 with a narrow source-level task timeout modification and display-only client telemetry. Shell additions are licensed under MITNC-1.0; upstream and third-party terms are preserved.
 
           - Arch/CachyOS: open the .pkg.tar.zst using your graphical package manager when available.
           - Thin AppImage: mark executable in your file manager. Requires glibc 2.39 or newer, GTK 3, WebKitGTK 4.1, PipeWire and a FUSE-capable Linux desktop.
           - The launcher checks the runtime before startup, offers supported package installation when safe, and reports blocked dependencies. The composer grows with text, optional typing motion is off by default, light palettes color the workspace, OpenCode profiles are searchable, and the interface is available offline in ten languages.
           - SHA-256 checksums in $sums.
 
-          Native release tests and mock Chromium UI scenarios passed. The derivative engine checksum, source/patch provenance and embedded UI assets were verified in both packages. Original safety, consent, stop and turn limits remain in place. No live engine, screen capture, model providers or native desktop sessions were exercised in CI.
+          Native release tests and mock Chromium UI scenarios passed. The derivative engine checksum, source/patch provenance and embedded UI assets were verified in both packages. Original safety, consent, stop and turn limits remain in place. This packaging workflow does not attest live model inference or real desktop action results; any additional native verification is documented separately.
 
           Windows and macOS builds will be appended to this same versioned release only after their native verification. The original upstream installers are distinct from this project.
 

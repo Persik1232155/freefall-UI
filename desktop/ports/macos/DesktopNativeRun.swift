@@ -12,6 +12,7 @@ struct DesktopConnection: Decodable {
     let mode: String
     let privateTarget: String?
     let maxWidth: Int
+    let cursorPalette: String?
 
     var vendor: String { String(providerSpec.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false).first ?? "") }
 
@@ -30,7 +31,8 @@ struct DesktopConnection: Decodable {
               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               text.utf8.count <= 65536, !text.contains("\0"),
               ["dry-run", "guide", "background"].contains(mode),
-              (320...7680).contains(maxWidth) else { return false }
+              (320...7680).contains(maxWidth),
+              cursorPalette.map({ ["blue", "fern", "iris", "slate"].contains($0) }) ?? true else { return false }
         let target = privateTarget?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard target.utf8.count <= 256, !target.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains),
               mode != "background" || !target.isEmpty else { return false }
@@ -119,6 +121,7 @@ final class DesktopNativeRun: NSObject, NSApplicationDelegate {
     @MainActor static func run() -> Never {
         guard let bundle = outerBundle(), DesktopStartupPreflight.allowLaunch(app: bundle),
               let request = receive() else { exit(1) }
+        DesktopCursorAppearance.palette = request.cursorPalette ?? "blue"
         let app = NSApplication.shared
         let delegate = DesktopNativeRun(request: request)
         app.delegate = delegate
