@@ -1,0 +1,47 @@
+import hashlib
+import importlib.util
+import pathlib
+import shutil
+import subprocess
+import sys
+
+UPSTREAM = "88520b21c6afdb85ad616d3486ca6cf988a40eeb"
+PATCH_SHA = "78e954c5a5ab084f900990597c459eeaf43274da5607acd8d3d4ad1dabe197d6"
+PATHS = ("config.py", "server/session.py", "brain/loop.py", "cli.py")
+
+spec = importlib.util.spec_from_file_location("prepare", pathlib.Path(__file__).with_name("prepare-windows-core.py"))
+prepare = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(prepare)
+
+source, runtime, client, patch = (pathlib.Path(x).resolve() for x in sys.argv[1:])
+assert subprocess.check_output(["git", "-C", str(source), "rev-parse", "HEAD"], text=True).strip() == UPSTREAM
+assert hashlib.sha256(patch.read_bytes()).hexdigest() == PATCH_SHA
+assert prepare.tree_digest(runtime) == (prepare.TREE_SHA, prepare.FILE_COUNT)
+package = runtime / "runtime/brain/python/Lib/site-packages/freefall"
+assert package.is_dir()
+removed = 0
+for path in PATHS:
+    original = subprocess.check_output(["git", "-C", str(source), "show", f"HEAD:src/freefall/{path}"])
+    installed = package / path
+    assert installed.read_bytes().replace(b"\r\n", b"\n") == original.replace(b"\r\n", b"\n"), path
+    changed = source / "src/freefall" / path
+    assert changed.read_bytes().replace(b"\r\n", b"\n") != original.replace(b"\r\n", b"\n"), path
+    stale = [installed.with_suffix(".pyc"), *installed.parent.joinpath("__pycache__").glob(installed.stem + ".*.pyc")]
+    for cache in stale:
+        if cache.exists():
+            assert cache.is_file()
+            cache.unlink()
+            removed += 1
+    assert not installed.with_suffix(".pyc").exists()
+    assert not any(installed.parent.joinpath("__pycache__").glob(installed.stem + ".*.pyc"))
+    shutil.copyfile(changed, installed)
+assert client.read_bytes()[:2] == b"MZ"
+shutil.copyfile(client, runtime / "client/bin/freefall-windows.exe")
+tree, count = prepare.tree_digest(runtime)
+assert count == prepare.FILE_COUNT - removed and tree != prepare.TREE_SHA
+print(f"Removed {removed} stale bytecode files for the four patched modules")
+client_sha = hashlib.sha256(client.read_bytes()).hexdigest()
+(runtime.parent / "WINDOWS-CORE-SHA256").write_text(tree + "\n", encoding="ascii", newline="\n")
+lines = ["Core: Freefall v0.3.1+desktop-timer.1", f"Upstream commit: {UPSTREAM}", f"Timer patch SHA-256: {PATCH_SHA}", f"Original MSI SHA-256: {prepare.MSI_SHA}", f"Windows core tree SHA-256: {tree}", f"Windows core files: {count}", f"Windows client SHA-256: {client_sha}"]
+(runtime.parent / "CORE-BUILD.txt").write_text("\n".join(lines) + "\n", encoding="ascii", newline="\n")
+print("\n".join(lines))

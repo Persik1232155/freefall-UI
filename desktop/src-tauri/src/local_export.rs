@@ -57,8 +57,9 @@ pub struct ExportResult {
     display_path: String,
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn export_file(dir: &Path, kind: ExportKind, content: &str, stamp: u128) -> Result<ExportResult, &'static str> {
+    #[cfg(unix)]
     use std::os::unix::fs::OpenOptionsExt;
 
     kind.validate(content)?;
@@ -70,7 +71,11 @@ fn export_file(dir: &Path, kind: ExportKind, content: &str, stamp: u128) -> Resu
     for suffix in 0..100u32 {
         let filename = format!("{base}-{stamp}-{suffix:02}.{extension}");
         let path = dir.join(&filename);
-        let mut file = match OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path) {
+        #[cfg(unix)]
+        let opened = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path);
+        #[cfg(windows)]
+        let opened = crate::windows_platform::create_private(&path);
+        let mut file = match opened {
             Ok(file) => file,
             Err(error) if error.kind() == ErrorKind::AlreadyExists => continue,
             Err(_) => return Err("Freefall could not create a private file in Downloads."),
@@ -88,7 +93,7 @@ fn export_file(dir: &Path, kind: ExportKind, content: &str, stamp: u128) -> Resu
     Err("Freefall could not choose a unique export filename. Retry in a moment.")
 }
 
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 fn export_file(_: &Path, _: ExportKind, _: &str, _: u128) -> Result<ExportResult, &'static str> {
     Err("Private export is not supported on this platform.")
 }

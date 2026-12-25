@@ -276,6 +276,10 @@ fn trusted_acl(file: &File) -> bool {
     }
 }
 
+pub fn trusted_resource(path:&Path)->bool{
+    path.is_absolute() && open_security(path).is_ok_and(|f| f.metadata().is_ok_and(|m|m.is_file()||m.is_dir())&&trusted_acl(&f))
+}
+
 pub fn trusted_directory(path:&Path)->bool{
     path.is_absolute() && open_security(path).is_ok_and(|f| f.metadata().is_ok_and(|m|m.is_dir())&&trusted_acl(&f))
 }
@@ -310,6 +314,33 @@ pub fn find_opencode(home:&Path)->Option<std::path::PathBuf>{
     let mut seen=std::collections::HashSet::new();
     dirs.into_iter().filter_map(|dir|canonical_local_path(&dir).ok()).filter(|dir|Some(dir)!=cwd.as_ref()&&seen.insert(dir.clone())&&trusted_directory(dir))
         .find_map(|dir|trusted_opencode_exe(&dir.join("opencode.exe"),home))
+}
+
+pub fn read_opencode_version(binary:&Path,home:&Path)->Result<String,String>{
+    use std::{io::Read,os::windows::process::CommandExt,process::{Command,Stdio},sync::mpsc,time::{Duration,Instant}};
+    ensure_parent_job()?;
+    let exe=trusted_opencode_exe(binary,home).ok_or("The installed OpenCode executable changed or is not trusted.")?;
+    let job=Job::new().map_err(|_|"Could not create an owned OpenCode version job.")?;
+    let mut command=Command::new(exe);
+    command.arg("--version").current_dir(home).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).creation_flags(0x08000000);
+    for key in ["LD_PRELOAD","LD_LIBRARY_PATH","NODE_OPTIONS","NODE_PATH","BUN_OPTIONS","PYTHONPATH","DYLD_INSERT_LIBRARIES"]{command.env_remove(key);}
+    let mut child=command.spawn().map_err(|_|"Could not open installed OpenCode version.")?;
+    if job.assign(child.as_raw_handle()).is_err()||!job.contains(child.as_raw_handle()){
+        let _=child.kill();let _=child.wait();return Err("Windows refused the OpenCode version job.".into());
+    }
+    let result=(||->Result<String,String>{
+        let output=child.stdout.take().ok_or("OpenCode version output unavailable.")?;
+        let (tx,rx)=mpsc::sync_channel(1);
+        std::thread::spawn(move||{let mut b=Vec::new();let result=output.take(4097).read_to_end(&mut b).map(|_|b);let _=tx.send(result);});
+        let bytes=rx.recv_timeout(Duration::from_secs(8)).map_err(|_|"Installed OpenCode version check timed out.")?.map_err(|_|"Installed OpenCode version read failed.")?;
+        if bytes.len()>4096{return Err("OpenCode version output exceeded its limit.".into());}
+        let until=Instant::now()+Duration::from_secs(1);
+        loop{if let Some(status)=child.try_wait().map_err(|_|"Could not monitor OpenCode version.")?{if !status.success(){return Err("Installed OpenCode version check failed.".into());}break;}if Instant::now()>=until{return Err("Installed OpenCode version process did not exit.".into());}std::thread::sleep(Duration::from_millis(20));}
+        String::from_utf8(bytes).map_err(|_|"OpenCode version metadata invalid.".into())
+    })();
+    drop(job);
+    if result.is_err(){let _=child.kill();let _=child.wait();}
+    result
 }
 
 pub fn private_workspace(prefix:&str)->io::Result<std::path::PathBuf>{

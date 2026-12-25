@@ -385,7 +385,7 @@ pub async fn preview_opencode_import(app:AppHandle,live:Option<bool>,force:Optio
     let public=scan_public_cache(&home,&mut warnings);
     let port=data.pointer("/server/port").and_then(Value::as_u64).filter(|v|(1..=65535).contains(v)).unwrap_or(4096) as u16;
     let server_result=probe_server(port).await;
-    let bridge_models=if opencode_bridge::packaging_declared(){probe_bridge_models(port).await.unwrap_or_default()}else{std::collections::BTreeMap::new()};
+    let bridge_models=if opencode_bridge::saved_key_packaging_declared(){probe_bridge_models(port).await.unwrap_or_default()}else{std::collections::BTreeMap::new()};
     let server_status;
     {
         let mut cache=state().lock().map_err(|_|"OpenCode inventory is busy.")?;

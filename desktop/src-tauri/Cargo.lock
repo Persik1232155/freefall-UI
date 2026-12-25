@@ -951,6 +951,7 @@ dependencies = [
  "wayland-client",
  "wayland-scanner",
  "wayland-server",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
