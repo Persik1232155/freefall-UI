@@ -68,6 +68,7 @@ jobs:
           fi
           revision=1
           if [[ "$REF_TYPE" == branch && "$REF_NAME" == main && "$COMMIT_MESSAGE" == "Build Freefall Desktop v0.5.7 revision 2" && "$version" == 0.5.7 ]]; then revision=2; fi
+          if [[ "$REF_TYPE" == branch && "$REF_NAME" == main && "$COMMIT_MESSAGE" == "Build Freefall Desktop v0.5.7 revision 3" && "$version" == 0.5.7 ]]; then revision=3; fi
           printf 'version=%s\nartifact=freefall-desktop-linux-%s-r%s-%s\nrevision=%s\n' "$version" "$version" "$revision" "$GITHUB_SHA" "$revision" >> "$GITHUB_OUTPUT"
 
       - name: Install Linux build and packaging prerequisites
@@ -102,6 +103,23 @@ jobs:
           for script in integration-test.cjs workspace-test.cjs advanced-test.cjs palette-test.cjs utilities-test.cjs motion-test.cjs composer-test.cjs localization-test.cjs hotkey-test.cjs opencode-inventory-test.cjs; do
             timeout 180 node "$script"
           done
+
+      - name: Recover unchanged checksummed core from verified revision 2
+        if: steps.version.outputs.revision == '3'
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/verified-r2.pkg.tar.zst"
+          if ! curl --fail --location --proto '=https' --tlsv1.2 --retry 2 -o "$archive" 'https://github.com/Persik1232155/freefall-UI/releases/download/desktop-v0.5.7/freefall-desktop-bin-0.5.7-2-x86_64.pkg.tar.zst'; then
+            echo "Prior package unavailable; rebuild exact upstream core."
+            exit 0
+          fi
+          printf '%s  %s\n' dbb0b77dda685f91f0e70a2c41f17bc03938534de3a2ce313b189ead33ae79ef "$archive" | sha256sum --strict -c -
+          root="$RUNNER_TEMP/verified-r2"
+          mkdir -p "$root"
+          prefix='usr/lib/Freefall Desktop/resources/core'
+          tar --zstd -xf "$archive" -C "$root" "$prefix/Freefall-linux-x86_64.AppImage" "$prefix/SHA256SUMS" "$prefix/CORE-BUILD.txt"
+          printf 'FREEFALL_VERIFIED_CORE_DIR=%s\n' "$root/$prefix" >> "$GITHUB_ENV"
 
       - name: Build verified timer-only core derivative, test and package Linux x86-64
         env:

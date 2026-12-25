@@ -64,7 +64,7 @@ def stage_cross(brain, app, work, upstream):
     env.update(PIP_CONFIG_FILE=os.devnull, PIP_NO_INPUT="1", TMPDIR=str(work))
     wheels = work / "wheels"
     wheels.mkdir()
-    target = ["--platform", "macosx_14_0_arm64", "--implementation", "cp", "--python-version", "3.13", "--abi", "cp313"]
+    target = ["--platform", "macosx_14_0_arm64", "--implementation", "cp", "--python-version", "3.13.18", "--abi", "cp313"]
     common = ["--disable-pip-version-check", "--no-cache-dir", "--no-deps"]
     def pip(action, *args):
         subprocess.run([host, "-I", "-m", "pip", action, *common, *map(str, args)], check=True, env=env, cwd=work)

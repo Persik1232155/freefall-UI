@@ -1,0 +1,60 @@
+name: Remove superseded Linux assets
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/clean-initial-assets.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  clean:
+    if: github.repository == 'Persik1232155/freefall-UI' && github.event.head_commit.message == 'Remove superseded Linux 0.5.7 assets'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Verify the exact release and remove only the initial three assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/desktop-v0.5.7" --jq .object.sha)" = 5a85eaa3e09afbc9f617e42817ce7df893df932b
+          gh api "repos/$GITHUB_REPOSITORY/releases/497000951" > "$RUNNER_TEMP/before.json"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          r=json.loads(Path(os.environ['RUNNER_TEMP'],'before.json').read_text())
+          assert r['tag_name']=='desktop-v0.5.7' and r['id']==497000951 and not r['draft']
+          old={
+            938903109:('Freefall-Desktop-0.5.7-linux-x86_64.AppImage','sha256:b2ca70feb6caff02ba4bb32930db70af3b4ae16ea683da9079e71db242954a2d'),
+            938903105:('freefall-desktop-bin-0.5.7-1-x86_64.pkg.tar.zst','sha256:7a9ecbec9b5a5396ff3ac3613b04697a2f7e2d2a6e5e615d3d6ae8368ce91d44'),
+            938903107:('SHA256SUMS-desktop-0.5.7.txt','sha256:a5c10e42a86393897509665cfee6aadfb826d7d09dda15540ccecdfcf506e4cf'),
+          }
+          current={
+            939089126:('Freefall-Desktop-0.5.7-linux-x86_64-r2.AppImage','sha256:52d0cfbc2b873699d99a5e1b6876f0b695965ee90ca9244a53c8a0e799cf1bde'),
+            939089127:('freefall-desktop-bin-0.5.7-2-x86_64.pkg.tar.zst','sha256:dbb0b77dda685f91f0e70a2c41f17bc03938534de3a2ce313b189ead33ae79ef'),
+            939089125:('SHA256SUMS-desktop-0.5.7-r2.txt','sha256:294021255228057ce4a933225108c47b553e8cf00510be04503742b45995cd0d'),
+          }
+          actual={x['id']:(x['name'],x['digest']) for x in r['assets']}
+          assert actual=={**old,**current}
+          assert all(x['label']=='Initial build (superseded by revision 2)' for x in r['assets'] if x['id'] in old)
+          body=r['body'].replace('The initial Linux packages remain available only for previous-build provenance; use revision 2 for the fixes.','The checksum file is optional for installation and can be used to verify download integrity.')
+          Path(os.environ['RUNNER_TEMP'],'body.json').write_text(json.dumps({'body':body}))
+          Path(os.environ['RUNNER_TEMP'],'current.json').write_text(json.dumps(current))
+          PY
+          for id in 938903109 938903105 938903107; do
+            gh api "repos/$GITHUB_REPOSITORY/releases/assets/$id" -X DELETE
+          done
+          gh api "repos/$GITHUB_REPOSITORY/releases/497000951" -X PATCH --input "$RUNNER_TEMP/body.json" > "$RUNNER_TEMP/after.json"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          r=json.loads(Path(os.environ['RUNNER_TEMP'],'after.json').read_text())
+          expected=json.loads(Path(os.environ['RUNNER_TEMP'],'current.json').read_text())
+          assert r['tag_name']=='desktop-v0.5.7' and not r['draft']
+          assert {str(a['id']):[a['name'],a['digest']] for a in r['assets']}==expected
+          print(r['html_url'])
+          PY

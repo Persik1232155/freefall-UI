@@ -629,6 +629,7 @@
   "No OpenCode models found. Enable the installed OpenCode model list or check your OpenCode configuration.": "No OpenCode models found. Enable the installed OpenCode model list or check your OpenCode configuration.",
   "Only saved configuration or public catalog metadata is available. Enable the installed OpenCode model list to see connected models.": "Only saved configuration or public catalog metadata is available. Enable the installed OpenCode model list to see connected models.",
   "The selected OpenCode model changed. Refresh the model catalog.": "The selected OpenCode model changed. Refresh the model catalog.",
+  "Only explicitly configured models are available. Enable the installed OpenCode model list to see connected models.": "Only explicitly configured models are available. Enable the installed OpenCode model list to see connected models.",
   "Press Esc twice within one second while Freefall is focused. Use the native Freefall stop control during a task.": "Press Esc twice within one second while Freefall is focused. Use the native Freefall stop control during a task.",
   "Kept enabled for supported macOS password managers. Browser-extension vaults may not be masked.": "Kept enabled for supported macOS password managers. Browser-extension vaults may not be masked.",
   "Use Stop during a task. The native Freefall status menu also provides a stop control.": "Use Stop during a task. The native Freefall status menu also provides a stop control.",
