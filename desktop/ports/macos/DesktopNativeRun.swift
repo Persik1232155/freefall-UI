@@ -15,6 +15,12 @@ struct DesktopConnection: Decodable {
 
     var vendor: String { String(providerSpec.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false).first ?? "") }
 
+    var nativeTarget: String? {
+        guard let raw = privateTarget else { return nil }
+        if raw.hasPrefix("pid:") { return String(raw.dropFirst(4)) }
+        return raw
+    }
+
     var valid: Bool {
         guard let brain = URLComponents(string: brainURL),
               brain.scheme == "ws", brain.host == "127.0.0.1",
@@ -28,6 +34,7 @@ struct DesktopConnection: Decodable {
         let target = privateTarget?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard target.utf8.count <= 256, !target.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains),
               mode != "background" || !target.isEmpty else { return false }
+        if target.hasPrefix("pid:") && (Int32(target.dropFirst(4)) ?? 0) <= 0 { return false }
         let parts = providerSpec.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
         guard parts.count == 2, ["openai","chatgpt","anthropic","deepseek","gemini","openrouter","ollama","lmstudio","vllm","vercel","openai-compatible"].contains(vendor),
               parts[1].utf8.count <= 200, !parts[1].isEmpty || vendor == "chatgpt",
@@ -76,7 +83,7 @@ final class DesktopNativeRun: NSObject, NSApplicationDelegate {
     init(request: DesktopConnection) { self.request = request }
 
     private func emit(_ type: String, _ value: String) {
-        guard let bytes = try? JSONEncoder().encode(DesktopNativeEvent(type:type,value:String(value.prefix(8192)))) else { return }
+        guard let bytes = try? JSONEncoder().encode(DesktopNativeEvent(type:type,value:String(decoding:value.utf8.prefix(8192),as:UTF8.self))) else { return }
         FileHandle.standardOutput.write(bytes + Data([10]))
     }
 
@@ -165,7 +172,7 @@ final class DesktopNativeRun: NSObject, NSApplicationDelegate {
         s.mode = InputMode(rawValue: request.mode) ?? .dryRun
         s.confirmRisky = true
         s.captureMode = request.privateTarget == nil ? .screen : .app
-        s.privateApp = request.privateTarget ?? ""
+        s.privateApp = request.nativeTarget ?? ""
         s.letModelSeeFreefall = false
         s.hidePasswordManagers = true
         s.voiceLocal = true
@@ -264,6 +271,10 @@ final class DesktopNativeRun: NSObject, NSApplicationDelegate {
               valid.recipients(reported:[],decider:nil).contains(where: { $0.contains("example.test") }) else { return false }
         let bad = input.replacingOccurrences(of:"Example\"",with:"\"")
         guard let invalid = try? JSONDecoder().decode(DesktopConnection.self, from: Data(bad.utf8)), !invalid.valid else { return false }
+        let process = input.replacingOccurrences(of:"Example\"",with:"pid:1234\"")
+        guard let pid = try? JSONDecoder().decode(DesktopConnection.self, from: Data(process.utf8)), pid.valid, pid.nativeTarget == "1234" else { return false }
+        let invalidProcess = process.replacingOccurrences(of:"pid:1234",with:"pid:0")
+        guard let badPID = try? JSONDecoder().decode(DesktopConnection.self, from: Data(invalidProcess.utf8)), !badPID.valid else { return false }
         let token = input.replacingOccurrences(of:valid.ownerToken,with:"not-a-token")
         guard let invalidToken = try? JSONDecoder().decode(DesktopConnection.self, from: Data(token.utf8)), !invalidToken.valid else { return false }
         let remote = input.replacingOccurrences(of:"127.0.0.1",with:"example.test")

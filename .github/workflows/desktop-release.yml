@@ -35,6 +35,7 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       artifact: ${{ steps.version.outputs.artifact }}
+      revision: ${{ steps.version.outputs.revision }}
 
     steps:
       - name: Checkout the selected commit
@@ -47,6 +48,7 @@ jobs:
         env:
           REF_NAME: ${{ github.ref_name }}
           REF_TYPE: ${{ github.ref_type }}
+          COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
         shell: bash
         run: |
           set -euo pipefail
@@ -64,7 +66,9 @@ jobs:
             echo "::error::Desktop tag must equal desktop-v$version"
             exit 1
           fi
-          printf 'version=%s\nartifact=freefall-desktop-linux-%s-%s\n' "$version" "$version" "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+          revision=1
+          if [[ "$REF_TYPE" == branch && "$REF_NAME" == main && "$COMMIT_MESSAGE" == "Build Freefall Desktop v0.5.7 revision 2" && "$version" == 0.5.7 ]]; then revision=2; fi
+          printf 'version=%s\nartifact=freefall-desktop-linux-%s-r%s-%s\nrevision=%s\n' "$version" "$version" "$revision" "$GITHUB_SHA" "$revision" >> "$GITHUB_OUTPUT"
 
       - name: Install Linux build and packaging prerequisites
         shell: bash
@@ -95,11 +99,13 @@ jobs:
           mkdir -p screenshots
           node build-locales.cjs
           git diff --exit-code -- ui/locales
-          for script in integration-test.cjs workspace-test.cjs advanced-test.cjs palette-test.cjs utilities-test.cjs motion-test.cjs composer-test.cjs localization-test.cjs; do
+          for script in integration-test.cjs workspace-test.cjs advanced-test.cjs palette-test.cjs utilities-test.cjs motion-test.cjs composer-test.cjs localization-test.cjs hotkey-test.cjs opencode-inventory-test.cjs; do
             timeout 180 node "$script"
           done
 
       - name: Build verified timer-only core derivative, test and package Linux x86-64
+        env:
+          FREEFALL_DESKTOP_PACKAGE_REVISION: ${{ steps.version.outputs.revision }}
         shell: bash
         run: |
           set -euo pipefail
@@ -169,7 +175,7 @@ jobs:
             printf '%s' "${peeled:-$plain}"
           }
           existing="$(tag_commit)"
-          args=(--repo "$GITHUB_REPOSITORY" --draft --title "Freefall Desktop $VERSION (Linux x86-64)")
+          args=(--repo "$GITHUB_REPOSITORY" --draft --title "Freefall Desktop $VERSION")
           if [[ -n "$existing" ]]; then
             test "$existing" = "$GITHUB_SHA" || { echo "::error::Existing desktop tag points to a different commit"; exit 1; }
             args+=(--verify-tag)
@@ -191,7 +197,7 @@ jobs:
 
           Native release tests and mock Chromium UI scenarios passed. The derivative engine checksum, source/patch provenance and embedded UI assets were verified in both packages. Original safety, consent, stop and turn limits remain in place. No live engine, screen capture, model providers or native desktop sessions were exercised in CI.
 
-          Windows and macOS desktop shell builds are not included. The original upstream installers are distinct from this project.
+          Windows and macOS builds will be appended to this same versioned release only after their native verification. The original upstream installers are distinct from this project.
 
           Built from commit $GITHUB_SHA.
           NOTES

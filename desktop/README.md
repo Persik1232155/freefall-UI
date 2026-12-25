@@ -46,3 +46,7 @@ API keys and tokens are session-only. Model profiles and saved tasks do not incl
 ## Interface languages
 
 English, Spanish, French, Brazilian Portuguese, Russian, German, Indonesian, Turkish, Vietnamese and Italian are bundled offline. Select the language in Preferences. Raw engine output, original consent disclosures, provider brands, model IDs and task content are not translated. Edit the source dictionaries in `locales/`, then run `node build-locales.cjs` to regenerate the local scripts.
+
+## Hyprland shortcut
+
+Choose Ctrl+Space or Ctrl+Shift+Space in Preferences and enable the Hyprland shortcut. Freefall registers its dedicated Wayland global-shortcut action and checks the current compositor bindings before adding a session binding. It does not edit your Hyprland configuration or replace a conflicting shortcut. If you reload Hyprland’s configuration, reapply the shortcut in Preferences. The tray remains available. When registered, the shortcut opens or hides the assistant, or stops an active task; closing the idle window keeps the registered shortcut available until Quit. Other Wayland compositors may not support this integration.

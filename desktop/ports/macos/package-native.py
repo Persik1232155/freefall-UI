@@ -40,7 +40,7 @@ def main():
     parser.add_argument("--executor", type=Path, required=True)
     parser.add_argument("--shell", type=Path, required=True)
     parser.add_argument("--work", type=Path, required=True)
-    parser.add_argument("--arch", choices=("x86_64", "arm64"), required=True)
+    parser.add_argument("--arch", choices=("arm64",), required=True)
     a = parser.parse_args()
     for name in ("root", "upstream", "executor", "shell", "work"):
         setattr(a, name, getattr(a, name).resolve())
@@ -55,7 +55,7 @@ def main():
     stage = a.work / "dmgroot"
     stage.mkdir(parents=True)
     app = stage / "Freefall Desktop.app"
-    outer = {k:v for k,v in info.items() if not k.startswith("NS") or k in ("NSPrincipalClass", "NSHighResolutionCapable")}
+    outer = dict(info)
     outer.update(CFBundleName="Freefall Desktop", CFBundleDisplayName="Freefall Desktop",
                  CFBundleIdentifier="run.freefall.desktop.community", CFBundleExecutable="freefall-desktop",
                  CFBundleShortVersionString="0.5.7", CFBundleVersion="57", LSUIElement=False)
@@ -70,10 +70,6 @@ def main():
     module = importlib.util.spec_from_file_location("dmg_brain", a.upstream / "scripts/dmg_brain.py")
     brain = importlib.util.module_from_spec(module)
     module.loader.exec_module(brain)
-    if a.arch == "x86_64":
-        brain.RUNTIME["asset"] = "cpython-3.13.18+20261124-x86_64-apple-darwin-install_only_stripped.tar.gz"
-        brain.RUNTIME["sha256"] = "bb16e167ec9e38368118ce3e43ba2c7852fea2cdba16e1852555a8997747f78a"
-        brain.RUNTIME_URL = "https://github.com/astral-sh/python-build-standalone/releases/download/20261124/" + brain.RUNTIME["asset"].replace("+", "%2B")
     brain.stage(app, a.work / "cache")
     assert architecture(app / brain.BRAIN_DIR / brain.PY_REL) == a.arch
     run("codesign", "--force", "--options", "runtime", "--entitlements", resources / "Freefall.entitlements", "--sign", "-", helper)
@@ -96,12 +92,13 @@ def main():
     try:
         mounted = mount / "Freefall Desktop.app"
         run("codesign", "--verify", "--strict", "--deep", "--all-architectures", mounted)
-        run(mounted / "Contents/MacOS/freefall-desktop", "--desktop-self-test")
+        run(mounted / "Contents/MacOS/freefall-desktop", "--desktop-self-test", timeout=60)
+        run(mounted / "Contents/MacOS/freefall-desktop", "--desktop-ui-test", timeout=60)
     finally:
         run("hdiutil", "detach", mount)
     (dist / "SHA256SUMS").write_text(f"{sha(dmg)}  {dmg.name}\n")
     head = subprocess.check_output(["git", "-C", a.root, "rev-parse", "HEAD"], text=True).strip()
-    (dist / "BUILD.txt").write_text(f"Freefall Desktop 0.5.7\nArchitecture: {a.arch}\nSource: {head}\nCore: 88520b21c6afdb85ad616d3486ca6cf988a40eeb + timer patch {TIMER_HASH}\nRuntime: {brain.RUNTIME['asset']} ({brain.RUNTIME['sha256']})\nAd hoc signed CI candidate only, not notarized. No capture, model call, or TCC UI exercised.\n")
+    (dist / "BUILD.txt").write_text(f"Freefall Desktop 0.5.7\nArchitecture: {a.arch}\nSource: {head}\nCore: 88520b21c6afdb85ad616d3486ca6cf988a40eeb + timer patch {TIMER_HASH}\nRuntime: {brain.RUNTIME['asset']} ({brain.RUNTIME['sha256']})\nAd hoc signed CI candidate only, not notarized. Mounted app integrity, native metadata and WKWebView UI-load checks passed. No capture, model call, or TCC UI exercised.\n")
 
 if __name__ == "__main__":
     main()
