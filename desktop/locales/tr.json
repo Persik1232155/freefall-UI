@@ -701,5 +701,6 @@
   "The private compatible OpenCode profile could not be prepared. No task started.": "Uyumlu özel OpenCode profili hazırlanamadı. Hiçbir görev başlatılmadı.",
   "Windows uses the topmost visible app with this executable name. Close other instances first.": "Windows bu yürütülebilir dosya adına sahip en üstteki görünür uygulamayı kullanır. Önce diğer örnekleri kapatın.",
   "Use the app executable name on Windows, not a PID (for example notepad.exe).": "Windows’ta PID yerine uygulamanın yürütülebilir dosya adını kullanın (örneğin notepad.exe).",
-  "Screenshot width is managed by the original Windows engine.": "Ekran görüntüsü genişliğini özgün Windows motoru yönetir."
+  "Screenshot width is managed by the original Windows engine.": "Ekran görüntüsü genişliğini özgün Windows motoru yönetir.",
+  "Stopped": "Durduruldu"
 }

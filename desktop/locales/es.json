@@ -701,5 +701,6 @@
   "The private compatible OpenCode profile could not be prepared. No task started.": "No se pudo preparar el perfil privado compatible de OpenCode. No se inició ninguna tarea.",
   "Windows uses the topmost visible app with this executable name. Close other instances first.": "Windows usa la aplicación visible que está más al frente con este nombre de ejecutable. Cierra las demás instancias primero.",
   "Use the app executable name on Windows, not a PID (for example notepad.exe).": "En Windows, usa el nombre del ejecutable de la aplicación, no un PID (por ejemplo, notepad.exe).",
-  "Screenshot width is managed by the original Windows engine.": "El motor original de Windows gestiona el ancho de las capturas."
+  "Screenshot width is managed by the original Windows engine.": "El motor original de Windows gestiona el ancho de las capturas.",
+  "Stopped": "Detenido"
 }

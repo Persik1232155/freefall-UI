@@ -701,5 +701,6 @@
   "The private compatible OpenCode profile could not be prepared. No task started.": "Profil pribadi OpenCode yang kompatibel tidak dapat disiapkan. Tidak ada tugas yang dimulai.",
   "Windows uses the topmost visible app with this executable name. Close other instances first.": "Windows memakai aplikasi terlihat teratas dengan nama berkas eksekusi ini. Tutup instans lain terlebih dahulu.",
   "Use the app executable name on Windows, not a PID (for example notepad.exe).": "Di Windows, gunakan nama berkas eksekusi aplikasi, bukan PID (misalnya notepad.exe).",
-  "Screenshot width is managed by the original Windows engine.": "Lebar tangkapan layar diatur oleh mesin Windows asli."
+  "Screenshot width is managed by the original Windows engine.": "Lebar tangkapan layar diatur oleh mesin Windows asli.",
+  "Stopped": "Dihentikan"
 }

@@ -32,7 +32,11 @@ struct Inner {
     next: u64,
     active: Option<Active>,
     last_diagnostic: Option<Diagnostic>,
+    last_terminal: Option<TerminalOutcome>,
 }
+
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+struct TerminalOutcome { run_id: u64, status: &'static str }
 
 struct Active {
     id: u64,
@@ -79,6 +83,8 @@ pub struct EngineStatus {
     brain_port: Option<u16>,
     brain_connection: &'static str,
     diagnostic: Option<&'static str>,
+    last_terminal_run_id: Option<u64>,
+    last_terminal_status: Option<&'static str>,
 }
 
 #[derive(Clone, Serialize)]
@@ -195,6 +201,8 @@ pub fn engine_status(app: AppHandle, state: State<'_, RunnerState>) -> EngineSta
         brain_port: active.and_then(|a| a.brain_port),
         brain_connection: active.map_or("idle", |a| a.brain_connection),
         diagnostic: guard.last_diagnostic.map(|d| d.message),
+        last_terminal_run_id: guard.last_terminal.map(|t| t.run_id),
+        last_terminal_status: guard.last_terminal.map(|t| t.status),
         message: if !available {
             "The upstream engine is not bundled for this platform."
         } else if active.is_some() {
@@ -343,22 +351,26 @@ fn stopped(state: &RunnerState, id: u64) -> bool {
         .is_some_and(|a| a.id == id && !a.stop)
 }
 
-fn finish(app: &AppHandle, state: &RunnerState, id: u64, result: Result<u32, String>) {
-    let mut guard = state.0.lock().unwrap_or_else(|e| e.into_inner());
-    if !guard.active.as_ref().is_some_and(|a| a.id == id) {
-        return;
-    }
-    let was_stopped = guard.active.as_ref().is_some_and(|a| a.stop);
-    guard.active = None;
+fn finish_state(guard: &mut Inner, id: u64, result: Result<u32, String>) -> Option<StateEvent> {
+    let was_stopped = guard.active.as_ref().filter(|a| a.id == id)?.stop;
     let diagnostic = guard.last_diagnostic.map(|d| d.message);
-    drop(guard);
-    match result {
-        Ok(code) if code == 0 || was_stopped => emit_state(app, id, "exited",
-            Some(if was_stopped { "Stopped." } else { "Session finished." }.into()), Some(code)),
-        Ok(code) => emit_state(app, id, "error", Some(diagnostic.unwrap_or("Freefall ended with an error. See session details.").into()), Some(code)),
-        Err(_) if was_stopped => emit_state(app, id, "exited", Some("Stopped.".into()), None),
-        Err(err) => emit_state(app, id, "error", Some(err), None),
-    }
+    let (status, message, exit_code) = match result {
+        Ok(code) if was_stopped => ("stopped", "Stopped.".into(), Some(code)),
+        Ok(0) => ("exited", "Session finished.".into(), Some(0)),
+        Ok(code) => ("error", diagnostic.unwrap_or("Freefall ended with an error. See session details.").into(), Some(code)),
+        Err(err) => ("error", err, None),
+    };
+    guard.active = None;
+    guard.last_terminal = Some(TerminalOutcome { run_id: id, status });
+    Some(StateEvent { run_id: id, status, message: Some(message), exit_code })
+}
+
+fn finish(app: &AppHandle, state: &RunnerState, id: u64, result: Result<u32, String>) {
+    let event = {
+        let mut guard = state.0.lock().unwrap_or_else(|e| e.into_inner());
+        finish_state(&mut guard, id, result)
+    };
+    if let Some(event) = event { let _ = app.emit("freefall:state", event); }
 }
 
 fn valid_request(r: &TaskRequest) -> Result<(), String> {
@@ -534,6 +546,7 @@ pub async fn start_task(app: AppHandle, state: State<'_, RunnerState>, request: 
     guard.next = guard.next.checked_add(1).ok_or("Session counter exhausted; restart Freefall.")?;
     let id = guard.next;
     guard.last_diagnostic = None;
+    guard.last_terminal = None;
     guard.active = Some(Active { id, phase: "starting", stop: false, awaiting_consent: false, #[cfg(windows)] disclosure_seen: false, remote_challenge:bridge.as_ref().map(BackendPlan::challenge), remote_consent:RemoteConsent::default(), writer: None, brain_port: None, brain_connection: "starting" });
     drop(guard);
     let shared = state.inner().clone();
@@ -1088,6 +1101,42 @@ mod tests {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(ENGINE);
         assert!(verify_engine(&path).is_ok());
     }
+    fn terminal_fixture_state(id: u64) -> RunnerState {
+        let state = RunnerState::default();
+        state.0.lock().unwrap().active = Some(Active { id, phase: "running", stop: false, awaiting_consent: false, #[cfg(windows)] disclosure_seen: true, remote_challenge: None, remote_consent: RemoteConsent::default(), writer: None, brain_port: None, brain_connection: "reachable" });
+        state
+    }
+
+    #[test]
+    fn terminal_outcomes_require_matching_active_run_and_clean_stop() {
+        let state = terminal_fixture_state(7);
+        assert!(set_stop(&state, Some(6)).is_err());
+        assert_eq!(set_stop(&state, Some(7)).unwrap(), 7);
+        let mut guard = state.0.lock().unwrap();
+        assert!(finish_state(&mut guard, 6, Ok(0)).is_none());
+        assert_eq!(guard.active.as_ref().map(|a| a.id), Some(7));
+        assert!(guard.last_terminal.is_none());
+        let event = finish_state(&mut guard, 7, Ok(130)).unwrap();
+        assert_eq!(event.status, "stopped");
+        assert_eq!(event.exit_code, Some(130));
+        assert_eq!(guard.last_terminal, Some(TerminalOutcome { run_id: 7, status: "stopped" }));
+        assert!(guard.active.is_none());
+        assert!(finish_state(&mut guard, 7, Ok(0)).is_none());
+        let next = terminal_fixture_state(8);
+        let mut next = next.0.lock().unwrap();
+        next.active.as_mut().unwrap().stop = true;
+        let event = finish_state(&mut next, 8, Err("cleanup failed".into())).unwrap();
+        assert_eq!(event.status, "error");
+        assert_eq!(event.message.as_deref(), Some("cleanup failed"));
+        assert_eq!(next.last_terminal, Some(TerminalOutcome { run_id: 8, status: "error" }));
+        for (code, expected) in [(0, "exited"), (130, "error"), (1, "error")] {
+            let state = terminal_fixture_state(9);
+            let mut active = state.0.lock().unwrap();
+            let event = finish_state(&mut active, 9, Ok(code)).unwrap();
+            assert_eq!(event.status, expected);
+        }
+    }
+
     #[test]
     fn modes_and_arguments_never_bypass_consent() {
         assert!(valid_request(&request("drive")).is_err());

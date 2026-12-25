@@ -701,5 +701,6 @@
   "The private compatible OpenCode profile could not be prepared. No task started.": "Không thể chuẩn bị hồ sơ riêng tư tương thích của OpenCode. Chưa có tác vụ nào được bắt đầu.",
   "Windows uses the topmost visible app with this executable name. Close other instances first.": "Windows dùng ứng dụng đang hiển thị trên cùng có tên tệp thực thi này. Hãy đóng các phiên bản khác trước.",
   "Use the app executable name on Windows, not a PID (for example notepad.exe).": "Trên Windows, hãy dùng tên tệp thực thi của ứng dụng, không dùng PID (ví dụ notepad.exe).",
-  "Screenshot width is managed by the original Windows engine.": "Chiều rộng ảnh chụp màn hình do bộ máy Windows gốc quản lý."
+  "Screenshot width is managed by the original Windows engine.": "Chiều rộng ảnh chụp màn hình do bộ máy Windows gốc quản lý.",
+  "Stopped": "Đã dừng"
 }

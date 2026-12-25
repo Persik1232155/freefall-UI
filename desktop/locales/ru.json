@@ -701,5 +701,6 @@
   "The private compatible OpenCode profile could not be prepared. No task started.": "Не удалось подготовить приватный совместимый профиль OpenCode. Задача не запущена.",
   "Windows uses the topmost visible app with this executable name. Close other instances first.": "Windows выбирает самое верхнее видимое приложение с таким именем исполняемого файла. Сначала закройте другие экземпляры.",
   "Use the app executable name on Windows, not a PID (for example notepad.exe).": "В Windows укажите имя исполняемого файла приложения, а не PID (например, notepad.exe).",
-  "Screenshot width is managed by the original Windows engine.": "Ширину снимков экрана определяет оригинальный движок Windows."
+  "Screenshot width is managed by the original Windows engine.": "Ширину снимков экрана определяет оригинальный движок Windows.",
+  "Stopped": "Остановлено"
 }
