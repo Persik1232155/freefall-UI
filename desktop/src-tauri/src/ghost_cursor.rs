@@ -132,12 +132,35 @@ mod native_lifecycle_fixture{
   if !result.status.success(){return None;}
   let output=std::str::from_utf8(&result.stdout).ok()?;serde_json::from_str::<(usize,usize,bool)>(output.lines().last()?).ok()
  }
- fn verify_native_clear_boundary(x:i16,y:i16,ready:Arc<AtomicBool>)->bool{
+ fn fixture_focus(xid:u64)->bool{
+  let Ok(output)=std::process::Command::new("xdotool").args(["getwindowfocus","-f"]).output()else{return false;};
+  output.status.success()&&String::from_utf8_lossy(&output.stdout).trim().parse::<u64>().ok()==Some(xid)
+ }
+ fn establish_fixture_focus(target:&gtk::Window)->Option<u64>{
+  use std::process::Command;
+  let native=target.window()?;native.raise();native.display().sync();
+  let xid=native.downcast::<gdkx11::X11Window>().ok()?.xid() as u64;
+  if xid==0{return None;}
+  let id=xid.to_string();
+  let owner=Command::new("xdotool").args(["getwindowpid",&id]).output().ok()?;
+  if !owner.status.success()||String::from_utf8_lossy(&owner.stdout).trim().parse::<u32>().ok()!=Some(std::process::id()){return None;}
+  if !Command::new("xdotool").args(["windowfocus",&id]).status().ok()?.success()||!fixture_focus(xid){return None;}
+  eprintln!("synthetic exact independent target focus established: owned_native_xid={xid}");
+  Some(xid)
+ }
+ fn verify_native_clear_boundary(x:i16,y:i16,expected_focus:u64,ready:Arc<AtomicBool>)->bool{
   use std::{io::{BufRead,BufReader},process::{Command,Stdio}};
   let code=r#"import importlib.util,sys,threading
 spec=importlib.util.spec_from_file_location('fixture',sys.argv[1])
 m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
 rect=(int(sys.argv[2]),int(sys.argv[3]),48,48)
+expected_focus=sys.argv[4]
+original_proc=m.proc
+def raw_focus_proc(*args,**kwargs):
+    if args==('xdotool','getwindowfocus'):args=('xdotool','getwindowfocus','-f')
+    return original_proc(*args,**kwargs)
+m.proc=raw_focus_proc
+assert m.proc('xdotool','getwindowfocus')==expected_focus, 'Independent exact native target focus not established'
 wids=m.painted_windows();assert len(wids)==1 and m.geometry(wids[0])==rect
 quiet=threading.Event();cancelled=threading.Event();started=False
 original=m.input_shape_empty
@@ -150,12 +173,12 @@ def observed(wid):
         print('READY',flush=True)
     return ok
 m.input_shape_empty=observed
-m.wait_owned_clear(wids[0],rect,m.pointer(),m.proc('xdotool','getwindowfocus'),quiet,cancelled)
+m.wait_owned_clear(wids[0],rect,m.pointer(),expected_focus,quiet,cancelled)
 assert started and quiet.is_set()
 print('PASS focused actual native hide and input/focus/pointer through simulated owned quiet; no original engine claim',flush=True)
 "#;
   let Some(path)=std::env::var_os("FREEFALL_NATIVE_PAINT_PY")else{return false;};
-  let Ok(mut child)=Command::new("python3").args(["-c",code]).arg(path).arg(x.to_string()).arg(y.to_string()).env("PYTHONDONTWRITEBYTECODE","1").stdout(Stdio::piped()).stderr(Stdio::inherit()).spawn()else{return false;};
+  let Ok(mut child)=Command::new("python3").args(["-c",code]).arg(path).arg(x.to_string()).arg(y.to_string()).arg(expected_focus.to_string()).env("PYTHONDONTWRITEBYTECODE","1").stdout(Stdio::piped()).stderr(Stdio::inherit()).spawn()else{return false;};
   let Some(stdout)=child.stdout.take()else{return false;};
   for line in BufReader::new(stdout).lines(){let Ok(line)=line else{return false;};if line=="READY"{ready.store(true,Ordering::Release);}else{eprintln!("focused simulated owned-quiet test: {line}");}}
   child.wait().is_ok_and(|status|status.success())&&ready.load(Ordering::Acquire)
@@ -201,12 +224,12 @@ print('PASS focused actual native hide and input/focus/pointer through simulated
     let target_window=gtk::Window::new(gtk::WindowType::Toplevel);
     target_window.set_title("Synthetic native paint target");
     target_window.set_decorated(false);
-    target_window.set_accept_focus(false);target_window.set_focus_on_map(false);
+    target_window.set_accept_focus(true);target_window.set_focus_on_map(true);
     target_window.set_default_size(650,430);
     let background=gtk::DrawingArea::new();
     background.connect_draw(|_,cr|{cr.set_source_rgb(0.94,0.94,0.94);let _=cr.paint();glib::Propagation::Stop});
     target_window.add(&background);target_window.show_all();target_window.move_(200,120);
-    if let Some(native)=target_window.window(){native.raise();}
+    let Some(target_xid)=establish_fixture_focus(&target_window)else{*outcome_setup.lock().unwrap()="independent owned target focus setup failed".into();exit(&handle,1);return Ok(());};
     let state=crate::runner::ghost_fixture_state(123);
     let Some((guard,env))=GhostRun::start(&handle,&state,123,true)else{*outcome_setup.lock().unwrap()="authenticated observer did not start".into();exit(&handle,1);return Ok(());};
     let token=env[1].1.clone();
@@ -229,7 +252,7 @@ print('PASS focused actual native hide and input/focus/pointer through simulated
      let now=Instant::now();let mut fail=None;
      if let Some(snapshot)=fixture_snapshot(&w){
       if last!=Some(snapshot){eprintln!("synthetic independent native geometry: {snapshot:?}; tao position={:?}; tao size={:?}",w.outer_position().ok(),w.inner_size().ok());last=Some(snapshot);}
-      if snapshot.pointer!=before.pointer||!snapshot.empty_input||w.is_focused().unwrap_or(true){fail=Some("pointer/input/focus invariant failed");}
+      if snapshot.pointer!=before.pointer||!snapshot.empty_input||w.is_focused().unwrap_or(true)||!fixture_focus(target_xid){fail=Some("pointer/input/focus invariant failed");}
       let target=if stage==2||stage==3{(596,476,48,48)}else{(496,396,48,48)};
       let stationary=paint_seen.is_some()&&(matches!(stage,1|2|4|6)||(stage==5&&now.duration_since(sent_at)<Duration::from_millis(1000)));
       if stage==2&&paint_seen.is_none()&&snapshot.mapped&&snapshot.rect!=target{
@@ -289,7 +312,7 @@ print('PASS focused actual native hide and input/focus/pointer through simulated
                eprintln!("PASS synthetic animated final native pose: intermediate_mapped={intermediate_mapped} intermediate_visible={intermediate_visible} intermediate_painted={intermediate_painted} final={target:?} elapsed_ms={}",now.duration_since(sent_at).as_millis());
                let (tx,rx)=std::sync::mpsc::channel();terminal_probe=Some(rx);
                let (x,y)=(snapshot.rect.0,snapshot.rect.1);let ready=terminal_ready.clone();
-               thread::spawn(move||{let _=tx.send(verify_native_clear_boundary(x,y,ready));});
+               thread::spawn(move||{let _=tx.send(verify_native_clear_boundary(x,y,target_xid,ready));});
               }else if terminal_ready.load(Ordering::Acquire){if send(&socket,&token,json!({"sequence":3,"command":2,"phase":"clear"})){stage=3;transition_at=now;}else{fail=Some("clear packet send failed");}}
               else if terminal_probe.as_ref().is_some_and(|rx|rx.try_recv().is_ok()){fail=Some("independent terminal probe stopped before clear");}},
             4=>{stage=5;eprintln!("synthetic expiry pose continuously observed; no clear sent");},
