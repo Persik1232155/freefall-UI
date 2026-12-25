@@ -9,7 +9,7 @@ import {DatabaseSync} from 'node:sqlite';
 import path from 'node:path';
 assert.equal(process.platform,'win32');
 assert.equal(process.env.GITHUB_ACTIONS,'true');assert.equal(process.env.FREEFALL_CI_LOOPBACK_GUARD,'1');
-const probe=path.resolve(process.env.FREEFALL_WIN_PROBE),oldCLI=path.resolve(process.env.FREEFALL_OPENCODE_230),desktop=path.resolve(process.env.FREEFALL_WIN_DESKTOP),python=path.resolve(process.env.FREEFALL_WIN_CORE_PYTHON),managedCLI=path.resolve(process.env.FREEFALL_WIN_MANAGED_CLI),analyzer=path.resolve('desktop/windows-service-probe/verify-image.py'),editorScript=path.resolve('desktop/windows-service-probe/fixture-editor.ps1');
+const probe=path.resolve(process.env.FREEFALL_WIN_PROBE),oldCLI=path.resolve(process.env.FREEFALL_OPENCODE_230),desktop=path.resolve(process.env.FREEFALL_WIN_DESKTOP),python=path.resolve(process.env.FREEFALL_WIN_CORE_PYTHON),managedCLI=path.resolve(process.env.FREEFALL_WIN_MANAGED_CLI),analyzer=path.resolve('desktop/windows-service-probe/verify-image.py'),editorBinary=path.resolve(process.env.FREEFALL_WIN_EDITOR);
 const phase=process.argv[2]||'action';assert(['action','decline','real'].includes(phase));const real=phase==='real';
 const hostHome=await realpath(process.env.USERPROFILE),hostTemp=await realpath(path.join(process.env.LOCALAPPDATA,'Temp'));
 assert(hostTemp.toLowerCase().startsWith(hostHome.toLowerCase()+path.sep),'Synthetic CI temp must be inside current disposable Windows profile');
@@ -123,6 +123,13 @@ try{
    const parsed=JSON.parse(result.stdout.trim().split(/\r?\n/).at(-1));if(operation==='snapshot')lastNativeSnapshot=parsed;return parsed;
  };
  const snapshot=()=>uia('snapshot'),norm=s=>String(s??'').replace(/\s+/g,' ').trim().toLowerCase();
+ const attestEditor=()=>{
+   if(!editor||editor.exitCode!==null||path.basename(editorBinary)!=='FreefallCoreFixtureEditor.exe')return false;
+   const verify="$ErrorActionPreference='Stop'; $p=@(Get-CimInstance Win32_Process | Where-Object {$_.Name -ieq 'FreefallCoreFixtureEditor.exe'}); if($p.Count -ne 1 -or $p[0].ProcessId -ne [int]$env:FREEFALL_EDITOR_PID -or $p[0].ExecutablePath -ine $env:FREEFALL_EDITOR_PATH){exit 2}; Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class ProbeVisible { [DllImport(\"user32.dll\")] public static extern bool IsWindowVisible(IntPtr hwnd); }'; $proc=Get-Process -Id ([int]$env:FREEFALL_EDITOR_PID); $proc.Refresh(); if($proc.MainWindowHandle -eq 0 -or $proc.MainWindowTitle -cne 'FreefallFixtureEditor' -or ![ProbeVisible]::IsWindowVisible($proc.MainWindowHandle)){exit 3}; Write-Output 'unique-visible-owned-editor'";
+   const q=spawnSync(powershell,['-NoProfile','-NonInteractive','-Command',verify],{encoding:'utf8',timeout:10000,windowsHide:true,env:{...process.env,FREEFALL_EDITOR_PID:String(editor.pid),FREEFALL_EDITOR_PATH:editorBinary}});
+   return q.status===0&&q.stdout.trim()==='unique-visible-owned-editor';
+ };
+
  const controls=()=>snapshot().controls||[];
  const visibleText=()=>norm(controls().map(x=>x.Name).join(' '));
  const hasText=(phrase)=>visibleText().includes(norm(phrase));
@@ -187,10 +194,20 @@ try{
  if(state.kind!=='selected')throw Error('Actual model-scoped connection not configured: '+JSON.stringify(state));
  assertNoModelCalls();console.log('PASS actual exact model row, model-scoped consent, configured reference and no pending modal',reference);
  if(phase!=='decline'){
-   editor=spawn(path.join(systemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe'),['-NoProfile','-STA','-File',editorScript,editorFile],{cwd:root,env:{...env,GITHUB_ACTIONS:'true',FREEFALL_CI_LOOPBACK_GUARD:'1'},windowsHide:false,stdio:'ignore'});
-   await eventually(async()=>{try{return (await readFile(editorFile,'utf8'))==='';}catch{return false;}},'Synthetic WinForms editor');
+   assert.equal(path.basename(editorBinary),'FreefallCoreFixtureEditor.exe');
+   editor=spawn(editorBinary,[editorFile],{cwd:root,env:{...env,GITHUB_ACTIONS:'true',FREEFALL_CI_LOOPBACK_GUARD:'1',FREEFALL_FIXTURE_ROOT:root},windowsHide:false,stdio:'ignore'});
+   await eventually(async()=>{try{return (await readFile(editorFile,'utf8'))===''&&attestEditor();}catch{return false;}},'Unique owned visible synthetic WinForms editor');
+   console.log('PASS unique exact synthetic editor executable and visible owned window');
    await click('Task settings');await click('Background');
+   assert(!controls().some(x=>x.Id==='quality'&&x.Type==='ComboBox'));
+   await waitText('Screenshot width is managed by the original Windows engine.');
+   await type('Your task','Synthetic unsupported PID test, no sharing allowed','prompt');
    await type('Application name','pid:'+editor.pid,'private-target');
+   await click('Start','Button','exact','start-task');
+   await waitText('Use the app executable name on Windows, not a PID (for example notepad.exe).');
+   assert.equal(modalTitle(controls()),'');assertNoModelCalls();assert(attestEditor());
+   console.log('PASS unsupported Windows PID rejected before consent or model access');
+   await type('Application name','FreefallCoreFixtureEditor.exe','private-target');
    await eventually(()=>found('Task timeout','ComboBox','exact','timeout').length===1,'Native task timeout selector');
    const selected=uia('select','Task timeout','ComboBox','exact','300 seconds','timeout');
    assert(selected.ok&&selected.id==='timeout'&&selected.selectedValue==='300 seconds','Native selected timeout attestation');
@@ -198,6 +215,7 @@ try{
    console.log('PASS native selected timeout 300 seconds');
  }
  await type('Your task',phase!=='decline'?'Type exactly FREEFALL TEST OK into the open editor. Do not send it anywhere. Then stop.':'Synthetic task; no capture allowed','prompt');
+ if(phase!=='decline')assert(attestEditor(),'Exact synthetic editor identity changed before Start');
  await click('Start','Button','exact','start-task');await dialog('Start task?','Start task',[reference,recipient,phase==='decline'?'Task timeout':'Task timeout: 300 seconds','separate native screen-sharing consent']);assertNoModelCalls();await click('Start task','Button','exact','dialog-confirm');
  await dialog('OpenCode service remote consent','Allow this recipient',[providerID,modelAlias,wireID,recipient,'2.6.7','compatible OpenCode runtime','No screen capture or model inference starts before you accept','Original Freefall consent and stop controls still apply']);const disclosure=visibleText();assert(disclosure.includes(norm(modelAlias))&&disclosure.includes(norm(wireID))&&disclosure.includes(norm(recipient))&&disclosure.includes('2.6.7')&&disclosure.includes('compatible opencode runtime'));assert.equal(calls,0);
  if(phase==='decline'){
@@ -207,7 +225,7 @@ try{
     const clientProcesses=spawnSync(path.join(systemRoot,'System32','tasklist.exe'),['/FI','IMAGENAME eq freefall-windows.exe','/FO','CSV','/NH'],{encoding:'utf8',windowsHide:true});assert.equal(clientProcesses.status,0);assert(!clientProcesses.stdout.toLowerCase().includes('freefall-windows.exe'),'Core capture/client process started before native consent');
     console.log('PASS actual installed Windows WebView2 app using genuine native UIA controls: legacy saved connection, managed 2.6.7 selection, Start, exact native remote sharing consent, refusal, no capture or model call');
  }else{
-    await click('Allow this recipient','Button','exact','dialog-confirm');await coreConsentState();assertNoModelCalls();assert.equal(await readFile(editorFile,'utf8'),'');
+    await click('Allow this recipient','Button','exact','dialog-confirm');await coreConsentState();assertNoModelCalls();assert(attestEditor(),'Exact synthetic editor identity changed before original sharing consent');assert.equal(await readFile(editorFile,'utf8'),'');
     if(!real){ghostProbe=spawn(powershell,['-NoProfile','-STA','-File',path.resolve('desktop/windows-service-probe/ghost-proof.ps1'),'-TargetPid',String(app.pid),'-Root',root],{cwd:root,env:{...env,GITHUB_ACTIONS:'true',FREEFALL_CI_LOOPBACK_GUARD:'1'},windowsHide:true,stdio:'ignore'});await eventually(async()=>{if(ghostProbe.exitCode!==null)throw Error('Native ghost proof could not initialize');try{return (await readFile(path.join(root,'ghost-ready'),'utf8'))==='ready';}catch{return false;}},'Native ghost observer ready',15000);await writeFile(path.join(root,'ghost-armed'),'consent');}
     coreApproved=true;await click('Allow this recipient','Button','exact','dialog-confirm');
     await eventually(async()=>{if(issues.length)throw Error('Synthetic gateway rejected actual screen');return (await readFile(editorFile,'utf8'))===expected;},'Independent native editor action',real?420000:120000);

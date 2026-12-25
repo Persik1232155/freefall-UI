@@ -698,5 +698,8 @@
   "· unavailable": "· unavailable",
   "Private app control requires the Linux accessibility service (at-spi2-core). Check that it is installed and available in your desktop session before retrying.": "Private app control requires the Linux accessibility service (at-spi2-core). Check that it is installed and available in your desktop session before retrying.",
   "The Windows temporary folder path is too long for OpenCode. Choose a shorter user-owned temporary folder, then restart Freefall.": "The Windows temporary folder path is too long for OpenCode. Choose a shorter user-owned temporary folder, then restart Freefall.",
-  "The private compatible OpenCode profile could not be prepared. No task started.": "The private compatible OpenCode profile could not be prepared. No task started."
+  "The private compatible OpenCode profile could not be prepared. No task started.": "The private compatible OpenCode profile could not be prepared. No task started.",
+  "Windows uses the topmost visible app with this executable name. Close other instances first.": "Windows uses the topmost visible app with this executable name. Close other instances first.",
+  "Use the app executable name on Windows, not a PID (for example notepad.exe).": "Use the app executable name on Windows, not a PID (for example notepad.exe).",
+  "Screenshot width is managed by the original Windows engine.": "Screenshot width is managed by the original Windows engine."
 }

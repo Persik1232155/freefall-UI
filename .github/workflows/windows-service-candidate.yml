@@ -320,6 +320,9 @@ jobs:
             $env:FREEFALL_WIN_PROBE = "$env:RUNNER_TEMP/windows-service-target/debug/freefall-windows-service-probe.exe"
             $env:FREEFALL_OPENCODE_230 = "$env:RUNNER_TEMP/windows-service-fixture/cli230/package/bin/opencode.exe"
             $env:FREEFALL_CI_LOOPBACK_GUARD = '1'
+            dotnet build desktop/windows-service-probe/editor/FreefallCoreFixtureEditor.csproj -c Release
+            if ($LASTEXITCODE) { throw 'Synthetic native editor build failed' }
+            $env:FREEFALL_WIN_EDITOR = (Resolve-Path 'desktop/windows-service-probe/editor/bin/Release/net8.0-windows/FreefallCoreFixtureEditor.exe').Path
             $nodes = @(Get-ChildItem $setupDest -Recurse -File -Filter 'node.exe' | Where-Object { $_.Directory.Name -eq 'runtime' -and $_.Directory.Parent.Name -eq 'opencode-companion' })
             if ($nodes.Count -ne 1) { throw 'Expected one extracted companion Node runtime' }
             $appRoot = $apps[0].Directory.FullName

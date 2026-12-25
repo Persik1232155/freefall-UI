@@ -370,7 +370,11 @@ fn valid_request(r: &TaskRequest) -> Result<(), String> {
     }
     let target = r.private_target.as_deref().unwrap_or_default().trim();
     if target.len() > 256 || target.chars().any(char::is_control) {
-        return Err("Choose a valid private app name or pid:N.".into());
+        return Err((if cfg!(windows) { "Choose a valid private app name." } else { "Choose a valid private app name or pid:N." }).into());
+    }
+    #[cfg(windows)]
+    if target.to_ascii_lowercase().starts_with("pid:") {
+        return Err("Use the app executable name on Windows, not a PID (for example notepad.exe).".into());
     }
     if r.mode == "background" && target.is_empty() {
         return Err("Background mode requires an explicit private app.".into());
@@ -379,6 +383,11 @@ fn valid_request(r: &TaskRequest) -> Result<(), String> {
     if seconds != 0 && !(5..=600).contains(&seconds) {
         return Err("Task timeout must be between 5 and 600 seconds, or unlimited.".into());
     }
+    #[cfg(windows)]
+    if r.max_width.is_some() {
+        return Err("Screenshot width is managed by the original Windows engine.".into());
+    }
+    #[cfg(not(windows))]
     if !(320..=7680).contains(&r.max_width.unwrap_or(1280)) {
         return Err("Capture width must be between 320 and 7680 pixels.".into());
     }
@@ -392,9 +401,10 @@ fn client_args(r: &TaskRequest, brain: &str) -> Vec<String> {
     let mut args = vec![
         "--brain".into(), brain.into(),
         "--mode".into(), r.mode.clone(),
-        "--max-width".into(), r.max_width.unwrap_or(1280).to_string(),
-        "--text".into(), r.text.clone(),
     ];
+    #[cfg(not(windows))]
+    args.extend(["--max-width".into(), r.max_width.unwrap_or(1280).to_string()]);
+    args.extend(["--text".into(), r.text.clone()]);
     #[cfg(not(windows))]
     args.insert(0, "client".into());
     if r.seconds == Some(0) {
@@ -1084,9 +1094,24 @@ mod tests {
         assert!(valid_request(&request("background")).is_err());
         let mut background = request("background");
         background.private_target = Some("pid:1234".into());
+        #[cfg(windows)]
+        {
+            assert_eq!(valid_request(&background).unwrap_err(),"Use the app executable name on Windows, not a PID (for example notepad.exe).");
+            background.private_target = Some("notepad.exe".into());
+        }
         assert!(valid_request(&background).is_ok());
         let args = client_args(&background, "ws://127.0.0.1:1234/v1/session");
         assert!(!args.contains(&"--yes".into()));
+        #[cfg(windows)]
+        {
+            assert!(!args.contains(&"--max-width".into()));
+            assert_eq!(args[args.iter().position(|a| a == "--private").unwrap()+1],"notepad.exe");
+            let mut width=request("dry-run");
+            width.max_width=Some(1280);
+            assert_eq!(valid_request(&width).unwrap_err(),"Screenshot width is managed by the original Windows engine.");
+        }
+        #[cfg(not(windows))]
+        assert!(args.contains(&"--max-width".into()));
         assert_eq!(args[args.iter().position(|a| a == "--text").unwrap()+1], "--yes; bad");
     }
     #[test]

@@ -698,5 +698,8 @@
   "· unavailable": "· tidak tersedia",
   "Private app control requires the Linux accessibility service (at-spi2-core). Check that it is installed and available in your desktop session before retrying.": "Untuk mengontrol satu aplikasi secara terpisah, diperlukan layanan aksesibilitas Linux (at-spi2-core). Pastikan layanan tersebut terinstal dan tersedia dalam sesi desktop Anda sebelum mencoba lagi.",
   "The Windows temporary folder path is too long for OpenCode. Choose a shorter user-owned temporary folder, then restart Freefall.": "Jalur folder sementara Windows terlalu panjang untuk OpenCode. Pilih folder sementara milik Anda dengan jalur yang lebih pendek, lalu mulai ulang Freefall.",
-  "The private compatible OpenCode profile could not be prepared. No task started.": "Profil pribadi OpenCode yang kompatibel tidak dapat disiapkan. Tidak ada tugas yang dimulai."
+  "The private compatible OpenCode profile could not be prepared. No task started.": "Profil pribadi OpenCode yang kompatibel tidak dapat disiapkan. Tidak ada tugas yang dimulai.",
+  "Windows uses the topmost visible app with this executable name. Close other instances first.": "Windows memakai aplikasi terlihat teratas dengan nama berkas eksekusi ini. Tutup instans lain terlebih dahulu.",
+  "Use the app executable name on Windows, not a PID (for example notepad.exe).": "Di Windows, gunakan nama berkas eksekusi aplikasi, bukan PID (misalnya notepad.exe).",
+  "Screenshot width is managed by the original Windows engine.": "Lebar tangkapan layar diatur oleh mesin Windows asli."
 }
