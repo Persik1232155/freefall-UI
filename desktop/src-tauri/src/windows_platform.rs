@@ -465,8 +465,10 @@ mod tests {
             drop(File::from_raw_handle(handle as RawHandle));
         }
         assert!(!trusted_resource(&bad));
+        let target=root.join("reparse-target");
+        std::fs::create_dir(&target).unwrap();
         let reparse=root.join("reparse");
-        std::os::windows::fs::symlink_dir(&deep,&reparse).unwrap();
+        std::os::windows::fs::symlink_dir(&target,&reparse).unwrap();
         assert!(!trusted_resource(&reparse));
         std::fs::remove_dir(&reparse).unwrap();
         std::fs::remove_dir_all(&root).unwrap();
