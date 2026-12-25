@@ -1,0 +1,113 @@
+name: Attach verified Linux 0.5.7 revision 3
+
+on:
+  workflow_run:
+    workflows: ['Freefall Desktop Linux release']
+    types: [completed]
+    branches: [main]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  attach:
+    if: github.repository == 'Persik1232155/freefall-UI' && github.event.workflow_run.id == 51745743682 && github.event.workflow_run.head_sha == '71aa6b5c9c8c657c15da3dbcd7a9377618e1232f' && github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Download the exact verified Linux build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: freefall-desktop-linux-0.5.7-r3-71aa6b5c9c8c657c15da3dbcd7a9377618e1232f
+          path: candidate
+          run-id: 51745743682
+          github-token: ${{ github.token }}
+      - name: Verify and append the new Linux revision to the unified release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag=desktop-v0.5.7
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha)" = 5a85eaa3e09afbc9f617e42817ce7df893df932b
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/51745743682" --jq .head_sha)" = 71aa6b5c9c8c657c15da3dbcd7a9377618e1232f
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/51745743682" --jq .conclusion)" = success
+          gh api "repos/$GITHUB_REPOSITORY/releases/497000951" > "$RUNNER_TEMP/initial.json"
+          python3 - <<'PY'
+          import hashlib, json, os
+          from pathlib import Path
+          release = json.loads(Path(os.environ['RUNNER_TEMP'], 'initial.json').read_text())
+          assert release['id'] == 497000951 and release['tag_name'] == 'desktop-v0.5.7' and not release['draft']
+          old = {
+              'Freefall-Desktop-0.5.7-linux-x86_64-r2.AppImage': (939089126, 84515320, 'sha256:52d0cfbc2b873699d99a5e1b6876f0b695965ee90ca9244a53c8a0e799cf1bde'),
+              'freefall-desktop-bin-0.5.7-2-x86_64.pkg.tar.zst': (939089127, 82646817, 'sha256:dbb0b77dda685f91f0e70a2c41f17bc03938534de3a2ce313b189ead33ae79ef'),
+              'SHA256SUMS-desktop-0.5.7-r2.txt': (939089125, 228, 'sha256:294021255228057ce4a933225108c47b553e8cf00510be04503742b45995cd0d'),
+          }
+          assert {a['name']: (a['id'], a['size'], a['digest']) for a in release['assets']} == old
+          old = {name:(size,digest) for name,(_,size,digest) in old.items()}
+          files = {p.name:p for p in Path('candidate').iterdir() if p.is_file()}
+          assert set(files) == {'Freefall-Desktop-0.5.7-linux-x86_64-r3.AppImage', 'freefall-desktop-bin-0.5.7-3-x86_64.pkg.tar.zst', 'SHA256SUMS-desktop-0.5.7-r3.txt'}
+          sums = files['SHA256SUMS-desktop-0.5.7-r3.txt'].read_text().splitlines()
+          assert len(sums) == 2 and {line.split()[1] for line in sums} == set(files)-{'SHA256SUMS-desktop-0.5.7-r3.txt'}
+          records = {name:(p.stat().st_size, 'sha256:'+hashlib.file_digest(p.open('rb'),'sha256').hexdigest()) for name,p in files.items()}
+          for line in sums:
+              digest, name = line.split()
+              assert records[name][1] == 'sha256:'+digest
+          Path(os.environ['RUNNER_TEMP'], 'expected.json').write_text(json.dumps({**old,**records}))
+          Path(os.environ['RUNNER_TEMP'], 'new.json').write_text(json.dumps(records))
+          print(json.dumps(records))
+          PY
+          (cd candidate && sha256sum --strict -c SHA256SUMS-desktop-0.5.7-r3.txt)
+          gh release upload "$tag" candidate/Freefall-Desktop-0.5.7-linux-x86_64-r3.AppImage candidate/freefall-desktop-bin-0.5.7-3-x86_64.pkg.tar.zst candidate/SHA256SUMS-desktop-0.5.7-r3.txt --repo "$GITHUB_REPOSITORY"
+          gh api "repos/$GITHUB_REPOSITORY/releases/497000951" > "$RUNNER_TEMP/updated.json"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          release = json.loads(Path(os.environ['RUNNER_TEMP'],'updated.json').read_text())
+          expected = json.loads(Path(os.environ['RUNNER_TEMP'],'expected.json').read_text())
+          assert {a['name']:[a['size'],a['digest']] for a in release['assets']}==expected
+          assert all(a['state']=='uploaded' for a in release['assets'])
+          body = """Freefall Desktop 0.5.7 revision 3 corrects the composer model workflow. Clicking the model opens an inline searchable picker without leaving the task. Only models actually configured in OpenCode or reported by the running service or approved installed CLI appear. Public registry metadata enriches known models but does not add providers. Manual model configuration remains in Settings, and selection preserves the draft. Existing consent, stop, Hyprland shortcut, optional unlimited task duration, GSAP typing and ten offline languages remain.
+
+          ## Platform builds
+
+          - **Linux x86-64 — revision 3 available.** Use the AppImage or Arch/CachyOS package below. Requires glibc 2.39 or newer, GTK 3, WebKitGTK 4.1, PipeWire and a compatible desktop.
+          - **Windows x64 — revision 3 in verification.** Matching verified installers will be added to this release.
+          - **macOS Apple Silicon — revision 3 in verification.** No macOS installer is currently attached.
+
+          ## Verification
+
+          Linux revision 3 passed native and mock UI tests and extracted-package verification; the unchanged audited core was reused by exact SHA-256. The picker regression uses 110 synthetic test providers and 6,600 synthetic models to verify search, exclusion of public and manual entries, direct selection and draft retention. Actual model authentication, live capture and the user's Hyprland session were not exercised. The optional checksum file verifies download integrity.
+
+          [Revision 3 source](https://github.com/Persik1232155/freefall-UI/tree/71aa6b5c9c8c657c15da3dbcd7a9377618e1232f) · [Exact source archive](https://github.com/Persik1232155/freefall-UI/archive/71aa6b5c9c8c657c15da3dbcd7a9377618e1232f.tar.gz)
+
+          Shell additions use MITNC-1.0; upstream MIT and third-party notices remain intact.
+          """
+          Path(os.environ['RUNNER_TEMP'],'body.json').write_text(json.dumps({'name':'Freefall Desktop 0.5.7','body':body}))
+          for a in release['assets']:
+              print(a['name'],a['size'],a['digest'])
+          PY
+          gh api "repos/$GITHUB_REPOSITORY/releases/497000951" -X PATCH --input "$RUNNER_TEMP/body.json" > "$RUNNER_TEMP/published.json"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          r=json.loads(Path(os.environ['RUNNER_TEMP'],'published.json').read_text())
+          assert r['tag_name']=='desktop-v0.5.7' and not r['draft'] and len(r['assets'])==6
+          print(r['html_url'])
+          PY
+          for id in 939089126 939089127 939089125; do
+            gh api "repos/$GITHUB_REPOSITORY/releases/assets/$id" -X DELETE
+          done
+          gh api "repos/$GITHUB_REPOSITORY/releases/497000951" > "$RUNNER_TEMP/final.json"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          release = json.loads(Path(os.environ['RUNNER_TEMP'],'final.json').read_text())
+          expected = json.loads(Path(os.environ['RUNNER_TEMP'],'new.json').read_text())
+          assert release['id']==497000951 and release['tag_name']=='desktop-v0.5.7' and not release['draft']
+          assert {a['name']:[a['size'],a['digest']] for a in release['assets']} == expected
+          assert all(a['state']=='uploaded' for a in release['assets'])
+          print(release['html_url'])
+          for a in release['assets']: print(a['id'],a['name'],a['size'],a['digest'])
+          PY

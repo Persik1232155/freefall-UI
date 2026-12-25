@@ -53,6 +53,7 @@ fn compact_config(value:&Value)->Value{
         if let Some(map)=value.get(key).and_then(Value::as_object){
             for(id,def)in map{if !metadata_id(id)||id.contains('/')||!def.is_object(){continue;}
                 let mut projected=projected_fields(def,false);
+                if key=="providers"&&def.get("package").is_none()&&def.get("npm").is_none()&&def.get("canonical").is_none()&&(def.pointer("/discovery/format").and_then(Value::as_str)==Some("openai")||def.get("models").and_then(Value::as_object).is_some_and(|m|!m.is_empty()))&&def.pointer("/settings/baseURL").is_some(){projected["implicitCompatible"]=Value::Bool(true);}
                 if has_custom_request(def){projected["manualSetup"]=Value::Bool(true);}
                 if let Some(models)=def.get("models").and_then(Value::as_object){for(model,v)in models{
                     if !metadata_id(model){continue;}
@@ -68,7 +69,7 @@ fn compact_config(value:&Value)->Value{
     Value::Object(out)
 }
 fn has_custom_request(value:&Value)->bool{
-    ["headers","body"].into_iter().any(|key|value.get(key).or_else(||value.get("options").and_then(|v|v.get(key))).is_some_and(|v|v.as_object().is_some_and(|o|!o.is_empty())))
+    ["headers","body"].into_iter().any(|key|value.get(key).or_else(||value.get("settings").and_then(|v|v.get(key))).or_else(||value.get("options").and_then(|v|v.get(key))).is_some_and(|v|v.as_object().is_some_and(|o|!o.is_empty())))
 }
 fn read_sources(sources:&[(String,PathBuf)],inline:Option<String>)->(Value,Vec<String>,Vec<String>,bool){
     let mut data=serde_json::json!({});let mut labels=Vec::new();let mut warnings=Vec::new();let mut found=false;let mut seen=HashSet::new();
@@ -118,15 +119,22 @@ fn projected_fields(value:&Value,model:bool)->Value{
     for key in ["package","npm","modelID","id","canonical"]{
         if let Some(s)=value.get(key).and_then(Value::as_str).filter(|s|metadata_id(s)){out.insert(key.into(),Value::String(s.into()));}
     }
+    if let Some(legacy)=value.get("provider").and_then(Value::as_object){if let Some(pkg)=legacy.get("npm").and_then(Value::as_str).filter(|s|metadata_id(s)){out.insert("npm".into(),Value::String(pkg.into()));}}
     if let Some(api)=value.get("api").filter(|v|v.is_object()){
         if let Some(s)=api.get("npm").and_then(Value::as_str).filter(|s|metadata_id(s)){out.insert("npm".into(),Value::String(s.into()));}
         if model{if let Some(s)=api.get("id").and_then(Value::as_str).filter(|s|metadata_id(s)){out.insert("modelID".into(),Value::String(s.into()));}}
     }
-    let endpoint=value.pointer("/settings/baseURL").or_else(||value.pointer("/options/baseURL")).or_else(||value.pointer("/api/url")).or_else(||value.get("api").filter(|v|v.is_string()));
+    let protocol_api=if model{value.pointer("/api/chat-completions").filter(|v|v.get("base_url").is_some())}else{None};
+    if let Some(api)=protocol_api{if value.get("package").is_none()&&value.get("npm").is_none(){
+        if let Some(pkg)=api.pointer("/sdk/aisdk").and_then(Value::as_str).filter(|p|matches!(*p,"@ai-sdk/openai"|"@ai-sdk/openai-compatible")){out.insert("package".into(),Value::String(pkg.into()));out.insert("protocol".into(),Value::String("chat-completions".into()));}
+    }}
+    let endpoint=value.pointer("/settings/baseURL").or_else(||value.pointer("/options/baseURL")).or_else(||value.pointer("/api/url").filter(|v|v.as_str()!=Some(""))).or_else(||value.pointer("/provider/api")).or_else(||value.get("api").filter(|v|v.is_string())).or_else(||protocol_api.and_then(|v|v.get("base_url")));
     if let Some(v)=endpoint{out.insert("settings".into(),serde_json::json!({"baseURL":safe_endpoint(v)}));}
     for key in ["enabled","disabled"]{if let Some(b)=value.get(key).and_then(Value::as_bool){out.insert(key.into(),Value::Bool(b));}}
     if value.get("activation").and_then(Value::as_str)==Some("disabled")||value.get("status").and_then(Value::as_str)==Some("deprecated"){out.insert("disabled".into(),Value::Bool(true));}
-    if model{if let Some(vision)=model_vision(value){out.insert("vision".into(),Value::Bool(vision));}}
+    if model{if let Some(vision)=model_vision(value){out.insert("vision".into(),Value::Bool(vision));}
+        if value.get("providerID").and_then(Value::as_str)==Some("opencode")&&(value.get("cost").and_then(Value::as_array).is_some_and(|cost|!cost.iter().any(|v|v.get("input").and_then(Value::as_f64).is_some_and(|n|n>0.0)))||value.get("cost").filter(|v|v.is_object()).is_some_and(|cost|cost.get("input").and_then(Value::as_f64)==Some(0.0)&&cost.get("output").and_then(Value::as_f64)==Some(0.0))){out.insert("openCodeFree".into(),Value::Bool(true));}
+    }
     Value::Object(out)
 }
 fn add_catalog_model(c:&mut Catalog,provider:&str,model:&str,provider_data:Option<&Value>,model_data:Option<&Value>,live:bool){
@@ -206,25 +214,67 @@ fn cli_catalog(text:&str)->Result<Catalog,String>{
     }
     if c.refs.is_empty(){return Err("Installed OpenCode returned no model names.".into());}Ok(c)
 }
+fn cli_verbose_v1(text:&str)->Result<Catalog,String>{
+    let mut c=Catalog{source:"Installed OpenCode model list".into(),..Default::default()};
+    let mut lines=text.lines().peekable();
+    while let Some(line)=lines.next(){
+        let Some((provider,model))=line.trim().split_once('/') else{continue;};
+        if !metadata_id(provider)||provider.contains('/')||!metadata_id(model)||lines.peek().copied()!=Some("{"){continue;}
+        let mut block=String::new();
+        for line in lines.by_ref(){block.push_str(line);block.push('\n');if line=="}"{break;}if block.len()>MAX_CONFIG_BYTES as usize{return Err("Installed OpenCode model list exceeds the scan size limit.".into());}}
+        let Ok(value)=serde_json::from_str::<Value>(&block) else{continue;};
+        if value.get("providerID").and_then(Value::as_str)==Some(provider)&&value.get("id").and_then(Value::as_str)==Some(model){add_catalog_model(&mut c,provider,model,None,Some(&value),true);}
+    }
+    if c.refs.is_empty(){return Err("Installed OpenCode returned no model names.".into());}Ok(c)
+}
+fn installed_major(version:&str)->Option<u32>{
+    version.split_whitespace().rev().find_map(|token|{
+        let mut parts=token.trim_start_matches('v').split('.');
+        let major=parts.next()?.parse::<u32>().ok()?;
+        parts.next()?.parse::<u32>().ok()?;
+        Some(major)
+    })
+}
 #[cfg(unix)]
 fn installed_models(home:&Path)->Result<Catalog,String>{
-    use std::{os::{fd::AsRawFd,unix::process::CommandExt},process::{Command,Stdio}};
     let mut dirs=vec![home.join(".opencode/bin"),home.join(".local/bin"),home.join(".nix-profile/bin")];dirs.extend(codex_dirs(home));
     let binary=dirs.into_iter().map(|dir|dir.join("opencode")).find(|path|trusted_codex(path)).ok_or("No trusted installed OpenCode executable was found.")?;
-    let mut command=Command::new(binary);command.args(["models"]).current_dir(home).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).env("NO_COLOR","1").env("TERM","dumb").process_group(0);
+    if let Ok(version)=read_cli(&binary,home,&["--version"],Duration::from_secs(5),4096){
+        let major=installed_major(&version);
+        if major.is_some_and(|v|v>=2){
+            let available=read_cli(&binary,home,&["models"],Duration::from_secs(18),MAX_CONFIG_BYTES as usize*4).ok().and_then(|output|cli_catalog(&output).ok());
+            if let Ok(output)=read_cli(&binary,home,&["api","GET","/api/model"],Duration::from_secs(18),MAX_CATALOG_BYTES as usize){
+                if let Ok(value)=serde_json::from_str::<Value>(&output){if let Ok(mut catalog)=v2_catalog(&value){
+                    if !catalog.refs.is_empty(){
+                        if let Some(available)=available{catalog.refs.extend(available.refs);catalog.live.extend(available.live);}
+                        catalog.source="Installed OpenCode model list".into();return Ok(catalog);
+                    }
+                }}
+            }
+            if let Some(available)=available{return Ok(available);}
+        }else if major==Some(1){
+            if let Ok(output)=read_cli(&binary,home,&["models","--verbose"],Duration::from_secs(18),MAX_CATALOG_BYTES as usize){if let Ok(catalog)=cli_verbose_v1(&output){return Ok(catalog);}}
+        }
+    }
+    cli_catalog(&read_cli(&binary,home,&["models"],Duration::from_secs(35),MAX_CONFIG_BYTES as usize*4)?)
+}
+#[cfg(unix)]
+fn read_cli(binary:&Path,home:&Path,args:&[&str],timeout:Duration,max_bytes:usize)->Result<String,String>{
+    use std::{os::{fd::AsRawFd,unix::process::CommandExt},process::{Command,Stdio}};
+    let mut command=Command::new(binary);command.args(args).current_dir(home).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).env("NO_COLOR","1").env("TERM","dumb").process_group(0);
     let mut child=command.spawn().map_err(|_|"Could not open the installed OpenCode model list.")?;
     let pid=child.id() as i32;
     let mut stdout=child.stdout.take().ok_or("Could not read the installed OpenCode model list.")?;
     let fd=stdout.as_raw_fd();let flags=unsafe{libc::fcntl(fd,libc::F_GETFL)};
     if flags<0||unsafe{libc::fcntl(fd,libc::F_SETFL,flags|libc::O_NONBLOCK)}<0{let _=child.kill();let _=child.wait();return Err("Could not read the installed OpenCode model list.".into());}
-    let result=(||->Result<Catalog,String>{
+    let result=(||->Result<String,String>{
         let start=Instant::now();let mut bytes=Vec::new();let mut chunk=[0u8;8192];let mut ended=None;
         loop {
             let mut eof=false;
-            match stdout.read(&mut chunk){Ok(0)=>eof=true,Ok(n)=>{if bytes.len()+n>MAX_CONFIG_BYTES as usize*4{return Err("Installed OpenCode model list exceeds the scan size limit.".into());}bytes.extend_from_slice(&chunk[..n]);},Err(e) if e.kind()==std::io::ErrorKind::WouldBlock=>{},Err(_)=>return Err("Could not read the installed OpenCode model list.".into())}
+            match stdout.read(&mut chunk){Ok(0)=>eof=true,Ok(n)=>{if bytes.len()+n>max_bytes{return Err("Installed OpenCode model list exceeds the scan size limit.".into());}bytes.extend_from_slice(&chunk[..n]);},Err(e) if e.kind()==std::io::ErrorKind::WouldBlock=>{},Err(_)=>return Err("Could not read the installed OpenCode model list.".into())}
             if ended.is_none(){ended=child.try_wait().map_err(|_|"Could not monitor the installed OpenCode model list.")?;}
-            if let Some(status)=ended{if eof {if !status.success(){return Err("Installed OpenCode could not list models. OpenCode may need its own sign-in or setup.".into());}return cli_catalog(std::str::from_utf8(&bytes).map_err(|_|"Installed OpenCode returned invalid model metadata.")?);}}
-            if start.elapsed()>Duration::from_secs(35){return Err("Installed OpenCode model list timed out. Rescan to retry.".into());}
+            if let Some(status)=ended{if eof {if !status.success(){return Err("Installed OpenCode could not list models. OpenCode may need its own sign-in or setup.".into());}return String::from_utf8(bytes).map_err(|_|"Installed OpenCode returned invalid model metadata.".into());}}
+            if start.elapsed()>timeout{return Err("Installed OpenCode model list timed out. Rescan to retry.".into());}
             std::thread::sleep(Duration::from_millis(10));
         }
     })();
@@ -251,6 +301,15 @@ fn inventory(data:Value,labels:Vec<String>,mut warnings:Vec<String>,found:bool,p
     }
     for c in [server,cli].into_iter().flatten(){merge(&mut merged,c.data.clone());}
     let extra:Vec<_>=extra.into_iter().collect();
+    if let Some(defs)=data.get("providers").and_then(Value::as_object){for(id,def) in defs{
+        if let Some(models)=merged.get_mut("providers").and_then(|v|v.get_mut(id)).and_then(|v|v.get_mut("models")).and_then(Value::as_object_mut){
+            for (mid,model) in models{
+                let explicit=def.get("models").and_then(|v|v.get(mid));
+                if let Some(base)=def.pointer("/settings/baseURL"){if explicit.and_then(|v|v.pointer("/settings/baseURL")).is_none(){model["settings"]["baseURL"]=base.clone();}}
+                if def.get("package").or_else(||def.get("npm")).is_some()&&explicit.and_then(|v|v.get("package").or_else(||v.get("npm"))).is_none(){if let Some(fields)=model.as_object_mut(){for key in ["package","npm","protocol"]{fields.remove(key);}}}
+            }
+        }
+    }}
     merge(&mut merged,data);
     let mut profiles=parse_opencode_value(&merged,&extra,MAX_CATALOG_MODELS,&mut warnings).unwrap_or_default();
     for profile in &mut profiles{
@@ -360,6 +419,45 @@ mod tests{
         assert_eq!(preview.profiles.len(),6600);
         assert_eq!(preview.profiles.iter().map(|p|p.original_provider.as_str()).collect::<HashSet<_>>().len(),110);
         assert!(preview.profiles.iter().any(|p|p.original_provider=="provider-109"&&p.original_model=="model-59"&&p.available));
+    }
+    #[test]
+    fn installed_version_accepts_actual_cli_output(){
+        assert_eq!(installed_major("opencode v2.4.5\n"),Some(2));
+        assert_eq!(installed_major("1.2.3\n"),Some(1));
+        assert_eq!(installed_major("not a version"),None);
+    }
+    #[test]
+    fn actual_opencode_v2_4_5_resolved_alias_imports_without_manual_setup(){
+        let catalog=v2_catalog(&serde_json::from_str::<Value>(r#"{"data":[{"id":"vision-alias","modelID":"upstream/vision","providerID":"fixture-gateway","name":"Fixture Vision","package":"@opencode/ai/providers/openai-compatible","settings":{"baseURL":"http://127.0.0.1:8123/v1"},"capabilities":{"tools":true,"input":["text","image"],"output":["text"]},"variants":[{"id":"low","settings":{"reasoningEffort":"low"}},{"id":"medium","settings":{"reasoningEffort":"medium"}},{"id":"high","settings":{"reasoningEffort":"high"}}],"time":{"released":0},"cost":[],"status":"active","enabled":true,"limit":{"context":100000,"output":1000}}]}"#).unwrap()).unwrap();
+        let preview=inventory(serde_json::json!({}),vec![],vec![],false,None,None,Some(&catalog),String::new());
+        assert_eq!(preview.profiles.len(),1);
+        let model=&preview.profiles[0];
+        assert!(model.available);
+        assert_eq!(model.original_provider,"fixture-gateway");
+        assert_eq!(model.original_model,"vision-alias");
+        assert_eq!(model.model,"upstream/vision");
+        assert_eq!(model.base_url.as_deref(),Some("http://127.0.0.1:8123/v1"));
+        assert_eq!(model.vision,Some(true));
+        assert_eq!(model.unavailable_reason,None);
+    }
+    #[test]
+    fn official_resolved_model_info_and_registry_protocol_are_preserved(){
+        let resolved=serde_json::json!({"data":[{"id":"vision-alias","modelID":"upstream/vision","providerID":"my-gateway","canonical":"openai","name":"Vision Alias","package":"@opencode/ai/providers/openai/chat","settings":{"baseURL":"http://127.0.0.1:8123/v1","apiKey":"SYNTH_SECRET"},"capabilities":{"tools":true,"input":["text","image/png"],"output":["text"]},"enabled":true,"status":"active","type":"chat","cost":[],"variants":[],"time":{"released":0},"limit":{"context":100000,"output":1000}},{"id":"responses-only","modelID":"resp","providerID":"my-other-gateway","package":"@opencode/ai/providers/openai-compatible/responses","settings":{"baseURL":"https://responses.example/v1"},"capabilities":{"input":["text","image"]},"enabled":true},{"id":"big-pickle","modelID":"big-pickle","providerID":"opencode","package":"@opencode/ai/providers/openai-compatible","settings":{"baseURL":"https://opencode.ai/inference/openai/v1"},"capabilities":{"input":["text","image"]},"cost":[{"input":0.0,"output":0.0}],"enabled":true}]});
+        let actual=v2_catalog(&resolved).unwrap();
+        let v1_model=serde_json::json!({"providerID":"v1-alias","id":"vision","name":"V1 vision","api":{"id":"upstream-vision","npm":"@ai-sdk/openai-compatible","url":"https://v1-gateway.example/v1"},"capabilities":{"input":{"image":true}},"options":{"apiKey":"SYNTH_SECRET_V1"}});
+        let v1_default=serde_json::json!({"providerID":"openai","id":"vision","api":{"id":"gpt-vision","npm":"@ai-sdk/openai","url":""},"capabilities":{"input":{"image":true}}});
+        let verbose=cli_verbose_v1(&format!("v1-alias/vision\n{}\nopenai/vision\n{}\n",serde_json::to_string_pretty(&v1_model).unwrap(),serde_json::to_string_pretty(&v1_default).unwrap())).unwrap();
+        let v1_preview=inventory(serde_json::json!({}),vec![],vec![],false,None,None,Some(&verbose),String::new());
+        assert_eq!(v1_preview.profiles.len(),2);let custom=v1_preview.profiles.iter().find(|p|p.original_provider=="v1-alias").unwrap();assert!(custom.available);assert_eq!(custom.model,"upstream-vision");assert!(v1_preview.profiles.iter().find(|p|p.original_provider=="openai").unwrap().available);assert!(!serde_json::to_string(&v1_preview).unwrap().contains("SYNTH_SECRET"));
+        let cache=public_catalog(r#"{"registry-gateway":{"models":{"model":{"name":"Registry vision","modalities":{"input":["text","image/png"]},"api":{"chat-completions":{"base_url":"https://registry.example/v1","sdk":{"aisdk":"@ai-sdk/openai","opencodeai":"@opencode/ai/providers/openai/chat"}}}}}}}"#).unwrap();
+        let ids=cli_catalog("registry-gateway/model").unwrap();
+        let config=compact_config(&serde_json::json!({"providers":{"local":{"name":"Local","settings":{"baseURL":"http://127.0.0.1:8124/v1"},"models":{"alias":{"name":"Local vision","modelID":"local-real","capabilities":{"input":["text","image"]}}}}}}));
+        let preview=inventory(config,vec![],vec![],true,Some(&cache),Some(&actual),Some(&ids),String::new());
+        let gateway=preview.profiles.iter().find(|p|p.original_model=="vision-alias").unwrap();assert!(gateway.available);assert_eq!(gateway.id,"openai-compatible");assert_eq!(gateway.model,"upstream/vision");assert_eq!(gateway.base_url.as_deref(),Some("http://127.0.0.1:8123/v1"));assert_eq!(gateway.vision,Some(true));
+        let registry=preview.profiles.iter().find(|p|p.original_provider=="registry-gateway").unwrap();assert!(registry.available);assert_eq!(registry.base_url.as_deref(),Some("https://registry.example/v1"));
+        let local=preview.profiles.iter().find(|p|p.original_provider=="local").unwrap();assert!(local.available);assert_eq!(local.model,"local-real");
+        let response=preview.profiles.iter().find(|p|p.original_model=="responses-only").unwrap();assert!(!response.available);assert_eq!(response.unavailable_reason.as_deref(),Some("Unsupported provider protocol"));
+        let free=preview.profiles.iter().find(|p|p.original_model=="big-pickle").unwrap();assert!(!free.available);assert_eq!(free.unavailable_reason.as_deref(),Some("Free model restricted to OpenCode"));assert!(!serde_json::to_string(&preview).unwrap().contains("SYNTH_SECRET"));
     }
     #[test]
     fn loopback_api_entrypoint_gets_only_catalog_without_auth_headers(){

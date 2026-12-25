@@ -114,7 +114,7 @@ def main():
     (dist / "SHA256SUMS").write_text(f"{sha(dmg)}  {dmg.name}\n")
     head = subprocess.check_output(["git", "-C", a.root, "rev-parse", "HEAD"], text=True).strip()
     scope = "Cross-built on Intel. ARM64 runtime, helper, app and mounted DMG architecture/signatures were checked statically. ARM code was not executed: native app launch, WKWebView, runtime imports and TCC remain unverified." if a.cross else "Mounted app integrity, native metadata and WKWebView UI-load checks passed."
-    (dist / "BUILD.txt").write_text(f"Freefall Desktop 0.5.7\nArchitecture: {a.arch}\nSource: {head}\nShared 0.5.7 product r3: 691983d2f4e1d5d0ebb54c90f5ea35d693afc7df\nShared r3 test revision: 71aa6b5c9c8c657c15da3dbcd7a9377618e1232f\nCore: 88520b21c6afdb85ad616d3486ca6cf988a40eeb + timer patch {TIMER_HASH}\nRuntime: {brain.RUNTIME['asset']} ({brain.RUNTIME['sha256']})\nAd hoc signed CI candidate only, not notarized. {scope} No capture, model call, or TCC UI exercised.\n")
+    (dist / "BUILD.txt").write_text(f"Freefall Desktop 0.5.7\nArchitecture: {a.arch}\nSource: {head}\nShared 0.5.7 product r4: f20ed9e775cd21ed020e9f5089f664439824de53\nCore: 88520b21c6afdb85ad616d3486ca6cf988a40eeb + timer patch {TIMER_HASH}\nRuntime: {brain.RUNTIME['asset']} ({brain.RUNTIME['sha256']})\nAd hoc signed CI candidate only, not notarized. {scope} No capture, model call, or TCC UI exercised.\n")
 
 if __name__ == "__main__":
     main()

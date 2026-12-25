@@ -1,0 +1,113 @@
+name: Attach verified Windows 0.5.7 revision 3
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/unified-windows-r3.yml'
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  attach:
+    if: github.repository == 'Persik1232155/freefall-UI' && github.event.head_commit.message == 'Attach verified Windows 0.5.7 revision 3'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Confirm exact successful final Windows run and artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/51745396592" > "$RUNNER_TEMP/r.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17832488174" > "$RUNNER_TEMP/a.json"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          root=Path(os.environ['RUNNER_TEMP'])
+          r=json.loads((root/'r.json').read_text())
+          a=json.loads((root/'a.json').read_text())
+          assert r['id']==51745396592 and r['conclusion']=='success' and r['head_sha']=='53e199b167d232b7ad509ac77421fb9607b18e70' and r['head_branch']=='desktop-windows'
+          assert a['id']==17832488174 and a['name']=='freefall-windows-0.5.7-r3' and not a['expired']
+          assert a['size_in_bytes']==77909744 and a['digest']=='sha256:899e816b1b66e1c138c7465a3d14b90ef5b0a865f7210d7c2d184bc26d3f0cac'
+          assert a['workflow_run']['id']==r['id'] and a['workflow_run']['head_sha']==r['head_sha']
+          PY
+      - name: Download exact verified Windows installers
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: freefall-windows-0.5.7-r3
+          path: candidate
+          run-id: 51745396592
+          github-token: ${{ github.token }}
+      - name: Verify and append the Windows installers to the unified release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag=desktop-v0.5.7
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha)" = 5a85eaa3e09afbc9f617e42817ce7df893df932b
+          gh api "repos/$GITHUB_REPOSITORY/releases/497000951" > "$RUNNER_TEMP/before.json"
+          python3 - <<'PY'
+          import hashlib,json,os
+          from pathlib import Path
+          root=Path(os.environ['RUNNER_TEMP'])
+          r=json.loads((root/'before.json').read_text())
+          assert r['id']==497000951 and r['tag_name']=='desktop-v0.5.7' and not r['draft']
+          old={
+              'Freefall-Desktop-0.5.7-linux-x86_64-r3.AppImage': (939196841,84531704,'sha256:591af8bd1d9afec5b4719735f487314c9daf1697a63af2f52c86a89461278401'),
+              'freefall-desktop-bin-0.5.7-3-x86_64.pkg.tar.zst': (939196839,82673206,'sha256:9c0be49b3badec4e6cec853c7be68c2eb5df8c654d2ac3b91013e96977fbff73'),
+              'SHA256SUMS-desktop-0.5.7-r3.txt': (939196844,228,'sha256:dadc5af793a8fa38da19706956a6cf180f87e8b401b726cc6a2ac204f4954ff3'),
+          }
+          assert {a['name']:(a['id'],a['size'],a['digest']) for a in r['assets']}==old
+          files={p.name:p for p in Path('candidate').iterdir() if p.is_file()}
+          assert set(files)=={'Freefall-Desktop-0.5.7-windows-x86_64-setup.exe','Freefall-Desktop-0.5.7-windows-x86_64.msi','SHA256SUMS-windows-0.5.7.txt','CORE-BUILD-windows.txt'}
+          provenance=files.pop('CORE-BUILD-windows.txt').read_text()
+          assert '697e92dcff48d3677325d0abd77213fe1fcb6f97d07a2c7aaad9733f04610c45' in provenance and 'acc7923b1f251aec56a49db7995e10abac51666bacc7aa5adb6ca084c395a014' in provenance
+          sums=files['SHA256SUMS-windows-0.5.7.txt'].read_text().splitlines()
+          assert len(sums)==2 and {line.split()[1] for line in sums}==set(files)-{'SHA256SUMS-windows-0.5.7.txt'}
+          records={name:(p.stat().st_size,'sha256:'+hashlib.file_digest(p.open('rb'),'sha256').hexdigest()) for name,p in files.items()}
+          assert records['Freefall-Desktop-0.5.7-windows-x86_64-setup.exe'][0]==32635167
+          for line in sums:
+              digest,name=line.split()
+              assert records[name][1]=='sha256:'+digest
+          expected={**{name:[size,digest] for name,(_,size,digest) in old.items()},**records}
+          (root/'expected.json').write_text(json.dumps(expected))
+          print(json.dumps(records))
+          PY
+          (cd candidate && sha256sum --strict -c SHA256SUMS-windows-0.5.7.txt)
+          gh release upload "$tag" candidate/Freefall-Desktop-0.5.7-windows-x86_64-setup.exe candidate/Freefall-Desktop-0.5.7-windows-x86_64.msi candidate/SHA256SUMS-windows-0.5.7.txt --repo "$GITHUB_REPOSITORY"
+          gh api "repos/$GITHUB_REPOSITORY/releases/497000951" > "$RUNNER_TEMP/updated.json"
+          python3 - <<'PY'
+          import json,os
+          from pathlib import Path
+          root=Path(os.environ['RUNNER_TEMP'])
+          r=json.loads((root/'updated.json').read_text())
+          expected=json.loads((root/'expected.json').read_text())
+          assert {a['name']:[a['size'],a['digest']] for a in r['assets']}==expected
+          assert all(a['state']=='uploaded' for a in r['assets'])
+          old='- **Windows x64 — revision 3 in verification.** Matching verified installers will be added to this release.'
+          new='- **Windows x64 — revision 3 available.** Choose the `-setup.exe` NSIS installer or the MSI. The WebView2 runtime is checked during installation. Installers are unsigned; Windows may show a publisher warning.'
+          body=r['body']
+          assert body.count(old)==1
+          body=body.replace(old,new)
+          marker='[Revision 3 source]'
+          assert body.count(marker)==1
+          body=body.replace(marker,'Windows revision 3 passed native Rust tests, packaged Python fixtures, and extraction/integrity verification for both installers. No live desktop capture or actual user model authentication was exercised. [Windows source](https://github.com/Persik1232155/freefall-UI/tree/53e199b167d232b7ad509ac77421fb9607b18e70) · [Windows exact source archive](https://github.com/Persik1232155/freefall-UI/archive/53e199b167d232b7ad509ac77421fb9607b18e70.tar.gz)\n\n'+marker)
+          (root/'body.json').write_text(json.dumps({'body':body}))
+          PY
+          gh api "repos/$GITHUB_REPOSITORY/releases/497000951" -X PATCH --input "$RUNNER_TEMP/body.json" > "$RUNNER_TEMP/final.json"
+          python3 - <<'PY'
+          import json,os
+          from pathlib import Path
+          root=Path(os.environ['RUNNER_TEMP'])
+          r=json.loads((root/'final.json').read_text())
+          expected=json.loads((root/'expected.json').read_text())
+          assert r['id']==497000951 and r['tag_name']=='desktop-v0.5.7' and not r['draft']
+          assert {a['name']:[a['size'],a['digest']] for a in r['assets']}==expected
+          for a in r['assets']: print(a['id'],a['name'],a['size'],a['digest'])
+          print(r['html_url'])
+          PY
