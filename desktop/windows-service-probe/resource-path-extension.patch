@@ -1,0 +1,19 @@
+diff --git a/desktop/src-tauri/src/windows_platform.rs b/desktop/src-tauri/src/windows_platform.rs
+--- a/desktop/src-tauri/src/windows_platform.rs
++++ b/desktop/src-tauri/src/windows_platform.rs
+@@ -179,7 +179,14 @@
+     if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+         return Err(io::Error::other("Reparse points are not trusted executable or workspace paths."));
+     }
+-    let name: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
++    let text=path.to_str().ok_or_else(||io::Error::other("Invalid local Unicode security path."))?;
++    let plain=text.strip_prefix(r"\\?\").unwrap_or(text).replace('/',"\\");
++    let bytes=plain.as_bytes();
++    if !path.is_absolute()||bytes.len()<3||!bytes[0].is_ascii_alphabetic()||bytes[1]!=b':'||bytes[2]!=b'\\'||plain.contains('\0')||plain.split('\\').skip(1).any(|p|p=="."||p==".."){
++        return Err(io::Error::other("Only an absolute local drive security path is accepted."));
++    }
++    let extended=format!(r"\\?\{plain}");
++    let name:Vec<u16>=extended.encode_utf16().chain([0]).collect();
+     let handle = unsafe {
+         CreateFileW(name.as_ptr(), READ_CONTROL, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+             null(), OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, null_mut())

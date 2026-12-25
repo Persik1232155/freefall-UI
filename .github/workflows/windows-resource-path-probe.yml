@@ -1,0 +1,94 @@
+name: Diagnose native Windows installed companion resource paths (no desktop build)
+on:
+  push:
+    branches:
+      - windows-058-resource-path-probe
+permissions:
+  contents: read
+jobs:
+  resource-path:
+    if: github.repository == 'Persik1232155/freefall-UI' && github.ref == 'refs/heads/windows-058-resource-path-probe'
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Prepare exact official companion and verify source bytes
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $manifest="$env:RUNNER_TEMP/companion-resource-probe.manifest"
+          python desktop/scripts/prepare-opencode-companion-windows.py $manifest
+          if ($LASTEXITCODE) {exit $LASTEXITCODE}
+          $resource=(Resolve-Path 'desktop/src-tauri/resources/opencode-companion').Path
+          python desktop/scripts/verify-opencode-companion-windows.py $resource $manifest
+          if ($LASTEXITCODE) {exit $LASTEXITCODE}
+          python -c "import pathlib,sys; p=pathlib.Path(sys.argv[1]); entries=[x.split('  ',1)[1] for x in p.read_text().splitlines()]; print('Longest manifest path:',max(entries,key=len),max(map(len,entries)))" $manifest
+          "FREEFALL_RESOURCE_PROBE_MANIFEST=$manifest" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Compile exact original native resource verifier
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          rustup toolchain install 1.101.0 --profile minimal --no-self-update
+          if ($LASTEXITCODE) {exit $LASTEXITCODE}
+          $env:CARGO_TARGET_DIR="$env:RUNNER_TEMP/resource-probe-target"
+          python -c "from pathlib import Path; s=Path('desktop/src-tauri/src/opencode_bridge.rs').read_text(); a=s.index('#[cfg(windows)] const NODE_RESOURCE'); b=s.index('pub fn packaged_available(',a); t=Path('desktop/windows-service-probe/src/companion_integrity_fixture.rs').read_text(); assert s[a:b] in t; print('Exact original native resource verifier extracted without logic changes')"
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+          rustup run 1.101.0 cargo build --release --locked --manifest-path desktop/windows-service-probe/Cargo.toml
+          if ($LASTEXITCODE) {exit $LASTEXITCODE}
+          $probe="$env:CARGO_TARGET_DIR/release/freefall-windows-service-probe.exe"
+          $resource=(Resolve-Path 'desktop/src-tauri/resources/opencode-companion').Path
+          & $probe --fixture-resource-verify $resource $env:FREEFALL_RESOURCE_PROBE_MANIFEST
+          if ($LASTEXITCODE) {throw 'Original source-stage native resource verification failed'}
+      - name: Reproduce actual extracted candidate directory and permissions
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $extract=Join-Path $env:LOCALAPPDATA ("Temp/FreefallVerifiedCandidate-"+[guid]::NewGuid().ToString("N"))
+          New-Item -ItemType Directory -Path $extract | Out-Null
+          $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          icacls.exe $extract /inheritance:r /grant:r "*${sid}:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F"
+          if ($LASTEXITCODE) {exit $LASTEXITCODE}
+          $dest=Join-Path $extract 'nsis'
+          New-Item -ItemType Directory -Path $dest | Out-Null
+          $seven=(Get-Command 7z.exe -ErrorAction SilentlyContinue).Source
+          if(!$seven){$seven=Join-Path $env:ProgramFiles '7-Zip/7z.exe'}
+          $archive="$env:RUNNER_TEMP/companion-resource-only.7z"
+          Push-Location desktop/src-tauri
+          try { & $seven a -t7z -mx0 $archive 'resources/opencode-companion'; if($LASTEXITCODE){exit $LASTEXITCODE} }finally{Pop-Location}
+          & $seven x -y "-o$dest" $archive
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+          $root=Join-Path $dest 'resources/opencode-companion'
+          python desktop/scripts/verify-opencode-companion-windows.py $root $env:FREEFALL_RESOURCE_PROBE_MANIFEST
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+          "FREEFALL_RESOURCE_PROBE_EXTRACT=$extract" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "FREEFALL_RESOURCE_PROBE_ROOT=$root" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          $probe="$env:RUNNER_TEMP/resource-probe-target/release/freefall-windows-service-probe.exe"
+          & $probe --fixture-resource-verify $root $env:FREEFALL_RESOURCE_PROBE_MANIFEST
+          $old=$LASTEXITCODE
+          Write-Host "ORIGINAL_EXTRACT_VERIFIER_EXIT=$old"
+          "FREEFALL_ORIGINAL_RESOURCE_PROBE_EXIT=$old" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Compare exact long-path-safe security handle without weakening ACL
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          try {
+            git apply --check desktop/windows-service-probe/resource-path-extension.patch
+            if ($LASTEXITCODE) {throw 'Reviewed extension patch failed check'}
+            git apply desktop/windows-service-probe/resource-path-extension.patch
+            if ($LASTEXITCODE) {throw 'Reviewed extension patch failed'}
+            git diff --check
+            if ($LASTEXITCODE) {throw 'Reviewed patch whitespace failure'}
+            $env:CARGO_TARGET_DIR="$env:RUNNER_TEMP/resource-probe-target"
+            rustup run 1.101.0 cargo test --release --locked --manifest-path desktop/windows-service-probe/Cargo.toml
+            if ($LASTEXITCODE) {throw 'Native ACL and path regressions failed'}
+            rustup run 1.101.0 cargo build --release --locked --manifest-path desktop/windows-service-probe/Cargo.toml
+            if ($LASTEXITCODE) {throw 'Reviewed native verifier build failed'}
+            $probe="$env:CARGO_TARGET_DIR/release/freefall-windows-service-probe.exe"
+            & $probe --fixture-resource-verify $env:FREEFALL_RESOURCE_PROBE_ROOT $env:FREEFALL_RESOURCE_PROBE_MANIFEST
+            if ($LASTEXITCODE) {throw 'Extended local path verifier still failed'}
+            Write-Host "EXTENDED_EXTRACT_VERIFIER_EXIT=0 ORIGINAL=$env:FREEFALL_ORIGINAL_RESOURCE_PROBE_EXIT"
+          } finally {
+            if($env:FREEFALL_RESOURCE_PROBE_EXTRACT){Remove-Item -LiteralPath $env:FREEFALL_RESOURCE_PROBE_EXTRACT -Recurse -Force -ErrorAction SilentlyContinue}
+          }

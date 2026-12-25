@@ -3,6 +3,7 @@
 mod windows_platform;
 #[path = "../../src-tauri/src/windows_service_process.rs"]
 mod windows_service_process;
+mod companion_integrity_fixture;
 
 use serde::Deserialize;
 use std::{io::{BufRead,BufReader,Read,Write},os::windows::io::{AsRawHandle,FromRawHandle,OwnedHandle,RawHandle},path::PathBuf};
@@ -71,8 +72,21 @@ fn fixture_prepare()->Result<(),String>{
     windows_service_process::run_private_profile_helper(&node,&helper,&home,Some(&source_home),control)?;
     print_json(serde_json::json!({"type":"prepared"}))
 }
+fn fixture_resource_verify()->Result<(),String>{
+    let mut args=std::env::args_os().skip(2);
+    let root=PathBuf::from(args.next().ok_or("Resource root missing.")?);
+    let manifest=PathBuf::from(args.next().ok_or("Manifest missing.")?);
+    if args.next().is_some(){return Err("Unexpected verifier arguments.".into());}
+    let text=std::fs::read_to_string(manifest).map_err(|_|"Manifest cannot be read.")?;
+    if let Some((path,length))=companion_integrity_fixture::first_untrusted(&root)? {
+        return Err(format!("Native resource trust rejected relative path {path:?}, full UTF-16 length {length}"));
+    }
+    companion_integrity_fixture::check(&root,&text)?;
+    println!("PASS native exact companion manifest and ACL checks: {} files",text.lines().count());
+    Ok(())
+}
 fn main(){
     let result=if windows_service_process::is_supervisor(){windows_service_process::supervisor()}
-    else {match std::env::args().nth(1).as_deref(){Some("--fixture-root")=>fixture_root(),Some("--fixture-service")=>fixture_service(),Some("--fixture-prepare")=>fixture_prepare(),_=>Err("Unknown verification fixture command.".into())}};
+    else {match std::env::args().nth(1).as_deref(){Some("--fixture-root")=>fixture_root(),Some("--fixture-resource-verify")=>fixture_resource_verify(),Some("--fixture-service")=>fixture_service(),Some("--fixture-prepare")=>fixture_prepare(),_=>Err("Unknown verification fixture command.".into())}};
     if let Err(message)=result{eprintln!("{message}");std::process::exit(1);}
 }
