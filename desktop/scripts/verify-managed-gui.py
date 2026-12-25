@@ -91,7 +91,7 @@ def safe_diagnostic():
         f=screen('failure')
         stats=cmd('identify','-format','%wx%h colors=%k',str(f),stdout=subprocess.PIPE,text=True).stdout
         visible=norm(ocr(f,'11')+' '+ocr(f,'6'))
-        phrases=['Freefall Desktop','What can I help you with','Assistant','New task','OpenCode sync','Select model','Configure model','Enable synchronization','Connecting OpenCode','Freefall Desktop needs','Install required packages','OpenCode connected','Synthetic migration vision','Start task','Screen sharing consent','OpenCode service remote consent','Session finished','Freefall reported denied access','Error','Cannot start Freefall','WebKit','No additional log output']
+        phrases=['Freefall Desktop','What can I help you with','Assistant','New task','OpenCode sync','Select model','Configure model','Enable synchronization','Connecting OpenCode','Freefall Desktop needs','Install required packages','OpenCode connected','Synthetic migration vision','Start task','Allow this recipient','Cancel','Runtime: OpenCode 2.6.7','Screen sharing consent','OpenCode service remote consent','Session finished','Freefall reported denied access','Error','Cannot start Freefall','WebKit','No additional log output']
         found=[x for x in phrases if norm(x) in visible]
         print('Synthetic GUI diagnostics: '+stats+'; OCR normalized chars='+str(len(visible))+'; known OCR labels='+repr(found),flush=True)
         if app is not None:print('App process return code='+str(app.poll()),flush=True)
@@ -132,6 +132,8 @@ regions={
     'Interaction mode':[(800,90,430,700)],
     'Background':[(800,90,430,700)],
     'App or process name':[(800,90,430,700)],
+    '60 seconds':[(800,90,430,700)],
+    '300 seconds':[(800,90,430,700)],
 }
 A11Y_CODE=r"""
 import sys,json,time,re
@@ -175,7 +177,8 @@ print(json.dumps(hits))
 """
 def a11y_find(phrase):
     try:
-        r=subprocess.run([sys.executable,'-c',A11Y_CODE,phrase],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,timeout=4)
+        label={'App or process name':'Application name','60 seconds':'Task timeout'}.get(phrase,phrase)
+        r=subprocess.run([sys.executable,'-c',A11Y_CODE,label],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,timeout=4)
         return json.loads(r.stdout) if r.returncode==0 else []
     except Exception:return []
 def crop_ocr(f,box,psm='6',tsv=False):
@@ -208,6 +211,39 @@ def checkbox_checked_state():
     return hits[0]['checked'] if len(hits)==1 else None
 
 def click(x,y):xdo('mousemove',x,y,'click',1);time.sleep(.5)
+def primary_button(stage,region,heading):
+    wait(stage)
+    x0,y0,w,h=region
+    f=screen('primary-'+norm(stage))
+    heading_visible=any(norm(stage) in norm(crop_ocr(f,heading,psm)) for psm in ('6','11','7'))
+    if not heading_visible:
+        heading_visible=any('heading' in h.get('role','').lower() for h in a11y_find(stage))
+    if not heading_visible:raise RuntimeError('Actual modal heading not verified: '+stage)
+    raw=cmd('convert',str(f),'-crop',f'{w}x{h}+{x0}+{y0}','+repage','-depth','8','rgb:-',stdout=subprocess.PIPE,stderr=subprocess.DEVNULL).stdout
+    if len(raw)!=w*h*3:raise RuntimeError('Unexpected primary-button crop geometry')
+    eligible=bytearray(w*h)
+    for i in range(w*h):
+        r,g,b=raw[i*3:i*3+3]
+        if r<75 and g<105 and b<160 and b>r+8:eligible[i]=1
+    candidates=[]
+    for i in range(w*h):
+        if not eligible[i]:continue
+        eligible[i]=0;queue=[i];area=0
+        left=right=i%w;top=bottom=i//w
+        while queue:
+            j=queue.pop();x=j%w;y=j//w;area+=1
+            left=min(left,x);right=max(right,x);top=min(top,y);bottom=max(bottom,y)
+            for nx,ny in ((x-1,y),(x+1,y),(x,y-1),(x,y+1)):
+                if 0<=nx<w and 0<=ny<h:
+                    k=ny*w+nx
+                    if eligible[k]:eligible[k]=0;queue.append(k)
+        bw=right-left+1;bh=bottom-top+1
+        if 62<=bw<=210 and 24<=bh<=60 and area>=0.58*bw*bh:
+            candidates.append((area,x0+(left+right)//2,y0+(top+bottom)//2,bw,bh))
+    if len(candidates)!=1:raise RuntimeError('Expected exactly one visible primary consent button for '+stage)
+    _,x,y,bw,bh=candidates[0]
+    print('Actual consent/stage primary control verified: '+stage+' bounds='+str((x,y,bw,bh)),flush=True)
+    click(x,y)
 def clickphrase(phrase,timeout=30):
     end=time.monotonic()+timeout; needle=norm(phrase)
     import csv,io
@@ -227,7 +263,7 @@ def clickphrase(phrase,timeout=30):
                     if not needle.startswith(value):break
         return hits
     while time.monotonic()<end:
-        access=[h for h in a11y_find(phrase) if any(x in h.get('role','').lower() for x in ('button','entry','text','check','radio'))]
+        access=[h for h in a11y_find(phrase) if any(x in h.get('role','').lower() for x in ('button','entry','text','check','radio','combo'))]
         if access:
             hit=max(access,key=lambda h:h['y']);click(hit['x'],hit['y']);return
         f=screen('current');hits=[]
@@ -278,7 +314,7 @@ try:
     unchecked=checkbox_mean('sync-unchecked');a11y_before=checkbox_checked_state()
     if a11y_before is True or (a11y_before is None and unchecked<0.7):raise RuntimeError('Expected actual synchronization checkbox initially unchecked')
     click(390,156);wait('Connect OpenCode')
-    clickphrase('Connect OpenCode');wait('compatible runtime will be prepared',70)
+    primary_button('Connect OpenCode',(620,440,235,225),(390,235,450,130));wait('compatible runtime will be prepared',70)
     checked=checkbox_mean('legacy-connected');a11y_after=checkbox_checked_state()
     if a11y_after is False or (a11y_after is None and not (checked<0.7 and unchecked-checked>0.15)):
         raise RuntimeError('Actual synchronization checkbox did not show checked state')
@@ -295,21 +331,23 @@ try:
         click(1150,64);wait('Interaction mode');clickphrase('Background');wait('App or process name')
         clickphrase('App or process name')
         xdo('type','--clearmodifiers','pid:'+str(editor.pid))
+        clickphrase('60 seconds');xdo('key','Home','Down','Down','Down','Return');wait('300 seconds')
         screen('background-settings')
         click(1150,64)
         click(670,373);xdo('type','--clearmodifiers','Type exactly FREEFALL TEST OK into the open editor. Do not send it anywhere. Then stop.')
+        assert editor_file.read_text()=='','Synthetic editor must be empty before actual task'
     else:
         click(670,373);xdo('type','--clearmodifiers','Describe the synthetic test screen without clicking or typing.')
-    click(1036,414);wait('Start task');screen('start-consent');clickphrase('Start task')
-    wait('OpenCode service remote consent');wait('Runtime: OpenCode 2.6.7');screen('remote-consent');clickphrase('Allow this recipient')
-    wait('Screen sharing consent',80);screen('core-consent');clickphrase('Allow this recipient')
+    task_started=time.monotonic();click(1036,414);wait('Start task');screen('start-consent');primary_button('Start task',(620,380,235,320),(390,160,450,180))
+    wait('OpenCode service remote consent');wait('Runtime: OpenCode 2.6.7');screen('remote-consent');primary_button('OpenCode service remote consent',(620,530,235,180),(390,145,450,115))
+    wait('Screen sharing consent',80);screen('core-consent');consent_at=time.monotonic();primary_button('Screen sharing consent',(620,380,235,300),(390,205,450,190))
     if real:
         xdo('windowraise',ed);xdo('windowfocus',ed)
-        for _ in range(100):
+        for _ in range(480):
             if editor_file.read_text()=='FREEFALL TEST OK':break
             time.sleep(.5)
         assert editor_file.read_text()=='FREEFALL TEST OK','Actual editor value did not match the requested text'
-        screen('actual-editor-result');print('PASS: actual offline model and unchanged core typed exact benign editor value',flush=True)
+        screen('actual-editor-result');print('PASS: actual offline model and unchanged core typed exact benign editor value; task_elapsed_ms='+str(round((time.monotonic()-task_started)*1000))+'; consent_to_action_ms='+str(round((time.monotonic()-consent_at)*1000)),flush=True)
         xdo('windowraise',wid)
     else:
         wait('Session finished',90);screen('session-finished')
