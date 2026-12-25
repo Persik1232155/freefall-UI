@@ -4,7 +4,9 @@ import pathlib
 import sys
 import subprocess
 
-extract, candidate, manifest = map(pathlib.Path, sys.argv[1:])
+extract, candidate, manifest = map(pathlib.Path, sys.argv[1:4])
+packages = sys.argv[4:] or ['msi','nsis']
+assert packages and len(set(packages))==len(packages) and all(p in ('msi','nsis') for p in packages)
 script = pathlib.Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location('prepare', script/'prepare-windows-core.py')
 prepare = importlib.util.module_from_spec(spec)
@@ -19,7 +21,7 @@ for line in (candidate/'SHA256SUMS-windows-0.5.7.txt').read_text().splitlines():
     assert pathlib.Path(filename).name == filename
     with (candidate/filename).open('rb') as f:
         assert hashlib.file_digest(f,'sha256').hexdigest() == digest
-for package in (extract/'msi',extract/'nsis'):
+for package in (extract/name for name in packages):
     runtimes = [p for p in package.rglob('windows') if p.is_dir() and p.parent.name=='core' and p.parent.parent.name=='resources']
     assert len(runtimes) == 1
     core = runtimes[0]

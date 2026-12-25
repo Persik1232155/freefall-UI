@@ -277,20 +277,40 @@ jobs:
           icacls.exe $extract /inheritance:r /grant:r "*${sid}:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           try {
-            $msi = "$candidate/Freefall-Desktop-0.5.7-windows-x86_64.msi"
-            $setup = "$candidate/Freefall-Desktop-0.5.7-windows-x86_64-setup.exe"
-            $msiDest = Join-Path $extract "msi"
-            $setupDest = Join-Path $extract "nsis"
+            $msi = (Resolve-Path -LiteralPath (Join-Path $candidate 'Freefall-Desktop-0.5.7-windows-x86_64.msi')).Path
+            $setup = (Resolve-Path -LiteralPath (Join-Path $candidate 'Freefall-Desktop-0.5.7-windows-x86_64-setup.exe')).Path
+            $msiDest = Join-Path $extract 'msi'
+            $setupDest = Join-Path $extract 'nsis'
             New-Item -ItemType Directory -Path $msiDest,$setupDest | Out-Null
-            $proc = Start-Process msiexec.exe -ArgumentList ('/a "'+$msi+'" /qn TARGETDIR="'+$msiDest+'"') -Wait -PassThru
-            if ($proc.ExitCode -ne 0) { throw "Administrative MSI extraction failed: $($proc.ExitCode)" }
             $seven = (Get-Command 7z.exe -ErrorAction SilentlyContinue).Source
-            if (!$seven) { $seven = "$env:ProgramFiles/7-Zip/7z.exe" }
+            if (!$seven) { $seven = Join-Path $env:ProgramFiles '7-Zip/7z.exe' }
             & $seven x -y "-o$setupDest" $setup
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
-            python desktop/scripts/verify-windows-candidate.py $extract $candidate $env:FREEFALL_OPENCODE_MANIFEST
+            python desktop/scripts/verify-windows-candidate.py $extract $candidate $env:FREEFALL_OPENCODE_MANIFEST nsis
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
             Get-Content "$candidate/SHA256SUMS-windows-0.5.7.txt"
+            $msiFailure = $null
+            $msiLog = Join-Path $extract 'administrative-msi.log'
+            try {
+              $localMsi = Join-Path $extract 'verified-input.msi'
+              Copy-Item -LiteralPath $msi -Destination $localMsi
+              $localMsi = (Resolve-Path -LiteralPath $localMsi).Path
+              if ((Get-FileHash -LiteralPath $localMsi -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $msi -Algorithm SHA256).Hash) { throw 'MSI staging byte mismatch' }
+              $installer = New-Object -ComObject WindowsInstaller.Installer
+              $database = $installer.GetType().InvokeMember('OpenDatabase','InvokeMethod',$null,$installer,@($localMsi,0))
+              if (!$database) { throw 'Windows Installer could not open the staged MSI database read-only' }
+              [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($database)
+              [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($installer)
+              $msiArgs = @('/a',('"' + $localMsi + '"'),'/qn',('TARGETDIR="' + $msiDest + '"'),'/l*v',('"' + $msiLog + '"'))
+              $proc = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32/msiexec.exe') -ArgumentList $msiArgs -Wait -PassThru
+              if ($proc.ExitCode -ne 0) { throw "Administrative MSI extraction failed: $($proc.ExitCode)" }
+              python desktop/scripts/verify-windows-candidate.py $extract $candidate $env:FREEFALL_OPENCODE_MANIFEST msi
+              if ($LASTEXITCODE) { throw "MSI payload verification failed: $LASTEXITCODE" }
+            } catch {
+              $msiFailure = $_.Exception.Message
+              Write-Warning "MSI verification gate failed (NSIS GUI verification continues): $msiFailure"
+              if (Test-Path -LiteralPath $msiLog -PathType Leaf) { Get-Content -LiteralPath $msiLog -Tail 35 }
+            }
             $apps = @(Get-ChildItem $setupDest -Recurse -File -Filter 'freefall-desktop.exe')
             if ($apps.Count -ne 1) { throw 'Expected one extracted desktop executable' }
             $env:FREEFALL_WIN_DESKTOP = $apps[0].FullName
@@ -307,6 +327,22 @@ jobs:
             foreach ($phase in @('decline','action')) {
               & $nodes[0].FullName desktop/windows-service-probe/gui-start.mjs $phase
               if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            }
+            if (!$msiFailure) {
+              $msiApps = @(Get-ChildItem $msiDest -Recurse -File -Filter 'freefall-desktop.exe')
+              if ($msiApps.Count -ne 1) { throw 'Expected one extracted MSI desktop executable' }
+              $msiAppRoot = $msiApps[0].Directory.FullName
+              $env:FREEFALL_WIN_DESKTOP = $msiApps[0].FullName
+              $env:FREEFALL_WIN_MANAGED_CLI = (Join-Path $msiAppRoot 'resources/opencode-companion/runtime/opencode.exe')
+              $env:FREEFALL_WIN_CORE_PYTHON = (Join-Path $msiAppRoot 'resources/core/windows/runtime/brain/python/python.exe')
+              $env:FREEFALL_WIN_CORE_CLIENT = (Join-Path $msiAppRoot 'resources/core/windows/client/bin/freefall-windows.exe')
+              $msiNode = Join-Path $msiAppRoot 'resources/opencode-companion/runtime/node.exe'
+              & $msiNode desktop/windows-service-probe/gui-start.mjs decline
+              if ($LASTEXITCODE) { exit $LASTEXITCODE }
+              $env:FREEFALL_WIN_DESKTOP = $apps[0].FullName
+              $env:FREEFALL_WIN_MANAGED_CLI = (Join-Path $appRoot 'resources/opencode-companion/runtime/opencode.exe')
+              $env:FREEFALL_WIN_CORE_PYTHON = (Join-Path $appRoot 'resources/core/windows/runtime/brain/python/python.exe')
+              $env:FREEFALL_WIN_CORE_CLIENT = (Join-Path $appRoot 'resources/core/windows/client/bin/freefall-windows.exe')
             }
             $vision = Join-Path $env:RUNNER_TEMP 'freefall-windows-vision'
             New-Item -ItemType Directory -Force $vision | Out-Null
@@ -329,6 +365,7 @@ jobs:
             $env:FREEFALL_VISION_SERVER = $servers[0].FullName
             & $nodes[0].FullName desktop/windows-service-probe/gui-start.mjs real
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            if ($msiFailure) { throw "MSI verification remained incomplete: $msiFailure" }
           } finally {
             Remove-Item -LiteralPath $extract -Recurse -Force -ErrorAction SilentlyContinue
             Remove-Item -LiteralPath $candidate -Recurse -Force -ErrorAction SilentlyContinue
