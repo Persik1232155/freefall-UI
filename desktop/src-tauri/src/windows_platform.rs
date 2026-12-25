@@ -1,9 +1,9 @@
-use std::{fs::File, io, mem::{size_of, zeroed}, os::windows::{ffi::OsStrExt, io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle}}, path::Path, ptr::{null, null_mut}};
+use std::{fs::File, io, mem::{size_of, zeroed}, os::windows::{ffi::OsStrExt, io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle}}, path::Path, ptr::{null, null_mut}, sync::OnceLock};
 use windows_sys::Win32::{
-    Foundation::{LocalFree, GENERIC_WRITE, INVALID_HANDLE_VALUE, HANDLE},
+    Foundation::{GetHandleInformation, LocalFree, SetHandleInformation, GENERIC_WRITE, INVALID_HANDLE_VALUE, HANDLE, HANDLE_FLAG_INHERIT},
     Security::{Authorization::{ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityInfo, SE_FILE_OBJECT}, EqualSid, GetAce, GetSecurityDescriptorControl, GetSecurityDescriptorDacl, GetSecurityDescriptorOwner, GetTokenInformation, IsValidAcl, ACCESS_ALLOWED_ACE, ACL, DACL_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES, SE_DACL_PROTECTED, TOKEN_QUERY, TOKEN_USER, TokenUser},
     Storage::FileSystem::{CreateFileW, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, READ_CONTROL},
-    System::{JobObjects::{AssignProcessToJobObject, CreateJobObjectW, SetInformationJobObject, JobObjectExtendedLimitInformation, JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE}, Threading::{GetCurrentProcess, OpenProcessToken}},
+    System::{JobObjects::{AssignProcessToJobObject, CreateJobObjectW, IsProcessInJob, SetInformationJobObject, JobObjectExtendedLimitInformation, JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE}, Threading::{GetCurrentProcess, OpenProcessToken}},
 };
 
 pub struct Job(OwnedHandle);
@@ -14,6 +14,12 @@ impl Job {
             let handle = CreateJobObjectW(null(), null());
             if handle.is_null() { return Err(io::Error::last_os_error()); }
             let job = Self(OwnedHandle::from_raw_handle(handle as RawHandle));
+            let mut flags = 0u32;
+            if SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0) == 0
+                || GetHandleInformation(handle, &mut flags) == 0
+                || flags & HANDLE_FLAG_INHERIT != 0 {
+                return Err(io::Error::last_os_error());
+            }
             let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = zeroed();
             limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
             if SetInformationJobObject(job.0.as_raw_handle() as HANDLE, JobObjectExtendedLimitInformation, &limits as *const _ as _, size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32) == 0 {
@@ -29,6 +35,27 @@ impl Job {
         }
         Ok(())
     }
+
+    fn contains(&self, process: RawHandle) -> bool {
+        let mut member = 0;
+        unsafe { IsProcessInJob(process as HANDLE, self.0.as_raw_handle() as HANDLE, &mut member) != 0 && member != 0 }
+    }
+}
+
+static PARENT_JOB: OnceLock<Result<Job, &'static str>> = OnceLock::new();
+
+pub fn ensure_parent_job() -> Result<(), String> {
+    let result = PARENT_JOB.get_or_init(|| {
+        let job = Job::new().map_err(|_| "Could not create the desktop lifetime job.")?;
+        let current = unsafe { GetCurrentProcess() as RawHandle };
+        job.assign(current).map_err(|_| "Windows refused lifetime process containment. The engine was not launched.")?;
+        if !job.contains(current) {
+            std::mem::forget(job);
+            return Err("Windows could not verify lifetime process containment. The engine was not launched.");
+        }
+        Ok(job)
+    });
+    result.as_ref().map(|_| ()).map_err(|e| (*e).to_owned())
 }
 
 struct LocalAllocation(*mut core::ffi::c_void);
@@ -146,6 +173,32 @@ mod tests {
     fn job_fixture() {
         if std::env::var("FREEFALL_JOB_FIXTURE").as_deref() != Ok("1") { return; }
         std::thread::sleep(Duration::from_secs(60));
+    }
+
+    #[test]
+    fn parent_job_contains_children_before_assignment() {
+        ensure_parent_job().unwrap();
+        let parent = PARENT_JOB.get().unwrap().as_ref().unwrap();
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "windows_platform::tests::job_fixture", "--nocapture"])
+            .env("FREEFALL_JOB_FIXTURE", "1")
+            .spawn().unwrap();
+        let contained = parent.contains(child.as_raw_handle());
+        let job = Job::new().unwrap();
+        let nested = job.assign(child.as_raw_handle()).is_ok();
+        drop(job);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let exited = loop {
+            if child.try_wait().unwrap().is_some() { break true; }
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                break false;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        assert!(contained, "A new child did not inherit lifetime containment");
+        assert!(nested && exited, "Per-session nested jobs could not stop the child");
     }
 
     #[test]

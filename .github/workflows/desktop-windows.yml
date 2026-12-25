@@ -93,3 +93,107 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
+
+  verify-packages:
+    needs: windows
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: freefall-windows-candidate
+          path: candidate
+      - name: Verify the packaged Windows runtime without running installers
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends msitools 7zip
+          python3 - <<'PY'
+          from pathlib import Path
+          import hashlib
+          root = Path('candidate')
+          expected = {}
+          for line in (root/'SHA256SUMS-windows.txt').read_text(encoding='utf-8-sig').splitlines():
+              digest, name = line.split(maxsplit=1)
+              assert len(digest) == 64 and name == Path(name).name
+              expected[name] = digest.lower()
+          actual = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in root.iterdir() if p.suffix.lower() in ('.msi','.exe')}
+          assert len(actual) >= 2 and actual == expected
+          PY
+          mkdir unpacked
+          for package in candidate/*.msi; do
+            dst="unpacked/$(basename "$package")"
+            mkdir "$dst"
+            msiextract -C "$dst" "$package"
+          done
+          for package in candidate/*.exe; do
+            dst="unpacked/$(basename "$package")"
+            mkdir "$dst"
+            7z x -y "-o$dst" "$package"
+          done
+          python3 - <<'PY'
+          from pathlib import Path
+          import importlib.util
+          spec=importlib.util.spec_from_file_location('prepare', 'desktop/scripts/prepare-windows-core.py')
+          prepare=importlib.util.module_from_spec(spec);spec.loader.exec_module(prepare)
+          for package in Path('unpacked').iterdir():
+              runtime=[p for p in package.rglob('windows') if p.is_dir() and p.parent.name=='core' and p.parent.parent.name=='resources']
+              assert len(runtime)==1,(str(package),runtime)
+              assert prepare.tree_digest(runtime[0])==(prepare.TREE_SHA,prepare.FILE_COUNT),str(package)
+              assert any(p.is_file() for p in package.rglob('freefall-desktop.exe')),str(package)
+              print('Verified installed layout and original runtime:',package.name)
+          PY
+
+  preview-release:
+    needs: verify-packages
+    if: github.repository == 'Persik1232155/freefall-UI' && github.ref == 'refs/heads/desktop-windows' && github.event_name == 'push' && github.event.head_commit.message == 'Build and publish verified Windows preview'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: freefall-windows-candidate
+          path: candidate
+      - name: Publish explicitly labeled Windows preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag=desktop-v0.5.1-windows-preview
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release already exists; no assets will be overwritten."
+            exit 1
+          fi
+          existing="$(git ls-remote --tags "https://github.com/$GITHUB_REPOSITORY.git" "refs/tags/$tag" | cut -f1)"
+          if [[ -z "$existing" ]]; then
+            gh api "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$tag" -f "sha=$GITHUB_SHA" >/dev/null
+          else
+            test "$existing" = "$GITHUB_SHA"
+          fi
+          cat > "$RUNNER_TEMP/preview-notes.md" <<NOTES
+          # Freefall Desktop 0.5.1 — Windows x64 preview
+
+          Experimental Windows shell built from commit $GITHUB_SHA. The original Freefall Windows runtime is verified and included unchanged. The native Windows build, offline consent/ConPTY, ACL and process-lifetime fixtures, and extracted NSIS/MSI runtime integrity checks passed.
+
+          This is a preview, not a fully validated desktop operation release. No real screen capture, model requests or live engine session was exercised. The original core does not support the Codex account provider on Windows. The separate OpenAI API provider is available. The unsigned installer may prompt Windows SmartScreen; do not disable security protections.
+
+          MITNC-1.0 applies only to original shell modifications; upstream MIT and third-party notices remain in place.
+          NOTES
+          gh release create "$tag" candidate/* --repo "$GITHUB_REPOSITORY" --verify-tag --draft --prerelease --title "Freefall Desktop 0.5.1 (Windows x64 preview)" --notes-file "$RUNNER_TEMP/preview-notes.md"
+          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,assets > "$RUNNER_TEMP/preview-release.json"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          info=json.loads(Path(os.environ['RUNNER_TEMP'],'preview-release.json').read_text())
+          assert info['isDraft']
+          assert {a['name']:a['size'] for a in info['assets']}=={p.name:p.stat().st_size for p in Path('candidate').iterdir() if p.is_file()}
+          PY
+          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease
+          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json url,isDraft,isPrerelease

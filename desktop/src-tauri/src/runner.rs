@@ -737,6 +737,8 @@ fn run(
 ) -> Result<u32, String> {
     verify_engine(path)?;
     if stopped(state, id) { return Ok(130); }
+    #[cfg(windows)]
+    crate::windows_platform::ensure_parent_job()?;
     let addr = local_address()?;
     update_connection(state, id, Some(addr.port()), "starting");
     let brain_url = format!("ws://{addr}/v1/session");
