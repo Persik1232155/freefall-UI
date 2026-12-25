@@ -57,6 +57,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force desktop/src-tauri/resources/core | Out-Null
           tar -xf "$env:RUNNER_TEMP/freefall-core/windows-core.tar" -C desktop/src-tauri/resources/core
           if ($LASTEXITCODE -ne 0) { throw 'Windows runtime unpack failed' }
           node desktop/build-locales.cjs
@@ -74,7 +75,9 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $env:RUSTUP_TOOLCHAIN = '1.101.0'
           $source = Join-Path $env:RUNNER_TEMP 'core-src'
-          $patch = (Resolve-Path 'desktop/core-patches/upstream-no-time-limit.patch').Path
+          $patch = Join-Path $env:RUNNER_TEMP 'upstream-no-time-limit.patch'
+          python -c "import pathlib,subprocess,sys; pathlib.Path(sys.argv[1]).write_bytes(subprocess.check_output(['git','show','HEAD:desktop/core-patches/upstream-no-time-limit.patch']))" "$patch"
+          if ($LASTEXITCODE -ne 0) { throw 'Read reviewed timer patch failed' }
           if ((Get-FileHash $patch -Algorithm SHA256).Hash.ToLowerInvariant() -ne '78e954c5a5ab084f900990597c459eeaf43274da5607acd8d3d4ad1dabe197d6') { throw 'Timer patch SHA mismatch' }
           git -c advice.detachedHead=false -c core.autocrlf=false clone --depth=1 --branch v0.3.1 https://github.com/walidboulanouar/freefall.git "$source"
           if ($LASTEXITCODE -ne 0) { throw 'Upstream checkout failed' }
