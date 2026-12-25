@@ -611,7 +611,7 @@ mod tests {
         fs::write(dir.join("auth.json"),r#"{"private":"must-not-read"}"#).unwrap();
         let both=scan_opencode_dir(&dir);assert_eq!(both.profiles.len(),1);assert_eq!(both.profiles[0].sources,vec!["opencode.json","opencode.jsonc"]);assert_eq!(both.profiles[0].original_model,"alias");
         fs::write(dir.join("opencode.json"),"{broken").unwrap();
-        let partial=scan_opencode_dir(&dir);assert_eq!(partial.profiles.len(),1);assert_eq!(partial.profiles[0].sources,vec!["opencode.jsonc"]);assert_eq!(partial.warnings.len(),1);
+        let partial=scan_opencode_dir(&dir);assert_eq!(partial.profiles.len(),1);assert_eq!(partial.profiles[0].sources,vec!["opencode.jsonc"]);assert_eq!(partial.warnings,vec![String::from("opencode.json: Could not parse the OpenCode JSON/JSONC configuration."),String::from("Only explicitly configured models are available. Enable the installed OpenCode model list to see connected models.")]);
         assert!(!serde_json::to_string(&partial).unwrap().contains("must-not-read"));fs::remove_dir_all(dir).unwrap();
     }
     #[test] fn settings_are_nonsecret_and_atomic() {

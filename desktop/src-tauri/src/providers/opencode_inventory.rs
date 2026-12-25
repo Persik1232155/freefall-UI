@@ -269,9 +269,7 @@ fn inventory(data:Value,labels:Vec<String>,mut warnings:Vec<String>,found:bool,p
 pub(super) fn scan_opencode_dir(dir:&Path)->OpenCodeImport{
     let mut sources=Vec::new();add_dir(&mut sources,"",dir);
     let(data,labels,warnings,found)=read_sources(&sources,None);
-    let mut preview=inventory(data,labels,warnings,found,None,None,None,String::new());
-    preview.warnings.retain(|w|!w.starts_with("Only saved"));
-    preview
+    inventory(data,labels,warnings,found,None,None,None,String::new())
 }
 #[tauri::command]
 pub async fn preview_opencode_import(app:AppHandle,live:Option<bool>,force:Option<bool>)->Result<OpenCodeImport,String>{
