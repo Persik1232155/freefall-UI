@@ -1,4 +1,4 @@
-name: Verify Windows long-resource path ACL and reparse regression
+name: Verify Windows native private session config lifetime and ACL
 on:
   push:
     branches:
@@ -23,3 +23,68 @@ jobs:
           $env:CARGO_TARGET_DIR="$env:RUNNER_TEMP/windows-resource-regression-target"
           rustup run 1.101.0 cargo test --release --locked --manifest-path desktop/windows-service-probe/Cargo.toml
           if ($LASTEXITCODE) {exit $LASTEXITCODE}
+      - name: Native private task configuration in normal and isolated Windows profiles
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $env:CARGO_TARGET_DIR="$env:RUNNER_TEMP/windows-resource-regression-target"
+          rustup run 1.101.0 cargo build --release --locked --manifest-path desktop/windows-service-probe/Cargo.toml
+          if ($LASTEXITCODE) {exit $LASTEXITCODE}
+          $exe=(Join-Path $env:CARGO_TARGET_DIR 'release/freefall-windows-service-probe.exe')
+          if (!(Test-Path -LiteralPath $exe -PathType Leaf)) {throw 'Native proof executable missing'}
+          $hostTemp=(Resolve-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'Temp')).Path
+          $priorTemp=$env:TEMP; $priorTmp=$env:TMP
+          $env:TEMP=$hostTemp; $env:TMP=$hostTemp
+          $fixtureRaw=& $exe --fixture-root
+          $code=$LASTEXITCODE
+          $env:TEMP=$priorTemp; $env:TMP=$priorTmp
+          if($code -ne 0){throw 'Protected synthetic fixture allocation failed'}
+          $fixture=$fixtureRaw|ConvertFrom-Json
+          $root=$fixture.root; $home=$fixture.home
+          foreach($dir in @('appdata','localappdata','temp','config','data','cache','state')) {New-Item -ItemType Directory -Path (Join-Path $home $dir) |Out-Null}
+          $unsafe=Join-Path $root 'unsafe-temp'; $link=Join-Path $root 'reparse-temp'
+          New-Item -ItemType Directory -Path $unsafe |Out-Null
+          icacls.exe $unsafe /grant '*S-1-1-0:(OI)(CI)M' |Out-Null
+          if($LASTEXITCODE -ne 0){throw 'Synthetic broad-write ACL fixture failed'}
+          New-Item -ItemType Junction -Path $link -Target (Join-Path $home 'temp') |Out-Null
+          try{
+            function Run-Proof([string]$mode,[string]$arg,[string]$temp){
+              $info=[Diagnostics.ProcessStartInfo]::new($exe);$info.UseShellExecute=$false
+              $info.RedirectStandardOutput=$true;$info.RedirectStandardError=$true
+              [void]$info.ArgumentList.Add($arg)
+              if($mode -ne 'normal'){
+                $info.Environment.Clear()
+                $info.Environment['SystemRoot']=$env:SystemRoot
+                $info.Environment['WINDIR']=$env:SystemRoot
+                $info.Environment['HOME']=$home
+                $info.Environment['USERPROFILE']=$home
+                $info.Environment['APPDATA']=Join-Path $home 'appdata'
+                $info.Environment['LOCALAPPDATA']=Join-Path $home 'localappdata'
+                $info.Environment['TEMP']=$temp
+                $info.Environment['TMP']=$temp
+                $info.Environment['XDG_CONFIG_HOME']=Join-Path $home 'config'
+                $info.Environment['XDG_DATA_HOME']=Join-Path $home 'data'
+                $info.Environment['XDG_CACHE_HOME']=Join-Path $home 'cache'
+                $info.Environment['XDG_STATE_HOME']=Join-Path $home 'state'
+                $info.Environment['PATH']="$env:SystemRoot/System32"
+              }
+              $proc=[Diagnostics.Process]::Start($info)
+              try{
+                if(!$proc.WaitForExit(30000)){$proc.Kill($true);throw 'Native proof timed out'}
+                $raw=$proc.StandardOutput.ReadToEnd()
+                if($proc.ExitCode -ne 0){throw "Native proof failed in mode $mode, exit $($proc.ExitCode)"}
+                $result=$raw|ConvertFrom-Json
+                if($arg -eq '--session-config-proof'){
+                  if($result.type -cne 'session-config-proof' -or $result.knownFolderStatus -notmatch '^[0-9A-F]{8}$' -or $result.rootLength -gt 180 -or !$result.exactBytes -or !$result.private -or !$result.childLifetime -or !$result.cleanup){throw 'Native config proof failed attestation'}
+                } elseif($result.type -cne 'session-config-rejection' -or !$result.rejected){throw 'Unsafe temp rejection not attested'}
+                Write-Host ("PASS native session config "+$mode+" "+($result|ConvertTo-Json -Compress))
+              } finally{if(!$proc.HasExited){$proc.Kill($true)};$proc.Dispose()}
+            }
+            Run-Proof 'normal' '--session-config-proof' $hostTemp
+            Run-Proof 'isolated' '--session-config-proof' (Join-Path $home 'temp')
+            Run-Proof 'broad-write' '--session-config-rejection' $unsafe
+            Run-Proof 'reparse' '--session-config-rejection' $link
+          } finally {
+            Remove-Item -LiteralPath $link -Force -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
+          }
