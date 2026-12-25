@@ -8,12 +8,37 @@ using Microsoft.Web.WebView2.WinForms;
 
 internal static class Program
 {
+    static void GhostUi(string profile,string status)
+    {
+        Application.SetHighDpiMode(HighDpiMode.SystemAware);
+        Application.EnableVisualStyles();
+        using var form=new Form{Text="Freefall",ClientSize=new Size(850,600),StartPosition=FormStartPosition.CenterScreen};
+        using var ghost=new Form{Text="Freefall virtual cursor",ShowInTaskbar=false,FormBorderStyle=FormBorderStyle.None,ClientSize=new Size(48,48)};
+        _=ghost.Handle;
+        using var web=new WebView2{Dock=DockStyle.Fill};
+        form.Controls.Add(web);
+        form.Shown+=async (_,_)=>{
+            try{
+                var environment=await CoreWebView2Environment.CreateAsync(null,profile);
+                await web.EnsureCoreWebView2Async(environment);
+                var done=new TaskCompletionSource<bool>();
+                web.NavigationCompleted+=(_,e)=>done.TrySetResult(e.IsSuccess);
+                web.NavigateToString("<html><body><dialog id='proof'><h2>Screen sharing consent</h2><p>Synthetic local modal for observer readiness only.</p><button>Cancel</button></dialog><script>document.getElementById('proof').showModal()</script></body></html>");
+                if(!await done.Task.WaitAsync(TimeSpan.FromSeconds(20)))throw new InvalidOperationException();
+                var open=await web.CoreWebView2.ExecuteScriptAsync("document.getElementById('proof').open");
+                File.WriteAllText(status,JsonSerializer.Serialize(new{modal=open=="true",main=form.Visible,hidden=!ghost.Visible}));
+            }catch{File.WriteAllText(status,JsonSerializer.Serialize(new{modal=false,main=false,hidden=false}));}
+        };
+        Application.Run(form);
+    }
+
     [STAThread]
     static void Main(string[] args)
     {
         if(Environment.GetEnvironmentVariable("FREEFALL_HOST_PROBE")!="1") return;
         try
         {
+            if(args.Length==3&&args[0]=="ghost-ui"){GhostUi(args[1],args[2]);return;}
             if(args.Length==4&&args[0]=="extract"){MsiStatic.Extract(args[1],args[2],args[3]);return;}
             if(args.Length==2&&args[0]=="fixture"){MsiStatic.Fixture(args[1]);return;}
             if(args.Length!=3||args[0]!="gui")throw new ArgumentException("Expected GUI profile and status paths.");

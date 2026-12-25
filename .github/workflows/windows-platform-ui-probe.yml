@@ -1,4 +1,4 @@
-name: Verify Windows platform UI locales and native editor fixture (no release)
+name: Verify observer readiness in nested protected WebView2 host (no release)
 on:
   push:
     branches:
@@ -9,41 +9,37 @@ jobs:
   native:
     if: github.repository == 'Persik1232155/freefall-UI' && github.ref == 'refs/heads/windows-058-platform-ui-probe'
     runs-on: windows-2025
-    timeout-minutes: 10
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Exact JavaScript syntax and canonical locales
+      - name: Native process fixture and verified WebView2 host
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
-          node --check desktop/ui/app.js
+          rustup toolchain install 1.101.0 --profile minimal --no-self-update
           if($LASTEXITCODE){exit $LASTEXITCODE}
-          node --check desktop/windows-service-probe/gui-start.mjs
+          $env:CARGO_TARGET_DIR="$env:RUNNER_TEMP/nested-observer-target"
+          rustup run 1.101.0 cargo build --release --locked --manifest-path desktop/windows-service-probe/Cargo.toml
           if($LASTEXITCODE){exit $LASTEXITCODE}
-          node desktop/build-locales.cjs
+          $packages="$env:RUNNER_TEMP/nested-observer-nuget"
+          dotnet restore desktop/windows-host-probe/HostProbe.csproj --packages $packages --source https://api.nuget.org/v3/index.json
           if($LASTEXITCODE){exit $LASTEXITCODE}
-          git diff --exit-code -- desktop/ui/locales
+          $nupkg=Join-Path $packages 'microsoft.web.webview2/1.0.4402.50/microsoft.web.webview2.1.0.4402.50.nupkg'
+          if((Get-FileHash $nupkg -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'ce932a5fc2e49a050839434eec3d31f8ff0b7cb8e2ffcc79cb541b256f4b1f2b'){throw 'Official WebView2 SDK identity mismatch'}
+          dotnet nuget verify --all $nupkg
           if($LASTEXITCODE){exit $LASTEXITCODE}
-          node -e "const fs=require('fs');const ids=['en','es','fr','pt-BR','ru','de','id','tr','vi','it'];for(const id of ids){const d=JSON.parse(fs.readFileSync('desktop/locales/'+id+'.json'));if(Object.keys(d).length!==703)process.exit(1)}console.log('PASS canonical 703 strings in all 10 languages')"
+          dotnet build desktop/windows-host-probe/HostProbe.csproj -c Release --no-restore
           if($LASTEXITCODE){exit $LASTEXITCODE}
-      - name: Actual exact native editor identity and independent marker
-        shell: pwsh
-        run: |
-          $ErrorActionPreference='Stop'
-          dotnet build desktop/windows-service-probe/editor/FreefallCoreFixtureEditor.csproj -c Release
-          if($LASTEXITCODE){exit $LASTEXITCODE}
-          $editor=(Resolve-Path 'desktop/windows-service-probe/editor/bin/Release/net8.0-windows/FreefallCoreFixtureEditor.exe').Path
-          node desktop/windows-service-probe/editor-proof.mjs $editor
-          if($LASTEXITCODE){exit $LASTEXITCODE}
-      - name: Actual observer readiness and pre-consent decoy rejection
-        shell: pwsh
-        run: |
-          $ErrorActionPreference='Stop'
           $tokens=$null; $errors=$null
           [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'desktop/windows-service-probe/ghost-proof.ps1').Path,[ref]$tokens,[ref]$errors)|Out-Null
           if($errors.Count){$errors|Format-List;throw 'Native ghost observer parser failed'}
-          $editor=(Resolve-Path 'desktop/windows-service-probe/editor/bin/Release/net8.0-windows/FreefallCoreFixtureEditor.exe').Path
-          node desktop/windows-service-probe/ghost-observer-proof.mjs $editor
+      - name: Actual nested protected root and hidden WebView2 window readiness
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $probe=(Resolve-Path "$env:RUNNER_TEMP/nested-observer-target/release/freefall-windows-service-probe.exe").Path
+          $hostProbe=(Resolve-Path 'desktop/windows-host-probe/bin/Release/net8.0-windows/HostProbe.exe').Path
+          node desktop/windows-service-probe/ghost-nested-proof.mjs $probe $hostProbe
           if($LASTEXITCODE){exit $LASTEXITCODE}
