@@ -2,6 +2,7 @@ import ctypes as C
 import importlib.util
 import pathlib
 import time
+from unittest.mock import patch
 
 spec=importlib.util.spec_from_file_location('fixture',pathlib.Path(__file__).with_name('verify_ghost_overlay.py'))
 fixture=importlib.util.module_from_spec(spec);spec.loader.exec_module(fixture)
@@ -28,9 +29,13 @@ before=time.time_ns()//1_000_000
 raw,at=fixture.wait_native_paint('123',rect)
 assert fixture.matching_pixels(raw)==20 and at>=before
 windows=iter([['123'],[]])
-fixture.painted_windows=lambda:next(windows)
+fixture.painted_windows=lambda:next(windows,[])
 fixture.root_rgb=lambda _rect:black*2304
-try:fixture.wait_native_paint('123',rect)
-except AssertionError as error:assert str(error)=='Native cursor not actually painted'
-else:raise AssertionError('Expired pose must not pass')
+clock=[0.0]
+def advance(dt):clock[0]+=dt
+with patch.object(fixture.time,'monotonic',side_effect=lambda:clock[0]),patch.object(fixture.time,'sleep',side_effect=advance):
+    try:fixture.wait_native_paint('123',rect)
+    except AssertionError as error:assert str(error)=='Native cursor not actually painted'
+    else:raise AssertionError('Expired pose must not pass')
+assert .75<=clock[0]<.77
 print('PASS: X11 ABI symbols, root RGB decode for 24/32-bit endian and row padding, exact ≥20 threshold, actual-positive timestamp, expired pose rejected (synthetic data only)')
