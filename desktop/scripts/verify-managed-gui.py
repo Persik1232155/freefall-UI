@@ -76,10 +76,44 @@ def xdo(*args):return cmd('xdotool',*map(str,args),stdout=subprocess.PIPE,text=T
 def screen(name):
     f=proof/(name+'.png');cmd('import','-window','root',str(f),stderr=subprocess.DEVNULL)
     return f
+def ocr(f,psm='11'):
+    p=proof/'ocr.png'
+    cmd('convert',str(f),'-resize','200%','-colorspace','gray','-contrast-stretch','1%x1%',str(p),stderr=subprocess.DEVNULL)
+    return cmd('tesseract',str(p),'stdout','-l','eng','--psm',psm,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True).stdout
 def text(name):
-    f=screen(name); p=proof/'ocr.png'
-    cmd('convert',str(f),'-resize','200%','-colorspace','gray',str(p),stderr=subprocess.DEVNULL)
-    return cmd('tesseract',str(p),'stdout','--psm','11',stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True).stdout
+    f=screen(name)
+    return ocr(f,'11')+'\n'+ocr(f,'6')
+def geometry(wid):
+    values=dict(line.split('=',1) for line in xdo('getwindowgeometry','--shell',wid).splitlines() if '=' in line)
+    return tuple(int(values[k]) for k in ('X','Y','WIDTH','HEIGHT'))
+def safe_diagnostic():
+    try:
+        f=screen('failure')
+        stats=cmd('identify','-format','%wx%h colors=%k',str(f),stdout=subprocess.PIPE,text=True).stdout
+        visible=norm(ocr(f,'11')+' '+ocr(f,'6'))
+        phrases=['Freefall Desktop','What can I help you with','Assistant','New task','OpenCode sync','Select model','Configure model','Enable synchronization','Connecting OpenCode','Freefall Desktop needs','Install required packages','OpenCode connected','Synthetic migration vision','Start task','Screen sharing consent','OpenCode service remote consent','Session finished','Freefall reported denied access','Error','Cannot start Freefall','WebKit','No additional log output']
+        found=[x for x in phrases if norm(x) in visible]
+        print('Synthetic GUI diagnostics: '+stats+'; OCR normalized chars='+str(len(visible))+'; known OCR labels='+repr(found),flush=True)
+        if app is not None:print('App process return code='+str(app.poll()),flush=True)
+        if wid is not None:
+            try:print('Synthetic AppImage window bounds='+str(geometry(wid)),flush=True)
+            except Exception:print('Synthetic AppImage window unavailable',flush=True)
+    except Exception:print('Unable to capture synthetic GUI diagnostic',flush=True)
+    logs=[proof/'app.log']+list((home/'runtime').glob('freefall-start.*/startup.log'))
+    data=' '.join(f.read_bytes()[-20000:].decode('utf-8','replace').lower() for f in logs[:5] if f.is_file())
+    if data:
+        signatures=['failed to initialize gl','failed to create web process','web process crashed','webprocess','webkit','bwrap','operation not permitted','permission denied','failed to open display','cannot open display','gdk','gtk','dbus','libayatana','missing system packages','needs these system packages','segmentation fault','fatal','panic','no such file or directory','not found','renderer','socket','egl','gpu','no gl implementation','sandbox','failed to establish dbus','failed to connect','unable to get session bus','appimage','web process','failed to launch']
+        print('Synthetic app stderr signatures='+repr([x for x in signatures if x in data]),flush=True)
+def wait_home(timeout=80):
+    end=time.monotonic()+timeout
+    while time.monotonic()<end:
+        if app.poll() is not None:raise RuntimeError('Actual AppImage exited before home surface')
+        visible=norm(text('current'))
+        controls=['Assistant','New task','OpenCode sync','Select model','Configure model','Task settings']
+        if sum(norm(x) in visible for x in controls)>=3 and norm('OpenCode sync') in visible:
+            return
+        time.sleep(.5)
+    raise RuntimeError('Actual AppImage home controls not visible')
 def norm(s):return re.sub(r'[^a-z0-9]','',s.lower())
 def wait(phrase,timeout=45):
     end=time.monotonic()+timeout
@@ -92,7 +126,7 @@ def clickphrase(phrase,timeout=30):
     end=time.monotonic()+timeout; needle=norm(phrase)
     while time.monotonic()<end:
         f=screen('current'); p=proof/'ocr.png'
-        cmd('convert',str(f),'-resize','200%','-colorspace','gray',str(p),stderr=subprocess.DEVNULL)
+        cmd('convert',str(f),'-resize','200%','-colorspace','gray','-contrast-stretch','1%x1%',str(p),stderr=subprocess.DEVNULL)
         import csv,io
         rows=cmd('tesseract',str(p),'stdout','--psm','11','tsv',stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True).stdout
         lines={}
@@ -118,12 +152,28 @@ def window(name,timeout=60):
         try:return xdo('search','--onlyvisible','--name',name).split()[-1]
         except (subprocess.CalledProcessError,IndexError):time.sleep(.3)
     raise RuntimeError('Window unavailable')
-app=None;editor=None
+app=None;editor=None;wid=None
 try:
-    app=subprocess.Popen([os.environ['FREEFALL_VERIFY_APP']],cwd=root,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
-    wid=window('^(Freefall|Freefall Desktop)$')
-    xdo('windowmove',wid,0,0);xdo('windowsize',wid,1240,810);time.sleep(3)
-    wait('What can I help you with');screen('actual-home')
+    with (proof/'app.log').open('wb') as log:
+        app=subprocess.Popen([os.environ['FREEFALL_VERIFY_APP']],cwd=root,stdout=log,stderr=subprocess.STDOUT)
+    end=time.monotonic()+65
+    while time.monotonic()<end:
+        try:
+            candidates=xdo('search','--onlyvisible','--name','^(Freefall|Freefall Desktop)$').split()
+            ranked=sorted((geometry(w)[2]*geometry(w)[3],w) for w in set(candidates))
+            if ranked and ranked[-1][0]>100000:
+                wid=ranked[-1][1];break
+        except (subprocess.CalledProcessError,KeyError,ValueError):pass
+        if app.poll() is not None:raise RuntimeError('Actual AppImage exited before visible window')
+        time.sleep(.4)
+    if wid is None:raise RuntimeError('Main AppImage window unavailable')
+    xdo('windowmap',wid);xdo('windowraise',wid)
+    xdo('windowmove',wid,0,0);xdo('windowsize',wid,1240,810)
+    try:xdo('windowfocus',wid)
+    except subprocess.CalledProcessError:pass
+    time.sleep(3)
+    print('Main synthetic AppImage window bounds='+str(geometry(wid)),flush=True)
+    wait_home();screen('actual-home')
     click(93,396);wait('Enable synchronization');click(390,156);wait('Connect OpenCode')
     clickphrase('Connect OpenCode');wait('compatible runtime will be prepared',70);screen('legacy-connected')
     time.sleep(15)
@@ -158,6 +208,9 @@ try:
         wait('Session finished',90);screen('session-finished')
         assert len(calls)==1 and calls[0]['image'] and calls[0]['tools']==0
         print('PASS: actual managed 2.3 -> 2.6.7 AppImage Preview complete: one accepted screenshot request, zero tools',flush=True)
+except Exception:
+    safe_diagnostic()
+    raise
 finally:
     stop(editor);stop(app)
     if gateway:gateway.shutdown();gateway.server_close()
