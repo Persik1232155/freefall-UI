@@ -47,19 +47,20 @@ fn ignore_input(w:&tauri::WebviewWindow)->bool{w.set_ignore_cursor_events(true).
 
 pub(crate) fn initialize(app:&tauri::App){if !platform_supported(){return;}let Ok(w)=WebviewWindowBuilder::new(app,LABEL,WebviewUrl::App("ghost-cursor.html".into())).title("Freefall virtual cursor").inner_size(SIDE,SIDE).visible(false).decorations(false).transparent(true).shadow(false).resizable(false).always_on_top(true).skip_taskbar(true).focused(false).focusable(false).build() else{return};if !ignore_input(&w)||w.set_focusable(false).is_err(){let _=w.hide();return;}READY.store(true,Ordering::Release);app.listen("freefall:ghost-motion",|event|{if let Ok(v)=serde_json::from_str::<bool>(event.payload()){MOTION.store(v,Ordering::Release);}});}
 
-pub(crate) struct GhostRun{app:AppHandle,id:u64,alive:Arc<AtomicBool>}
+pub(crate) struct GhostRun{app:AppHandle,id:u64,alive:Arc<AtomicBool>,authenticated_epoch:Arc<AtomicU64>}
 impl GhostRun{
- pub(crate) fn start(app:&AppHandle,state:&crate::runner::RunnerState,id:u64,private:bool)->Option<(Self,[(String,String);2])>{if !private||!READY.load(Ordering::Acquire)||!platform_supported(){return None;}let s=UdpSocket::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST,0)).ok()?;let port=s.local_addr().ok()?.port();s.set_read_timeout(Some(FRAME)).ok()?;let mut random=[0u8;32];rand::rngs::OsRng.try_fill_bytes(&mut random).ok()?;let token:String=random.iter().map(|b|format!("{b:02x}")).collect();let env=[("FREEFALL_GHOST_PORT".into(),port.to_string()),("FREEFALL_GHOST_TOKEN".into(),token.clone())];let alive=Arc::new(AtomicBool::new(true));let a=app.clone();let r=state.clone();let live=alive.clone();ACTIVE.store(id,Ordering::Release);hide(app,id);if thread::Builder::new().name("freefall-visual-cursor".into()).spawn(move||receive(s,token,a,r,id,live)).is_err(){let _=ACTIVE.compare_exchange(id,0,Ordering::AcqRel,Ordering::Acquire);return None;}Some((Self{app:app.clone(),id,alive},env))}
+ pub(crate) fn start(app:&AppHandle,state:&crate::runner::RunnerState,id:u64,private:bool)->Option<(Self,[(String,String);2])>{if !private||!READY.load(Ordering::Acquire)||!platform_supported(){return None;}let s=UdpSocket::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST,0)).ok()?;let port=s.local_addr().ok()?.port();s.set_read_timeout(Some(FRAME)).ok()?;let mut random=[0u8;32];rand::rngs::OsRng.try_fill_bytes(&mut random).ok()?;let token:String=random.iter().map(|b|format!("{b:02x}")).collect();let env=[("FREEFALL_GHOST_PORT".into(),port.to_string()),("FREEFALL_GHOST_TOKEN".into(),token.clone())];let alive=Arc::new(AtomicBool::new(true));let a=app.clone();let r=state.clone();let live=alive.clone();let authenticated_epoch=Arc::new(AtomicU64::new(0));let observer_epoch=authenticated_epoch.clone();ACTIVE.store(id,Ordering::Release);hide(app,id,&authenticated_epoch);if thread::Builder::new().name("freefall-visual-cursor".into()).spawn(move||receive(s,token,a,r,id,live,observer_epoch)).is_err(){let _=ACTIVE.compare_exchange(id,0,Ordering::AcqRel,Ordering::Acquire);return None;}Some((Self{app:app.clone(),id,alive,authenticated_epoch},env))}
 }
-impl Drop for GhostRun{fn drop(&mut self){self.alive.store(false,Ordering::Release);if ACTIVE.compare_exchange(self.id,0,Ordering::AcqRel,Ordering::Acquire).is_ok(){hide(&self.app,0);}}}
+impl Drop for GhostRun{fn drop(&mut self){self.alive.store(false,Ordering::Release);if ACTIVE.compare_exchange(self.id,0,Ordering::AcqRel,Ordering::Acquire).is_ok(){hide(&self.app,0,&self.authenticated_epoch);}}}
 
 #[cfg(target_os="linux")]
 fn hide_window(w:&tauri::WebviewWindow){crate::ghost_x11_input::conceal(w);}
 #[cfg(not(target_os="linux"))]
 fn hide_window(w:&tauri::WebviewWindow){let _=w.emit("freefall:ghost-phase","hidden");let _=w.hide();}
-fn hide(app:&AppHandle,id:u64){let serial=VISUAL.fetch_add(1,Ordering::AcqRel)+1;let a=app.clone();let _=app.run_on_main_thread(move||{if ACTIVE.load(Ordering::Acquire)==id&&VISUAL.load(Ordering::Acquire)==serial{if let Some(w)=a.get_webview_window(LABEL){hide_window(&w);}}});}
-fn render(app:&AppHandle,state:&crate::runner::RunnerState,id:u64,phase:Phase,geometry:Geometry,position:[f64;2],expires:Instant){let serial=VISUAL.fetch_add(1,Ordering::AcqRel)+1;let a=app.clone();let r=state.clone();let _=app.run_on_main_thread(move||{
+fn hide(app:&AppHandle,id:u64,authenticated_epoch:&AtomicU64){authenticated_epoch.fetch_add(1,Ordering::AcqRel);let serial=VISUAL.fetch_add(1,Ordering::AcqRel)+1;let a=app.clone();let _=app.run_on_main_thread(move||{if ACTIVE.load(Ordering::Acquire)==id&&VISUAL.load(Ordering::Acquire)==serial{if let Some(w)=a.get_webview_window(LABEL){hide_window(&w);}}});}
+fn render(app:&AppHandle,state:&crate::runner::RunnerState,id:u64,phase:Phase,geometry:Geometry,position:[f64;2],expires:Instant,epoch:u64,authenticated_epoch:Arc<AtomicU64>){let serial=VISUAL.fetch_add(1,Ordering::AcqRel)+1;let a=app.clone();let r=state.clone();let _=app.run_on_main_thread(move||{
  if ACTIVE.load(Ordering::Acquire)!=id||VISUAL.load(Ordering::Acquire)!=serial{return;}
+ #[cfg(target_os="linux")] if authenticated_epoch.load(Ordering::Acquire)!=epoch{return;}
  #[cfg(all(test,target_os="linux"))] FIXTURE_RENDER_STAGE.store(1,Ordering::Release);
  let Some(w)=a.get_webview_window(LABEL)else{return};let fail=||hide_window(&w);
  if !crate::runner::ghost_permitted(&r,id)||!inside(position,geometry.scope){fail();return;}
@@ -69,15 +70,22 @@ fn render(app:&AppHandle,state:&crate::runner::RunnerState,id:u64,phase:Phase,ge
  let x=(position[0]-HOTSPOT*scale).round() as i32;let y=(position[1]-HOTSPOT*scale).round() as i32;let n=(SIDE*scale).round() as u32;
  #[cfg(target_os="linux")]
  {
-  let allowed=||ACTIVE.load(Ordering::Acquire)==id&&VISUAL.load(Ordering::Acquire)==serial&&Instant::now()<expires&&crate::runner::ghost_permitted(&r,id);
+  let allowed=||{
+   let active=ACTIVE.load(Ordering::Acquire)==id;
+   let current=authenticated_epoch.load(Ordering::Acquire)==epoch;
+   let fresh=Instant::now()<expires;
+   let consent=crate::runner::ghost_permitted(&r,id);
+   #[cfg(test)] if !(active&&current&&fresh&&consent){eprintln!("synthetic native reveal revoked: active={active} authenticated_epoch={current} deadline={fresh} consent={consent}");}
+   active&&current&&fresh&&consent
+  };
   match crate::ghost_x11_input::present(&w,x,y,n,scale,phase.label(),allowed){
    Some(true)=>{#[cfg(test)] FIXTURE_RENDER_STAGE.store(5,Ordering::Release);},
    Some(false)=>{#[cfg(test)] FIXTURE_RENDER_STAGE.store(4,Ordering::Release);},
-   None=>fail(),
+   None=>{#[cfg(test)] eprintln!("synthetic native present failed closed: current_authenticated_epoch={} deadline={} consent={}",authenticated_epoch.load(Ordering::Acquire)==epoch,Instant::now()<expires,crate::runner::ghost_permitted(&r,id));fail();},
   }
  }
  #[cfg(not(target_os="linux"))]
- {let _=expires; if !ignore_input(&w)||w.set_focusable(false).is_err(){fail();return;}
+ {let _=(expires,epoch,authenticated_epoch); if !ignore_input(&w)||w.set_focusable(false).is_err(){fail();return;}
 
  if w.inner_size().ok().is_none_or(|s|s.width!=n||s.height!=n)&&w.set_size(Size::Physical(PhysicalSize::new(n,n))).is_err(){fail();return;}
  if w.outer_position().ok().is_none_or(|p|p.x!=x||p.y!=y)&&w.set_position(Position::Physical(PhysicalPosition::new(x,y))).is_err(){fail();return;}
@@ -87,15 +95,15 @@ fn render(app:&AppHandle,state:&crate::runner::RunnerState,id:u64,phase:Phase,ge
  if w.emit("freefall:ghost-phase",phase.label()).is_err()||(!w.is_visible().unwrap_or(false)&&w.show().is_err()){fail();}
  }
  });}
-struct Pose{geometry:Geometry,position:[f64;2],from:[f64;2],phase:Phase,command:u64,start:Instant,expires:Instant}
+struct Pose{geometry:Geometry,position:[f64;2],from:[f64;2],phase:Phase,command:u64,start:Instant,expires:Instant,epoch:u64}
 fn flight(from:[f64;2],to:[f64;2],elapsed:Duration)->[f64;2]{let t=(elapsed.as_secs_f64()/0.18).clamp(0.0,1.0);let q=1.0-(1.0-t).powi(3);[from[0]+(to[0]-from[0])*q,from[1]+(to[1]-from[1])*q]}
-fn receive(socket:UdpSocket,token:String,app:AppHandle,state:crate::runner::RunnerState,id:u64,alive:Arc<AtomicBool>){let mut raw=[0u8;MAX_DATAGRAM+1];let mut last=0;let mut pose:Option<Pose>=None;let mut last_tick=Instant::now()-FRAME;while alive.load(Ordering::Acquire)&&ACTIVE.load(Ordering::Acquire)==id{
+fn receive(socket:UdpSocket,token:String,app:AppHandle,state:crate::runner::RunnerState,id:u64,alive:Arc<AtomicBool>,authenticated_epoch:Arc<AtomicU64>){let mut raw=[0u8;MAX_DATAGRAM+1];let mut last=0;let mut pose:Option<Pose>=None;let mut last_tick=Instant::now()-FRAME;while alive.load(Ordering::Acquire)&&ACTIVE.load(Ordering::Acquire)==id{
  let incoming=match socket.recv_from(&mut raw){Ok((n,peer)) if peer.ip().is_loopback()=>{let e=decode(&raw[..n],&token,last);if e.is_none(){thread::sleep(Duration::from_millis(2));}e},_=>None};let now=Instant::now();let allowed=crate::runner::ghost_permitted(&state,id);
- if let Some(e)=incoming{last=e.sequence;if allowed{#[cfg(all(test,target_os="linux"))] FIXTURE_RECEIPTS.fetch_add(1,Ordering::Release);match e.phase{Phase::Clear=>{if e.command==0||pose.as_ref().is_some_and(|p|p.command==e.command){pose=None;hide(&app,id);}},_=>if let Some(g)=e.geometry{let previous=pose.as_ref().filter(|p|now<p.expires&&p.geometry.display==g.display&&p.geometry.bounds==g.bounds&&p.geometry.scope==g.scope&&p.geometry.animate&&g.animate&&MOTION.load(Ordering::Acquire)).map(|p|p.position).unwrap_or(g.point);pose=Some(Pose{geometry:g,position:previous,from:previous,phase:e.phase,command:e.command,start:now,expires:now+e.phase.ttl()});}}}}
- if !allowed||pose.as_ref().is_some_and(|p|now>=p.expires){if pose.take().is_some(){hide(&app,id);}}
- if now.duration_since(last_tick)>=FRAME{last_tick=now;if let Some(p)=pose.as_mut(){p.position=if MOTION.load(Ordering::Acquire)&&p.geometry.animate{flight(p.from,p.geometry.point,now.duration_since(p.start))}else{p.geometry.point};render(&app,&state,id,p.phase,p.geometry,p.position,p.expires);}}
+ if let Some(e)=incoming{last=e.sequence;if allowed{#[cfg(all(test,target_os="linux"))] FIXTURE_RECEIPTS.fetch_add(1,Ordering::Release);match e.phase{Phase::Clear=>{if e.command==0||pose.as_ref().is_some_and(|p|p.command==e.command){pose=None;hide(&app,id,&authenticated_epoch);}},_=>if let Some(g)=e.geometry{let previous=pose.as_ref().filter(|p|now<p.expires&&p.geometry.display==g.display&&p.geometry.bounds==g.bounds&&p.geometry.scope==g.scope&&p.geometry.animate&&g.animate&&MOTION.load(Ordering::Acquire)).map(|p|p.position).unwrap_or(g.point);let epoch=authenticated_epoch.fetch_add(1,Ordering::AcqRel)+1;pose=Some(Pose{geometry:g,position:previous,from:previous,phase:e.phase,command:e.command,start:now,expires:now+e.phase.ttl(),epoch});}}}}
+ if !allowed||pose.as_ref().is_some_and(|p|now>=p.expires){if pose.take().is_some(){hide(&app,id,&authenticated_epoch);}}
+ if now.duration_since(last_tick)>=FRAME{last_tick=now;if let Some(p)=pose.as_mut(){p.position=if MOTION.load(Ordering::Acquire)&&p.geometry.animate{flight(p.from,p.geometry.point,now.duration_since(p.start))}else{p.geometry.point};render(&app,&state,id,p.phase,p.geometry,p.position,p.expires,p.epoch,authenticated_epoch.clone());}}
  }
- if ACTIVE.compare_exchange(id,0,Ordering::AcqRel,Ordering::Acquire).is_ok(){hide(&app,0);}}
+ if ACTIVE.compare_exchange(id,0,Ordering::AcqRel,Ordering::Acquire).is_ok(){hide(&app,0,&authenticated_epoch);}}
 
 #[cfg(test)]
 mod tests{use super::*;use serde_json::json;fn packet(b:&serde_json::Value,token:&str)->Vec<u8>{let body=b.to_string();serde_json::to_vec(&json!({"body":body,"proof":proof(token,&body)})).unwrap()}
@@ -108,20 +116,39 @@ fn valid()->serde_json::Value{json!({"sequence":4,"command":1,"phase":"applied",
 mod native_lifecycle_fixture{
  use super::*;
  use std::sync::Mutex;
- use gtk::glib;
+ use gtk::{glib,prelude::*};
  use serde_json::json;
- use crate::ghost_x11_input::{fixture_snapshot,FixtureSnapshot};
+ use crate::ghost_x11_input::{fixture_snapshot,fixture_paint,FixtureSnapshot};
 
  fn send(socket:&UdpSocket,token:&str,body:serde_json::Value)->bool{
   let body=body.to_string();
   serde_json::to_vec(&json!({"body":body,"proof":proof(token,&body)})).ok().is_some_and(|p|socket.send(&p).is_ok())
  }
  fn exit(app:&AppHandle,code:i32){let app=app.clone();thread::spawn(move||app.exit(code));}
+ fn python_root_pixels(x:i16,y:i16)->Option<(usize,usize,bool)>{
+  use std::process::{Command,Stdio};
+  let code="import importlib.util,json,sys;spec=importlib.util.spec_from_file_location('fixture',sys.argv[1]);m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m);rect=(int(sys.argv[2]),int(sys.argv[3]),48,48);wids=m.painted_windows();assert len(wids)==1;raw,at=m.wait_native_paint(wids[0],rect);pixels=[raw[i:i+3] for i in range(0,len(raw),3)];neutral=lambda p:all(abs(v-240)<=2 for v in p);print(json.dumps([m.matching_pixels(raw),sum(neutral(p) for p in pixels),all(neutral(pixels[i]) for i in (0,47,2256,2303))]))";
+  let result=Command::new("python3").args(["-c",code]).arg(std::env::var_os("FREEFALL_NATIVE_PAINT_PY")?).arg(x.to_string()).arg(y.to_string()).env("PYTHONDONTWRITEBYTECODE","1").stderr(Stdio::null()).output().ok()?;
+  if !result.status.success(){return None;}
+  let output=std::str::from_utf8(&result.stdout).ok()?;serde_json::from_str::<(usize,usize,bool)>(output.lines().last()?).ok()
+ }
+ fn image_magick_pixels(x:i16,y:i16)->Option<usize>{
+  use std::process::{Command,Stdio};
+  let file=std::env::temp_dir().join("freefall-native-paint-synthetic.png");
+  let result=(||{
+   if !Command::new("import").args(["-window","root"]).arg(&file).stderr(Stdio::null()).status().ok()?.success(){return None;}
+   let output=Command::new("convert").arg(&file).args(["-crop",&format!("48x48+{x}+{y}"),"+repage","-depth","8","rgb:-"]).stderr(Stdio::null()).output().ok()?;
+   if !output.status.success()||output.stdout.len()!=48*48*3{return None;}
+   Some(output.stdout.chunks_exact(3).filter(|rgb|[[133u8,173,205],[181,213,234]].iter().any(|c|c.iter().zip(*rgb).all(|(a,b)|a.abs_diff(*b)<=8))).count())
+  })();
+  let _=std::fs::remove_file(file);result
+ }
 
  #[test]
  #[ignore="requires explicit isolated native Xvfb WebView lifecycle fixture"]
  fn actual_authenticated_hidden_webview_geometry(){
   assert_eq!(std::env::var("FREEFALL_ISOLATED_GHOST_NATIVE_TEST").as_deref(),Ok("1"));
+  assert_eq!(std::env::var("FREEFALL_REQUIRE_COMPOSITOR").as_deref(),Ok("1"));
   assert_ne!(unsafe{libc::geteuid()},0);
   assert!(std::env::var("DISPLAY").is_ok_and(|v|v.starts_with(':')));
   assert!(std::env::var_os("WAYLAND_DISPLAY").is_none());
@@ -143,64 +170,127 @@ mod native_lifecycle_fixture{
     let Some(before)=fixture_snapshot(&w)else{*outcome_setup.lock().unwrap()="no independent initial X11 snapshot".into();exit(&handle,1);return Ok(());};
     eprintln!("synthetic initial native geometry: {before:?}");
     if before.mapped||!before.empty_input||!before.empty_bounding||!READY.load(Ordering::Acquire){*outcome_setup.lock().unwrap()="initial hidden/empty-input readiness failed".into();exit(&handle,1);return Ok(());}
+    let target_window=gtk::Window::new(gtk::WindowType::Toplevel);
+    target_window.set_title("Synthetic native paint target");
+    target_window.set_decorated(false);
+    target_window.set_accept_focus(false);target_window.set_focus_on_map(false);
+    target_window.set_default_size(650,430);
+    let background=gtk::DrawingArea::new();
+    background.connect_draw(|_,cr|{cr.set_source_rgb(0.94,0.94,0.94);let _=cr.paint();glib::Propagation::Stop});
+    target_window.add(&background);target_window.show_all();target_window.move_(200,120);
+    if let Some(native)=target_window.window(){native.raise();}
     let state=crate::runner::ghost_fixture_state(123);
     let Some((guard,env))=GhostRun::start(&handle,&state,123,true)else{*outcome_setup.lock().unwrap()="authenticated observer did not start".into();exit(&handle,1);return Ok(());};
     let token=env[1].1.clone();
     let socket=UdpSocket::bind("127.0.0.1:0").unwrap();
     socket.connect(format!("127.0.0.1:{}",env[0].1)).unwrap();
-    let start=Instant::now();
-    let mut loaded_at=None;
-    let mut sent_at=None;
-    let mut clear_at=None;
-    let mut second=false;
-    let mut expiry=false;
-    let mut last=None::<FixtureSnapshot>;
-    let mut last_eval=Instant::now()-Duration::from_secs(1);
-    let dom_ready=Arc::new(AtomicBool::new(false));
-    let mut guard=Some(guard);
+
+    fn pose_body(sequence:u64,command:u64,point:[f64;2])->serde_json::Value{json!({"sequence":sequence,"command":command,"phase":"applied","display":1,"point":point,"bounds":[0.0,0.0,1280.0,1024.0],"scope":[200.0,120.0,650.0,430.0],"animate":false})}
+    let start=Instant::now();let mut loaded_at=None;
+    let mut stage=0u8;let mut sent_at=Instant::now();let mut transition_at=Instant::now();
+    let mut paint_seen=None::<Instant>;let mut stationary_checks=0u32;
+    let mut last=None::<FixtureSnapshot>;let mut last_eval=Instant::now()-Duration::from_secs(1);
+    let dom_ready=Arc::new(AtomicBool::new(false));let mut guard=Some(guard);
+    let mut last_paint:Option<(usize,Option<usize>,bool,Option<u32>,bool,usize,bool)>=None;
+    let mut maximum_root=0usize;let mut maximum_own=0usize;
+    let mut image_magick=None::<std::sync::mpsc::Receiver<(Option<usize>,Option<(usize,usize,bool)>)>>;
+    let mut image_magick_count=None::<usize>;let mut python_count=None::<(usize,usize,bool)>;
     glib::timeout_add_local(Duration::from_millis(25),move||{
-     let now=Instant::now();
-     let mut fail=None;
+     let now=Instant::now();let mut fail=None;
      if let Some(snapshot)=fixture_snapshot(&w){
       if last!=Some(snapshot){eprintln!("synthetic independent native geometry: {snapshot:?}; tao position={:?}; tao size={:?}",w.outer_position().ok(),w.inner_size().ok());last=Some(snapshot);}
       if snapshot.pointer!=before.pointer||!snapshot.empty_input||w.is_focused().unwrap_or(true){fail=Some("pointer/input/focus invariant failed");}
-      let target=if second{(596,476,48,48)}else{(496,396,48,48)};
-      if snapshot.mapped&&snapshot.rect!=target&&!(second&&snapshot.rect==(496,396,48,48))&&!snapshot.empty_bounding{fail=Some("native pending map exposed paint at wrong geometry");}
-      if let Some(at)=clear_at{
-       if !snapshot.mapped&&snapshot.empty_bounding{
-        if expiry{*outcome_setup.lock().unwrap()="two exact native positions, explicit clear and expiry hidden".into();passed_setup.store(true,Ordering::Release);guard.take();exit(&handle,0);return glib::ControlFlow::Break;}
-        eprintln!("PASS synthetic explicit clear unmapped and masked native window");
-        expiry=true;clear_at=None;second=false;dom_ready.store(false,Ordering::Release);
-        if send(&socket,&token,json!({"sequence":4,"command":3,"phase":"applied","display":1,"point":[504.0,404.0],"bounds":[0.0,0.0,1280.0,1024.0],"scope":[200.0,120.0,650.0,430.0],"animate":false})){sent_at=Some(now)}else{fail=Some("expiry pose packet send failed");}
+      let target=if stage==2||stage==3{(596,476,48,48)}else{(496,396,48,48)};
+      let stationary=paint_seen.is_some()&&(matches!(stage,1|2|4|6)||(stage==5&&now.duration_since(sent_at)<Duration::from_millis(1000)));
+      if snapshot.mapped&&snapshot.rect!=target&&!(stage==2&&paint_seen.is_none()&&snapshot.rect==(496,396,48,48))&&!snapshot.empty_bounding{fail=Some("native pending map exposed paint at wrong geometry");}
+      if stationary&&(!snapshot.mapped||snapshot.empty_bounding||snapshot.rect!=target){fail=Some("stationary authenticated pose re-masked or moved after actual paint");}
+      if fail.is_none(){
+       match stage{
+        0=>{
+         if snapshot.mapped{fail=Some("ghost mapped before authenticated fixture pose");}
+         else if loaded.load(Ordering::Acquire){
+          let at=*loaded_at.get_or_insert(now);
+          if now.duration_since(at)>Duration::from_millis(300){
+           let baseline=fixture_paint(&w,&target_window,496,396);
+           if baseline.as_ref().is_none_or(|p|p.root.matches>=20||!p.compositor||p.root.neutral<2000){fail=Some("synthetic target baseline is not independently neutral");}
+           else if send(&socket,&token,pose_body(1,1,[504.0,404.0])){sent_at=now;stage=1;eprintln!("synthetic authenticated first stationary pose sent");}
+           else{fail=Some("authenticated packet send failed");}
+          }
+         }else if now.duration_since(start)>Duration::from_secs(15){fail=Some("hidden WebView never finished loading");}
+        },
+        1|2|4|6=>{
+         if snapshot.mapped&&snapshot.rect==target&&!snapshot.empty_bounding{
+          let paint=fixture_paint(&w,&target_window,snapshot.rect.0,snapshot.rect.1);
+          let mut pixels_ready=false;
+          if let Some(paint)=paint{
+           maximum_root=maximum_root.max(paint.root.matches);maximum_own=maximum_own.max(paint.own.as_ref().map_or(0,|p|p.matches));
+           let signature=(paint.root.matches,paint.own.as_ref().map(|p|p.matches),paint.above_target,paint.opacity,dom_ready.load(Ordering::Acquire),paint.root.neutral,paint.compositor);
+           if last_paint!=Some(signature){
+            eprintln!("synthetic independent paint: stage={stage} elapsed_ms={} dom={} root={:?}/{} own={:?} above_target={} compositor={} opacity={:?} gtk_opacity={} neutral={} corners={:?}",now.saturating_duration_since(sent_at).as_millis(),dom_ready.load(Ordering::Acquire),paint.root.leading,paint.root.matches,paint.own.as_ref().map(|p|(&p.leading,p.matches)),paint.above_target,paint.compositor,paint.opacity,paint.gtk_opacity,paint.root.neutral,paint.root.corners);last_paint=Some(signature);
+           }
+           pixels_ready=paint.root.matches>=20&&paint.above_target&&paint.compositor&&paint.root.neutral>=1000&&paint.root.corners.iter().all(|rgb|rgb.iter().all(|v|v.abs_diff(240)<=2));
+           if pixels_ready{paint_seen.get_or_insert(now);stationary_checks+=1;}else if stationary{fail=Some("stationary authenticated pose lost real painted pixels");}
+           if pixels_ready&&dom_ready.load(Ordering::Acquire)&&stage==1&&image_magick.is_none(){
+            let (tx,rx)=std::sync::mpsc::channel();image_magick=Some(rx);
+            let (x,y)=(snapshot.rect.0,snapshot.rect.1);thread::spawn(move||{let py=thread::spawn(move||python_root_pixels(x,y));let mag=image_magick_pixels(x,y);let _=tx.send((mag,py.join().ok().flatten()));});
+           }
+           if let Some(rx)=image_magick.as_ref(){if let Ok((result,python))=rx.try_recv(){image_magick_count=result;python_count=python;eprintln!("synthetic original ImageMagick root crop matches={result:?}; actual Python XGetImage bounded positive=(matches,neutral,transparent_corners)={python:?}");}}
+           if stage==1{pixels_ready&=image_magick_count.is_some_and(|n|n>=20)&&python_count.is_some_and(|(m,n,c)|m>=20&&n>=1000&&c);}
+          }else if stationary{fail=Some("stationary authenticated pose could not be independently sampled");}
+          if fail.is_none()&&dom_ready.load(Ordering::Acquire)&&pixels_ready&&paint_seen.is_some_and(|at|now.duration_since(at)>=Duration::from_millis(100))&&stationary_checks>=3{
+           eprintln!("PASS synthetic stationary exact composited native pose: stage={stage} consecutive_painted_samples={stationary_checks} elapsed_after_first_paint_ms={}",paint_seen.map_or(0,|at|now.duration_since(at).as_millis()));
+           match stage{
+            1=>{if send(&socket,&token,pose_body(2,2,[604.0,484.0])){stage=2;sent_at=now;paint_seen=None;stationary_checks=0;last_paint=None;dom_ready.store(false,Ordering::Release);}else{fail=Some("second authenticated pose send failed");}},
+            2=>{if send(&socket,&token,json!({"sequence":3,"command":2,"phase":"clear"})){stage=3;transition_at=now;}else{fail=Some("clear packet send failed");}},
+            4=>{stage=5;eprintln!("synthetic expiry pose continuously observed; no clear sent");},
+            6=>{crate::runner::ghost_fixture_revoke(&state);stage=7;transition_at=now;eprintln!("synthetic consent/run revoked; observe strict mask");},
+            _=>{}
+           }
+          }else if now.duration_since(last_eval)>Duration::from_millis(100){
+           last_eval=now;let flag=dom_ready.clone();
+           let _=w.eval_with_callback("Boolean(document.documentElement.dataset.phase === 'applied' && getComputedStyle(document.querySelector('svg')).visibility === 'visible')",move|value|{if value.trim()=="true"{flag.store(true,Ordering::Release);}});
+           let _=w.eval_with_callback("JSON.stringify({phase:document.documentElement.dataset.phase,fill:getComputedStyle(document.querySelector('.ghost-shape')).fill,visibility:getComputedStyle(document.querySelector('svg')).visibility,viewport:[innerWidth,innerHeight],documentVisible:document.visibilityState})",|value|{if value.len()<512{eprintln!("synthetic frozen DOM paint metadata: {value}");}});
+          }
+         }
+         if matches!(stage,1|2|4|6)&&now.duration_since(sent_at)>Duration::from_secs(2){fail=Some("authenticated pose never reached continuously painted exact geometry");}
+        },
+        3=>{
+         if !snapshot.mapped&&snapshot.empty_bounding{
+          eprintln!("PASS synthetic explicit clear unmapped and masked within {}ms",now.duration_since(transition_at).as_millis());
+          if send(&socket,&token,pose_body(4,3,[504.0,404.0])){stage=4;sent_at=now;paint_seen=None;stationary_checks=0;last_paint=None;dom_ready.store(false,Ordering::Release);}else{fail=Some("expiry pose packet send failed");}
+         }else if now.duration_since(transition_at)>Duration::from_millis(250){fail=Some("explicit clear did not promptly unmap native window");}
+        },
+        5=>{
+         if stationary{
+          let still=fixture_paint(&w,&target_window,snapshot.rect.0,snapshot.rect.1).is_some_and(|paint|paint.root.matches>=20&&paint.above_target&&paint.compositor&&paint.root.neutral>=1000&&paint.root.corners.iter().all(|rgb|rgb.iter().all(|v|v.abs_diff(240)<=2)));
+          if !still{fail=Some("stationary expiry pose lost actual painted pixels early");}else{stationary_checks+=1;}
+         }
+         if !snapshot.mapped&&snapshot.empty_bounding{
+          let elapsed=now.duration_since(sent_at);
+          if elapsed<Duration::from_millis(1000)||elapsed>Duration::from_millis(1300){fail=Some("native original expiry not within verified lifetime");}
+          else{
+           eprintln!("PASS synthetic original expiry masked and unmapped at {}ms with {} painted stationary samples",elapsed.as_millis(),stationary_checks);
+           if send(&socket,&token,pose_body(5,4,[504.0,404.0])){stage=6;sent_at=now;paint_seen=None;stationary_checks=0;last_paint=None;dom_ready.store(false,Ordering::Release);}else{fail=Some("revocation pose packet send failed");}
+          }
+         }else if now.duration_since(sent_at)>Duration::from_millis(1300){fail=Some("native original expiry did not promptly unmap");}
+        },
+        7=>{
+         if !snapshot.mapped&&snapshot.empty_bounding{
+          eprintln!("PASS synthetic revoked run hidden within {}ms",now.duration_since(transition_at).as_millis());
+          if send(&socket,&token,pose_body(6,5,[604.0,484.0])){stage=8;transition_at=now;}else{fail=Some("revoked test packet send failed");}
+         }else if now.duration_since(transition_at)>Duration::from_millis(250){fail=Some("revoked consent/run did not promptly unmap");}
+        },
+        8=>{
+         if snapshot.mapped||!snapshot.empty_bounding{fail=Some("authenticated packet painted after run revocation");}
+         else if now.duration_since(transition_at)>=Duration::from_millis(200){
+          eprintln!("PASS synthetic valid packet after revoke cannot restore ghost");*outcome_setup.lock().unwrap()="stationary composited pixels, new pose, clear, original expiry and revoke passed".into();passed_setup.store(true,Ordering::Release);guard.take();exit(&handle,0);return glib::ControlFlow::Break;
+         }
+        },
+        _=>fail=Some("invalid fixture state")
        }
-       if now.duration_since(at)>Duration::from_secs(2){fail=Some("clear did not unmap native window");}
-      }else if sent_at.is_some(){
-       if snapshot.mapped&&snapshot.rect==target&&!snapshot.empty_bounding{
-        if dom_ready.load(Ordering::Acquire){
-         eprintln!("PASS synthetic exact native mapped geometry, independent empty input shape, unchanged pointer/focus and WebView phase");
-         if expiry{clear_at=Some(now);eprintln!("synthetic expiry pose visible, no clear packet sent");}
-         else if !second{
-          second=true;dom_ready.store(false,Ordering::Release);
-          if send(&socket,&token,json!({"sequence":2,"command":2,"phase":"applied","display":1,"point":[604.0,484.0],"bounds":[0.0,0.0,1280.0,1024.0],"scope":[200.0,120.0,650.0,430.0],"animate":false})){sent_at=Some(now)}else{fail=Some("second authenticated packet send failed");}
-         }else if send(&socket,&token,json!({"sequence":3,"command":2,"phase":"clear"})){clear_at=Some(now)}else{fail=Some("clear packet send failed");}
-        }else if now.duration_since(last_eval)>Duration::from_millis(100){
-         last_eval=now;let flag=dom_ready.clone();
-         let _=w.eval_with_callback("Boolean(document.documentElement.dataset.phase === 'applied' && getComputedStyle(document.querySelector('svg')).visibility === 'visible')",move|value|{if value.trim()=="true"{flag.store(true,Ordering::Release);}});
-        }
-       }
-       if clear_at.is_none()&&sent_at.is_some_and(|at|now.duration_since(at)>Duration::from_secs(2)){fail=Some("authenticated pose never reached mapped exact geometry and visible DOM phase");}
-      }else{
-       if snapshot.mapped{fail=Some("ghost mapped before authenticated fixture pose");}
-       if loaded.load(Ordering::Acquire){
-        let at=*loaded_at.get_or_insert(now);
-        if now.duration_since(at)>Duration::from_millis(300){
-         let body=json!({"sequence":1,"command":1,"phase":"applied","display":1,"point":[504.0,404.0],"bounds":[0.0,0.0,1280.0,1024.0],"scope":[200.0,120.0,650.0,430.0],"animate":false});
-         if send(&socket,&token,body){sent_at=Some(now);eprintln!("synthetic authenticated pose sent; expect root X11 rect (496,396,48,48)");}else{fail=Some("authenticated packet send failed");}
-        }
-       }else if now.duration_since(start)>Duration::from_secs(15){fail=Some("hidden WebView never finished loading");}
       }
      }else if now.duration_since(start)>Duration::from_secs(15){fail=Some("native snapshot unavailable");}
-     if let Some(reason)=fail{*outcome_setup.lock().unwrap()=reason.into();eprintln!("synthetic focused failure: {reason}; authenticated receipts={}; native render stage={}",FIXTURE_RECEIPTS.load(Ordering::Acquire),FIXTURE_RENDER_STAGE.load(Ordering::Acquire));guard.take();exit(&handle,1);return glib::ControlFlow::Break;}
+     if let Some(reason)=fail{*outcome_setup.lock().unwrap()=reason.into();eprintln!("synthetic focused failure: {reason}; stage={stage}; authenticated receipts={}; native render stage={}; maximum_root_pixels={maximum_root}; maximum_own_pixels={maximum_own}",FIXTURE_RECEIPTS.load(Ordering::Acquire),FIXTURE_RENDER_STAGE.load(Ordering::Acquire));guard.take();exit(&handle,1);return glib::ControlFlow::Break;}
      glib::ControlFlow::Continue
     });
     Ok(())

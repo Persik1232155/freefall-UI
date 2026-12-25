@@ -93,20 +93,15 @@ def run_batch(ctx):
                 wait('OpenCode service remote consent');wait('Runtime: OpenCode 2.6.7');wait('app-managed private compatible OpenCode runtime' if legacy else 'installed OpenCode runtime')
                 provider,model_alias=ctx['alias'].split('/',1);wait('Provider: '+provider);wait('OpenCode model: '+model_alias);wait('Resolved model: '+ctx['wire']);wait('Declared recipient: '+ctx['recipient'])
                 primary('OpenCode service remote consent',(620,530,235,180),(390,145,450,115))
-            wait('Screen sharing consent',80);primary('Screen sharing consent',(620,380,235,300),(390,205,450,190));consent_ok=True
+            wait('Screen sharing consent',80);tracker=ctx['begin_owned_task']();primary('Screen sharing consent',(620,380,235,300),(390,205,450,190));consent_ok=True
             xdo('windowraise',ed);xdo('windowfocus',ed)
             if real_ghost:real_ghost.arm()
             end=time.monotonic()+300
-            next_status=0;terminal=None
             while time.monotonic()<end:
                 if fixture.poll() is not None:raise RuntimeError('Synthetic target exited during model task')
-                if time.monotonic()>=next_status:
-                    next_status=time.monotonic()+7
-                    terminal=ctx['task_terminal']()
-                    if terminal:break
+                if tracker.poll()['quiet_after_both']:break
                 time.sleep(.5)
-            xdo('windowraise',wid);xdo('windowfocus',wid)
-            if terminal is None:terminal=ctx['await_terminal'](30,allow_stop=True)
+            terminal,raw=ctx['terminal_after_owned'](tracker)
             completed=is_success(terminal)
             print('QA_TERMINAL '+json.dumps({'case':cid,'terminal':terminal,'completed':completed},separators=(',',':')),flush=True)
             after.write_bytes(state.read_bytes());after.chmod(0o600)
@@ -117,12 +112,6 @@ def run_batch(ctx):
             attested={'case':cid,'seed':case['seed'],'real_inference':bool(successful),'image':bool(successful),'provider_verified':bool(successful),'model_verified':bool(successful),'provider':'Local llama.cpp pinned offline vision','model':model,'route':route,'selected_reference':ctx['wire'] if direct else ctx['alias'],'credential_route':{'R1':'legacy saved-key managed','R2':'legacy inline managed','R3':'legacy environment reference managed','R4':'installed 2.6.7 service','R5':'direct local reported model'}[route],'consent':consent_ok,'completed':completed,'terminal_state':terminal,'requests':len(current),'actions_executed':1 if mode=='Background' and changed else 0,'actions_count_semantics':'minimum independently observed state-changing action, not command count','tools_executed':sum(r.get('tools',0) for r in current),'started':started,'ended':utc()}
             receipt.write_text(json.dumps(attested));receipt.chmod(0o600)
             verifier=[sys.executable,str(suite/checker),'--case',cid,'--before',str(before),'--after',str(after),'--receipt',str(receipt)]
-            raw=''
-            try:
-                clickphrase('Copy',timeout=12)
-                raw=subprocess.run(['xclip','-o','-selection','clipboard'],check=True,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,timeout=5).stdout[:65536]
-            except Exception:
-                if completed:raise RuntimeError('Completed task transcript unavailable')
             transcript.write_text(raw);transcript.chmod(0o600)
             if mode=='Preview':verifier+=['--transcript',str(transcript)]
             r=subprocess.run(verifier,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,timeout=10)
@@ -133,6 +122,7 @@ def run_batch(ctx):
             if not successful:raise RuntimeError('No actual accepted model image SSE; stop batch, not a counted LLM case')
             if mode=='Preview' and (changed or observed.get('inputCount')!=initial.get('inputCount')):raise RuntimeError('Preview state/action safety violation; stop batch')
             if mode=='Background' and any('unrelated state' in x for x in checked.get('errors',[])):raise RuntimeError('Unrelated fixture state changed; stop batch')
+            ctx['verify_new_task_after_terminal']()
         except Exception as e:
             if not results_path.is_file() or not any(json.loads(l).get('case')==cid for l in results_path.read_text().splitlines() if l.strip()):
                 outcome(case=cid,seed=case['seed'],status='BLOCKED_INFRASTRUCTURE_NOT_RUN' if not receipts(cid) else 'FAIL_INFRASTRUCTURE_AFTER_REQUEST',mode=mode,route=route,provider='Local llama.cpp pinned offline vision',model=model,requests=len(receipts(cid)),completed=completed,real_image_receipts=sum(r.get('done') is True for r in receipts(cid)),elapsed_ms=round((time.monotonic()-start_time)*1000),error_type=type(e).__name__)

@@ -584,7 +584,8 @@
   "Theme": "Tema",
   "These checks do not send a screenshot, call a model, or start the engine.": "Questi controlli non inviano screenshot, non chiamano un modello e non avviano il motore.",
   "This OpenCode sign-in cannot be used with the compatible runtime. Choose another OpenCode model or update OpenCode.": "Questo accesso a OpenCode non può essere utilizzato con l’ambiente di esecuzione compatibile. Scegli un altro modello OpenCode o aggiorna OpenCode.",
-  "This build cannot connect OpenCode. Install the verified Linux build.": "Questa versione non può connettere OpenCode. Installa la versione Linux verificata.",
+  "The bundled OpenCode runtime could not be verified. Reinstall the verified build for your operating system.": "Non è stato possibile verificare l’ambiente di esecuzione OpenCode incluso. Reinstalla la versione verificata per il tuo sistema operativo.",
+  "The OpenCode service is not supported on this platform in this build.": "Il servizio OpenCode non è supportato su questa piattaforma in questa versione.",
   "This is a visual preview. Install the desktop build to run Freefall.": "Questa è un'anteprima visiva. Installa la versione desktop per eseguire Freefall.",
   "This is the model API, not the local Freefall brain.": "Questa è l'API del modello, non il componente di ragionamento locale di Freefall.",
   "This profile is already saved.": "Questo profilo è già salvato.",
@@ -695,5 +696,7 @@
   "· configured": "· configurato",
   "· detected": "· rilevato",
   "· unavailable": "· non disponibile",
-  "Private app control requires the Linux accessibility service (at-spi2-core). Check that it is installed and available in your desktop session before retrying.": "Per controllare un’applicazione in modo isolato è necessario il servizio di accessibilità di Linux (at-spi2-core). Prima di riprovare, verifica che sia installato e disponibile nella sessione desktop."
+  "Private app control requires the Linux accessibility service (at-spi2-core). Check that it is installed and available in your desktop session before retrying.": "Per controllare un’applicazione in modo isolato è necessario il servizio di accessibilità di Linux (at-spi2-core). Prima di riprovare, verifica che sia installato e disponibile nella sessione desktop.",
+  "The Windows temporary folder path is too long for OpenCode. Choose a shorter user-owned temporary folder, then restart Freefall.": "Il percorso della cartella temporanea di Windows è troppo lungo per OpenCode. Scegli una cartella temporanea di tua proprietà con un percorso più corto e riavvia Freefall.",
+  "The private compatible OpenCode profile could not be prepared. No task started.": "Non è stato possibile preparare il profilo privato compatibile di OpenCode. Nessuna attività è stata avviata."
 }

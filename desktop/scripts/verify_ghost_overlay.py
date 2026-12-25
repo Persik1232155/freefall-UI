@@ -62,6 +62,66 @@ def painted_windows():
 def matching_pixels(raw):
     return sum(any(max(abs(a-b) for a,b in zip(raw[i:i+3],color))<=8 for color in PALETTE) for i in range(0,len(raw),3))
 
+class XImagePrefix(C.Structure):
+    _fields_=[('width',C.c_int),('height',C.c_int),('xoffset',C.c_int),('format',C.c_int),('data',C.c_void_p),('byte_order',C.c_int),('bitmap_unit',C.c_int),('bitmap_bit_order',C.c_int),('bitmap_pad',C.c_int),('depth',C.c_int),('bytes_per_line',C.c_int),('bits_per_pixel',C.c_int),('red_mask',C.c_ulong),('green_mask',C.c_ulong),('blue_mask',C.c_ulong)]
+
+def decode_root_image(meta,data,w,h):
+    if (meta.width,meta.height,meta.format,meta.xoffset)!=(w,h,2,0) or not meta.data or meta.byte_order not in (0,1) or meta.bits_per_pixel not in (16,24,32) or not meta.red_mask or not meta.green_mask or not meta.blue_mask:raise AssertionError('Native cursor not actually painted')
+    step=meta.bits_per_pixel//8;stride=meta.bytes_per_line
+    assert w*step<=stride<=w*step+16
+    if len(data)!=stride*h:raise AssertionError('Native cursor not actually painted')
+    masks=(meta.red_mask,meta.green_mask,meta.blue_mask)
+    shifts=tuple((m&-m).bit_length()-1 for m in masks)
+    maxima=tuple(m>>shift for m,shift in zip(masks,shifts))
+    assert all(m>0 and (m&(m+1))==0 for m in maxima)
+    order='little' if meta.byte_order==0 else 'big'
+    raw=bytearray()
+    for row in range(h):
+        for col in range(w):
+            off=row*stride+col*step
+            value=int.from_bytes(data[off:off+step],order)
+            raw.extend(((value&m)>>shift)*255//maximum for m,shift,maximum in zip(masks,shifts,maxima))
+    return bytes(raw)
+
+def root_rgb(rect):
+    x,y,w,h=rect
+    assert (w,h)==(48,48) and x>=0 and y>=0
+    lib=C.CDLL('libX11.so.6')
+    lib.XOpenDisplay.argtypes=[C.c_char_p];lib.XOpenDisplay.restype=C.c_void_p
+    lib.XDefaultRootWindow.argtypes=[C.c_void_p];lib.XDefaultRootWindow.restype=C.c_ulong
+    lib.XGetImage.argtypes=[C.c_void_p,C.c_ulong,C.c_int,C.c_int,C.c_uint,C.c_uint,C.c_ulong,C.c_int];lib.XGetImage.restype=C.POINTER(XImagePrefix)
+    lib.XDestroyImage.argtypes=[C.POINTER(XImagePrefix)];lib.XDestroyImage.restype=C.c_int
+    lib.XCloseDisplay.argtypes=[C.c_void_p]
+    display=lib.XOpenDisplay(None);assert display
+    image=None
+    try:
+        root=lib.XDefaultRootWindow(display)
+        image=lib.XGetImage(display,root,x,y,w,h,C.c_ulong(-1).value,2)
+        if not image:raise AssertionError('Native cursor not actually painted')
+        meta=image.contents
+        if not meta.data or meta.bytes_per_line<=0 or meta.bytes_per_line>48*4+16:raise AssertionError('Native cursor not actually painted')
+        return decode_root_image(meta,C.string_at(meta.data,meta.bytes_per_line*h),w,h)
+    finally:
+        if image:lib.XDestroyImage(image)
+        lib.XCloseDisplay(display)
+
+def wait_native_paint(wid,rect,reason='Native cursor not actually painted'):
+    start=time.monotonic();deadline=start+.75;attempts=0;maximum=0
+    while time.monotonic()<deadline:
+        if painted_windows()!=[wid] or geometry(wid)!=rect:break
+        raw=root_rgb(rect);attempts+=1;count=matching_pixels(raw);maximum=max(maximum,count)
+        if count>=20 and len(raw)==48*48*3 and painted_windows()==[wid] and geometry(wid)==rect:
+            at=time.time_ns()//1_000_000
+            print('Ghost diagnostic: positive independent native XGetImage pixels='+str(count)+' attempts='+str(attempts)+' paint_wait_ms='+str(round((time.monotonic()-start)*1000)),flush=True)
+            return raw,at
+        time.sleep(.02)
+    print('Ghost diagnostic: original visible pose expired or paint deadline; samples='+str(attempts)+' max_matching_pixels='+str(maximum),flush=True)
+    raise AssertionError(reason)
+
+def save_native_crop(path,raw):
+    assert len(raw)==48*48*3
+    subprocess.run(['convert','-size','48x48','-depth','8','rgb:-',str(path)],input=raw,stderr=subprocess.DEVNULL,check=True,timeout=2)
+
 def read_state(path):return json.loads(path.read_text())
 
 class GhostProof:
@@ -141,29 +201,35 @@ class GhostProof:
                     self.mark('first-input-region-query')
                     assert input_shape_empty(wid),'Ghost native X11 input region is not empty'
                     self.mark('first-native-painted-pixels')
-                    self.visible=time.time_ns()//1_000_000
-                    shot=self.root/'proof'/'native-ghost-visible.png';subprocess.run(['import','-window','root',str(shot)],stderr=subprocess.DEVNULL,check=True,timeout=2)
-                    raw=subprocess.check_output(['convert',str(shot),'-crop',f'{w}x{h}+{x}+{y}','+repage','-depth','8','rgb:-'],stderr=subprocess.DEVNULL,timeout=2)
+                    raw,self.visible=wait_native_paint(wid,(x,y,w,h))
+                    assert pointer()==self.baseline_pointer,'Original scoped AX action moved physical system pointer'
+                    assert proc('xdotool','getwindowfocus')==self.baseline_focus,'Ghost stole native focus'
+                    assert input_shape_empty(wid),'Ghost native X11 input region is not empty'
                     print('Ghost diagnostic: first native matching pixels='+str(matching_pixels(raw))+' byte_count='+str(len(raw)),flush=True)
                     assert len(raw)==w*h*3 and matching_pixels(raw)>=20,'Native cursor not actually painted'
                     self.mark('concurrent-private-capture-exclusion')
                     # Wait for an independently captured target-only frame wholly inside verified visibility.
                     cend=time.monotonic()+.35
                     while time.monotonic()<cend:
-                        if painted_windows()!=[wid]:raise AssertionError('Ghost disappeared before capture exclusion proof')
+                        if painted_windows()!=[wid] or geometry(wid)!=(x,y,w,h):raise AssertionError('Ghost disappeared before capture exclusion proof')
                         now=time.time_ns()//1_000_000
                         samples=[s for s in self.samples() if s['begin']>=self.visible and s['end']<=now]
                         if samples:
                             print('Ghost diagnostic: simultaneous private samples='+str(len(samples))+' matching_pixels='+str(sum(v['matches'] for v in samples)),flush=True)
                             assert all(s['matches']==0 for s in samples),'Ghost appeared in exact original private capture backend output'
+                            assert matching_pixels(root_rgb((x,y,w,h)))>=20,'Ghost disappeared before capture exclusion proof'
                             break
                         time.sleep(.015)
                     else:raise AssertionError('Did not obtain target-only frame while ghost was visible')
                     self.mark('explicit-physical-click-through')
                     # Explicit physical fixture click only: point lies within painted body and button.
                     click=(tip[0]+5,tip[1]+5);assert bx<=click[0]<bx+bw and by<=click[1]<by+bh
-                    assert painted_windows()==[wid],'Ghost disappeared before click-through'
+                    assert painted_windows()==[wid] and geometry(wid)==(x,y,w,h),'Ghost disappeared before click-through'
+                    click_raw=root_rgb((x,y,w,h));click_index=((click[1]-y)*w+click[0]-x)*3
+                    assert matching_pixels(click_raw)>=20 and matching_pixels(click_raw[click_index:click_index+3])==1,'Ghost disappeared before click-through'
+                    assert input_shape_empty(wid),'Ghost native X11 input region is not empty'
                     subprocess.run(['xdotool','mousemove',str(click[0]),str(click[1]),'click','1'],check=True,timeout=2)
+                    assert painted_windows()==[wid] and geometry(wid)==(x,y,w,h) and matching_pixels(root_rgb((x,y,w,h)))>=20,'Ghost disappeared before click-through'
                     until=time.monotonic()+1.2
                     while time.monotonic()<until:
                         if read_state(self.state)['count']==2:break
@@ -171,6 +237,7 @@ class GhostProof:
                     else:raise AssertionError('Explicit physical click through visible ghost did not reach independent fixture')
                     subprocess.run(['xdotool','mousemove',str(self.baseline_pointer[0]),str(self.baseline_pointer[1])],check=True,timeout=2)
                     assert pointer()==self.baseline_pointer
+                    save_native_crop(self.root/'proof'/'native-ghost-visible.png',raw)
                     print('PASS native ghost: real AX action hotspot within 3px; 48px exact window; pointer unchanged; no focus steal; X11 input shape empty; visible cursor pixels; original independent private capture excludes cursor; explicit physical click increments fixture once',flush=True)
                     self.clicked.set();self.mark('await-second-native-window-and-text')
                     second_end=time.monotonic()+35
@@ -185,10 +252,12 @@ class GhostProof:
                                 print('Ghost diagnostic: second own geometry='+repr((gx,gy,gw,gh))+' hotspot='+repr((gx+8,gy+8)),flush=True)
                                 assert input_shape_empty(current[0]),'Second ghost input region not empty'
                                 assert (gx,gy)!=(x,y),'Ghost did not reach independent second widget location'
-                                second=self.root/'proof'/'native-ghost-second.png'
-                                subprocess.run(['import','-window','root',str(second)],stderr=subprocess.DEVNULL,check=True,timeout=2)
-                                raw=subprocess.check_output(['convert',str(second),'-crop',f'{gw}x{gh}+{gx}+{gy}','+repage','-depth','8','rgb:-'],stderr=subprocess.DEVNULL,timeout=2)
                                 self.mark('second-native-painted-pixels')
+                                raw,_=wait_native_paint(current[0],(gx,gy,gw,gh),'Second cursor not actually painted')
+                                assert pointer()==self.baseline_pointer,'Second scoped AX action moved physical system pointer'
+                                assert proc('xdotool','getwindowfocus')==self.baseline_focus,'Ghost stole native focus'
+                                assert input_shape_empty(current[0]),'Second ghost input region not empty'
+                                save_native_crop(self.root/'proof'/'native-ghost-second.png',raw)
                                 print('Ghost diagnostic: second native matching pixels='+str(matching_pixels(raw))+' byte_count='+str(len(raw)),flush=True)
                                 assert len(raw)==gw*gh*3 and matching_pixels(raw)>=20,'Second cursor not actually painted'
                                 print('PASS native ghost second genuine state: exact independent entry hotspot, distinct real position, unchanged pointer, transparent input',flush=True)

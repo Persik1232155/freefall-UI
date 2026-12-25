@@ -1030,3 +1030,6 @@ pub(crate) fn ghost_fixture_state(id:u64)->RunnerState{
     state.0.lock().unwrap().active=Some(Active{id,phase:"running",stop:false,awaiting_consent:false,remote_challenge:None,remote_consent:RemoteConsent::default(),writer:None,brain_port:None,brain_connection:"reachable"});
     state
 }
+
+#[cfg(all(test,target_os="linux"))]
+pub(crate) fn ghost_fixture_revoke(state:&RunnerState){if let Some(active)=state.0.lock().unwrap().active.as_mut(){active.stop=true;active.phase="stopping";}}

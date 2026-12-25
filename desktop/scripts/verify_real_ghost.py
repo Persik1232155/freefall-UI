@@ -1,5 +1,5 @@
 import json,pathlib,subprocess,threading,time
-from verify_ghost_overlay import windows,painted_windows,geometry,pointer,proc,input_shape_empty,matching_pixels
+from verify_ghost_overlay import windows,painted_windows,geometry,pointer,proc,input_shape_empty,matching_pixels,wait_native_paint,save_native_crop
 
 class RealGhostEvidence:
     def __init__(self,root,state,label,rect):
@@ -23,8 +23,11 @@ class RealGhostEvidence:
                         assert pointer()==self.baseline_pointer,'Actual model-triggered scoped semantic action moved physical pointer'
                         assert proc('xdotool','getwindowfocus')==self.baseline_focus,'Actual ghost stole focus'
                         assert input_shape_empty(wid),'Actual ghost input shape not empty'
-                        shot=self.root/'actual-model-ghost.png';subprocess.run(['import','-window','root',str(shot)],stderr=subprocess.DEVNULL,check=True,timeout=2)
-                        raw=subprocess.check_output(['convert',str(shot),'-crop',f'{w}x{h}+{x}+{y}','+repage','-depth','8','rgb:-'],stderr=subprocess.DEVNULL,timeout=2)
+                        raw,_=wait_native_paint(wid,(x,y,w,h),'Actual model ghost not visibly painted')
+                        assert pointer()==self.baseline_pointer,'Actual model-triggered scoped semantic action moved physical pointer'
+                        assert proc('xdotool','getwindowfocus')==self.baseline_focus,'Actual ghost stole focus'
+                        assert input_shape_empty(wid),'Actual ghost input shape not empty'
+                        save_native_crop(self.root/'actual-model-ghost.png',raw)
                         assert len(raw)==w*h*3 and matching_pixels(raw)>=20,'Actual model ghost not visibly painted'
                         self.observed={'hotspot':tip,'widget_center':center,'width':w,'height':h,'physical_pointer_unchanged':True,'focus_unchanged':True,'input_shape_empty':True,'actual_painted_pixels':True}
                         return

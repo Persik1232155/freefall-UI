@@ -1,6 +1,9 @@
 import os,sys,pathlib,subprocess,time,socket,urllib.request,json,base64,secrets,threading,http.server,re
 from urllib.parse import quote
 from verify_task_terminal import classify_terminal,is_success
+from verify_owned_task import OwnedTask,explicit_core_failure
+from verify_native_accessibility import actual_controls,descendants
+from verify_direct_ui import DirectUI
 
 root=pathlib.Path(os.environ['FREEFALL_VERIFY_ROOT'])
 home=pathlib.Path(os.environ['HOME'])
@@ -309,8 +312,102 @@ def a11y_find(phrase,include_offscreen=False):
         r=subprocess.run([sys.executable,'-c',A11Y_CODE,label]+(['offscreen'] if include_offscreen else []),stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,timeout=4)
         return json.loads(r.stdout) if r.returncode==0 else []
     except Exception:return []
+def owned_window_pid():
+    pid=int(xdo('getwindowpid',wid).strip())
+    if pid not in descendants(app.pid):raise RuntimeError('Actual native window process not owned by synthetic fixture')
+    return pid
+def owned_control_query(labels):
+    pid=owned_window_pid()
+    try:evidence=actual_controls(pid,labels)
+    except Exception as e:
+        print('Actual isolated accessibility query unavailable: '+type(e).__name__,flush=True);return []
+    if evidence['owned_access_roots']<1:return []
+    return [{**h,'name_exact':True,'owned_exact':True} for h in evidence['hits']]
 def task_terminal():
-    return classify_terminal(lambda label:a11y_find(label,include_offscreen=True))
+    labels=['Export','Task output','Ended','Error','Session finished.','Stopped.']
+    hits=owned_control_query(labels)
+    return classify_terminal(lambda label:[h for h in hits if h['label']==label],owned_webkit=True)
+def owned_click(label,timeout=10):
+    deadline=time.monotonic()+timeout
+    while time.monotonic()<deadline:
+        hits=[]
+        for h in owned_control_query([label]):
+            if not h['enabled'] or not h['showing'] or len(h['rect'])!=4:continue
+            if h.get('role') not in ('push button','button') and 'Action' not in h.get('interfaces',[]):continue
+            x,y,w,k=h['rect']
+            if w>0 and k>0 and 0<=x+w//2<1240 and 0<=y+k//2<810:hits.append((x+w//2,y+k//2))
+        if len(set(hits))==1:click(*hits[0]);return
+        time.sleep(.25)
+    raise RuntimeError('Exact owned accessible control unavailable: '+label)
+def begin_owned_task():
+    tracker=OwnedTask(owned_window_pid());end=time.monotonic()+18
+    while time.monotonic()<end:
+        state=tracker.poll()
+        if state['observed_both'] and state['live_brain'] and state['live_client']:
+            print('Actual owned original brain/client processes independently attested before screen-sharing approval',flush=True)
+            return tracker
+        time.sleep(.3)
+    raise RuntimeError('Actual owned original brain and client lifetimes not independently attested')
+def fresh_clipboard_from(label):
+    sentinel='freefall-synthetic-clipboard-'+secrets.token_hex(12)
+    subprocess.run(['xclip','-i','-selection','clipboard'],input=sentinel,text=True,check=True,timeout=5)
+    def read():return subprocess.run(['xclip','-o','-selection','clipboard'],check=True,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,timeout=5).stdout
+    assert read()==sentinel,'Fresh synthetic clipboard sentinel not established'
+    try:owned_click(label)
+    except RuntimeError:clickphrase(label,timeout=6)
+    deadline=time.monotonic()+5
+    while time.monotonic()<deadline:
+        raw=read()
+        if raw and raw!=sentinel:return raw[:65536]
+        time.sleep(.15)
+    raise RuntimeError('Actual copied current transcript/report unavailable or stale')
+def terminal_after_owned(tracker,timeout=35):
+    deadline=time.monotonic()+timeout
+    while time.monotonic()<deadline:
+        state=tracker.poll()
+        if state['quiet_after_both']:break
+        time.sleep(.3)
+    else:raise RuntimeError('Actual owned original task processes did not reach sustained quiet')
+    print('Actual original brain and client exited; both exact identities gone for >=3s',flush=True)
+    xdo('windowraise',wid);xdo('windowfocus',wid)
+    status=task_terminal()
+    if not status:
+        f=screen('terminal-after-owned-exit')
+        if phrase_visible('Task output',f) and phrase_visible('Export',f) and phrase_visible('Ended',f) and phrase_visible('Session finished',f):status='finished'
+    raw=fresh_clipboard_from('Copy')
+    if explicit_core_failure(raw):status='error'
+    # Native runner clears active only after child exit/reap. Also obtain
+    # positive actual UI idle state before proceeding; never infer from absence.
+    try:
+        try:owned_click('Diagnostics')
+        except RuntimeError:clickphrase('Diagnostics',timeout=6)
+        wait('System check',15)
+        report=fresh_clipboard_from('Copy report')
+        if re.findall(r'^Task active:\s*(yes|no)\s*$',report,re.M)!=['no']:raise RuntimeError('Actual native UI report did not attest task inactive')
+        try:owned_click('Assistant')
+        except RuntimeError:clickphrase('Assistant',timeout=6)
+        print('Actual fresh native diagnostic report independently attested Task active: no',flush=True)
+    except Exception:
+        # Exact inactive transcript controls plus exact owned core exit can
+        # attest idle without relying on navigation to the diagnostic panel.
+        if not task_terminal():raise RuntimeError('Actual UI inactive state not independently attested')
+    print('Actual scoped terminal evidence state='+str(status or 'inactive_unknown')+'; fresh current transcript copied; owned core quiet',flush=True)
+    return status or 'inactive_unknown',raw
+def verify_new_task_after_terminal():
+    xdo('windowraise',wid);xdo('windowfocus',wid);xdo('key','--clearmodifiers','ctrl+n')
+    deadline=time.monotonic()+15
+    labels=['What can I help you with?','Describe a task. Choose how Freefall should help on your desktop.']
+    while time.monotonic()<deadline:
+        hits=owned_control_query(labels)
+        if any(h['showing'] for h in hits):
+            print('Actual Ctrl+N accepted after terminal task; exact fresh empty task heading observed',flush=True)
+            return
+        f=screen('fresh-task-after-terminal')
+        if any(phrase_visible(label,f) for label in labels):
+            print('Actual Ctrl+N accepted after terminal task; visible fresh task heading observed',flush=True)
+            return
+        time.sleep(.35)
+    raise RuntimeError('Actual new task surface after Ctrl+N not independently attested')
 def await_terminal(timeout=30,allow_stop=False):
     end=time.monotonic()+timeout
     while time.monotonic()<end:
@@ -349,21 +446,6 @@ def await_terminal(timeout=30,allow_stop=False):
             return status or 'inactive_unknown'
     except Exception:pass
     raise RuntimeError('No independently attested terminal transcript state')
-def keyboard_control(names,roles,timeout=20):
-    end=time.monotonic()+timeout
-    def exact():
-        return [h for name in names for h in a11y_find(name,include_offscreen=True) if h['name_exact'] and h['role'] in roles and h['enabled']]
-    while time.monotonic()<end:
-        hits=exact()
-        if any(h['focused'] for h in hits):return
-        visible=[h for name in names for h in a11y_find(name) if h['name_exact'] and h['role'] in roles and h['enabled'] and h['showing']]
-        if len(visible)==1:
-            h=visible[0];click(h['x'],h['y'])
-            if any(h['focused'] for h in exact()):return
-        xdo('key','--clearmodifiers','Tab');time.sleep(.12)
-        if any(h['focused'] for h in exact()):return
-    print('Synthetic direct control diagnostics: label='+names[0]+'; exact states='+json.dumps([{'role':h['role'],'focused':h['focused'],'showing':h['showing'],'enabled':h['enabled']} for h in exact()]),flush=True)
-    raise RuntimeError('Could not independently focus exact direct setup control: '+names[0])
 def crop_ocr(f,box,psm='6',tsv=False):
     x,y,w,h=box;p=proof/'ocr-crop.png';scale=4
     cmd('convert',str(f),'-crop',f'{w}x{h}+{x}+{y}','+repage','-resize',f'{scale*100}%','-colorspace','gray','-contrast-stretch','1%x1%',str(p),stderr=subprocess.DEVNULL)
@@ -491,11 +573,9 @@ def private_accessibility_ready():
         except GLib.Error:time.sleep(.4)
     else:raise RuntimeError('Actual private-mode accessibility registry unavailable')
     print('Actual isolated private-mode AT-SPI bus and Registry reachable',flush=True)
-def exact_synthetic_error():
+def exact_synthetic_error(captured=None):
     try:
-        # A visible Copy control on the failed task output is the only clipboard action.
-        clickphrase('Copy',timeout=6)
-        raw=subprocess.run(['xclip','-o','-selection','clipboard'],check=True,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,timeout=4).stdout
+        raw=captured if captured is not None else fresh_clipboard_from('Copy')
         raw=raw.replace(key,'[redacted]') if key else raw
         raw=re.sub(r'(?i)bearer\s+\S+|https?://\S+|ws://\S+|(?:[A-Za-z0-9_=-]{32,})','[redacted]',raw)
         raw=re.sub(r'/(?:[^\s]+/)+[^\s]*','[synthetic path]',raw)
@@ -533,18 +613,18 @@ try:
     if geometry(wid)!=(0,0,1240,810):raise RuntimeError('Main actual window does not match fixed click geometry')
     wait_home();screen('actual-home')
     if direct:
-        clickphrase('Models & providers');wait('Direct providers')
-        keyboard_control(('OpenAI compatible',),{'push button','button'});xdo('key','Return');wait('OpenAI compatible')
-        def fill(names,value):
-            keyboard_control(names,{'entry','text','password text','editbar'})
-            xdo('key','--clearmodifiers','ctrl+a');xdo('type','--clearmodifiers',value)
-        fill(('Model ID',),wire);fill(('API endpoint',),endpoint);fill(('API key','API key (optional)','Paste your API key'),key)
-        keyboard_control(('Save & select',),{'push button','button'});xdo('key','Return')
-        for _ in range(12):
-            if any(h.get('name_exact') for h in a11y_find('Selected',include_offscreen=True)) and not any(h.get('name_exact') for h in a11y_find('Not selected',include_offscreen=True)):break
-            time.sleep(.5)
-        else:raise RuntimeError('Actual direct provider selection status not attested')
-        clickphrase('Assistant');wait_home()
+        direct_ui=DirectUI(proof,owned_window_pid())
+        direct_ui.direct_setup(wire,endpoint,key)
+        for _ in range(40):
+            paths=list((home/'config').rglob('provider-settings.json'))
+            if len(paths)==1:break
+            time.sleep(.25)
+        else:raise RuntimeError('Actual native direct provider configuration save was not observed')
+        persisted=json.loads(paths[0].read_text())
+        assert persisted=={'provider':'openai-compatible','model':wire,'baseUrl':endpoint,'openCodeSync':False},'Actual native persisted direct provider/model/recipient mismatch'
+        assert key not in paths[0].read_text() and paths[0].stat().st_mode&0o077==0
+        print('Actual native persisted direct provider exact model/recipient and nonpersisted key verified',flush=True)
+        direct_ui.click(*direct_ui.actual_hit('Assistant',(0,90,244,695),12));wait_home()
         print('Actual AppImage direct model selected from authenticated local provider report; no OpenCode route',flush=True)
     else:
         click(93,396)
@@ -564,7 +644,7 @@ try:
         print('Actual AppImage exact OpenCode reported alias selected; route='+route+'; installed='+expected_cli,flush=True)
     if qa:
         from verify_qa_batch import run_batch
-        run_batch({'root':root,'wid':wid,'click':click,'wait':wait,'clickphrase':clickphrase,'primary_button':primary_button,'screen':screen,'xdo':xdo,'geometry':geometry,'cmd':cmd,'stop':stop,'a11y_find':a11y_find,'phrase_visible':phrase_visible,'regions':regions,'wait_home':wait_home,'task_terminal':task_terminal,'await_terminal':await_terminal,'verify_modal_timeout':verify_modal_timeout,'access_connection':access_connection,'inspect_target':inspect_target,'alias':alias,'wire':wire,'route':route,'direct':direct,'legacy':legacy,'recipient':endpoint,'app_pid':app.pid})
+        run_batch({'root':root,'wid':wid,'click':click,'wait':wait,'clickphrase':clickphrase,'primary_button':primary_button,'screen':screen,'xdo':xdo,'geometry':geometry,'cmd':cmd,'stop':stop,'a11y_find':a11y_find,'phrase_visible':phrase_visible,'regions':regions,'wait_home':wait_home,'task_terminal':task_terminal,'await_terminal':await_terminal,'begin_owned_task':begin_owned_task,'terminal_after_owned':terminal_after_owned,'verify_new_task_after_terminal':verify_new_task_after_terminal,'verify_modal_timeout':verify_modal_timeout,'access_connection':access_connection,'inspect_target':inspect_target,'alias':alias,'wire':wire,'route':route,'direct':direct,'legacy':legacy,'recipient':endpoint,'app_pid':app.pid})
         raise SystemExit(0)
     if private:
         editor_file=root/'editor-value.txt';editor_file.write_text('')
@@ -648,7 +728,7 @@ try:
     primary_button('Start task',(620,380,235,320),(390,160,450,180))
     if not direct:
         wait('OpenCode service remote consent');wait('Runtime: OpenCode 2.6.7');screen('remote-consent');primary_button('OpenCode service remote consent',(620,530,235,180),(390,145,450,115))
-    wait('Screen sharing consent',80);screen('core-consent');consent_at=time.monotonic();primary_button('Screen sharing consent',(620,380,235,300),(390,205,450,190))
+    wait('Screen sharing consent',80);screen('core-consent');consent_at=time.monotonic();tracker=begin_owned_task() if private else None;primary_button('Screen sharing consent',(620,380,235,300),(390,205,450,190))
     if private:
         xdo('windowraise',ed);xdo('windowfocus',ed)
         if ghost_mode:ghost.arm()
@@ -659,20 +739,11 @@ try:
             if not controls:return editor_file.read_text()=='FREEFALL TEST OK'
             state=json.loads(control_state.read_text())
             return state['count']==(2 if ghost_mode else 1) and state['reference']=='UNCHANGED' and state['flag'] is False and (state['text']=='SYNTHETIC OK' and state['entry_changes']>=1 if mock_action else state['text']=='' and state['entry_changes']==0)
-        end=time.monotonic()+240;next_ui=0;terminal=None;first_oracle_at=None
+        end=time.monotonic()+300
         while time.monotonic()<end:
-            if actual_oracle() and first_oracle_at is None:first_oracle_at=time.monotonic()
-            if time.monotonic()>=next_ui:
-                next_ui=time.monotonic()+8
-                terminal=task_terminal()
-                if terminal:break
-                if mock_action and len(calls)>=6 and all(x['action']=='wait' for x in calls):break
-            # Preserve the target's focus while the model completes. We do not
-            # count the intermediate success; only terminal state + final oracle.
-            if first_oracle_at is not None and time.monotonic()-first_oracle_at>=90:break
+            if tracker.poll()['quiet_after_both']:break
             time.sleep(.5)
-        xdo('windowraise',wid);xdo('windowfocus',wid)
-        if terminal is None:terminal=await_terminal(18,allow_stop=True)
+        terminal,terminal_transcript=terminal_after_owned(tracker)
         if folder:
             paths=list(folder_path.iterdir());print('Independent actual confined file-manager outcome: path_count='+str(len(paths))+'; exact_empty_folder='+str(actual_oracle()),flush=True)
         elif controls:
@@ -686,7 +757,7 @@ try:
         assert actual_oracle(),'Independent fixture changed before session completion'
         if ghost_mode:ghost.finish()
         if real_ghost_probe:print('Actual supplemental model ghost evidence: '+json.dumps(real_ghost_probe.finish(True),separators=(',',':')),flush=True)
-        exact_synthetic_error()
+        exact_synthetic_error(terminal_transcript)
         if mock_action:
             assert [x['action'] for x in calls if x['action']!='wait']==['press','type','done'] and all(x['image'] and x['tools']==0 for x in calls)
             print('PASS: deterministic mock Background actual scoped accessible click and type; no LLM inference counted',flush=True)

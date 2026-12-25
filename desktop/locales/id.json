@@ -584,7 +584,8 @@
   "Theme": "Tema",
   "These checks do not send a screenshot, call a model, or start the engine.": "Pemeriksaan ini tidak mengirim tangkapan layar, memanggil model, atau memulai mesin.",
   "This OpenCode sign-in cannot be used with the compatible runtime. Choose another OpenCode model or update OpenCode.": "Metode masuk OpenCode ini tidak dapat digunakan dengan lingkungan eksekusi yang kompatibel. Pilih model OpenCode lain atau perbarui OpenCode.",
-  "This build cannot connect OpenCode. Install the verified Linux build.": "Versi ini tidak dapat menghubungkan OpenCode. Pasang versi Linux yang telah diverifikasi.",
+  "The bundled OpenCode runtime could not be verified. Reinstall the verified build for your operating system.": "Runtime OpenCode bawaan tidak dapat diverifikasi. Instal ulang versi terverifikasi untuk sistem operasi Anda.",
+  "The OpenCode service is not supported on this platform in this build.": "Layanan OpenCode tidak didukung pada platform ini dalam versi ini.",
   "This is a visual preview. Install the desktop build to run Freefall.": "Ini pratinjau visual. Instal aplikasi desktop untuk menjalankan Freefall.",
   "This is the model API, not the local Freefall brain.": "Ini API model, bukan brain Freefall lokal.",
   "This profile is already saved.": "Profil ini sudah disimpan.",
@@ -695,5 +696,7 @@
   "· configured": "· dikonfigurasi",
   "· detected": "· terdeteksi",
   "· unavailable": "· tidak tersedia",
-  "Private app control requires the Linux accessibility service (at-spi2-core). Check that it is installed and available in your desktop session before retrying.": "Untuk mengontrol satu aplikasi secara terpisah, diperlukan layanan aksesibilitas Linux (at-spi2-core). Pastikan layanan tersebut terinstal dan tersedia dalam sesi desktop Anda sebelum mencoba lagi."
+  "Private app control requires the Linux accessibility service (at-spi2-core). Check that it is installed and available in your desktop session before retrying.": "Untuk mengontrol satu aplikasi secara terpisah, diperlukan layanan aksesibilitas Linux (at-spi2-core). Pastikan layanan tersebut terinstal dan tersedia dalam sesi desktop Anda sebelum mencoba lagi.",
+  "The Windows temporary folder path is too long for OpenCode. Choose a shorter user-owned temporary folder, then restart Freefall.": "Jalur folder sementara Windows terlalu panjang untuk OpenCode. Pilih folder sementara milik Anda dengan jalur yang lebih pendek, lalu mulai ulang Freefall.",
+  "The private compatible OpenCode profile could not be prepared. No task started.": "Profil pribadi OpenCode yang kompatibel tidak dapat disiapkan. Tidak ada tugas yang dimulai."
 }

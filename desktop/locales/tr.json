@@ -584,7 +584,8 @@
   "Theme": "Tema",
   "These checks do not send a screenshot, call a model, or start the engine.": "Bu kontroller ekran görüntüsü göndermez, model çağırmaz veya motoru başlatmaz.",
   "This OpenCode sign-in cannot be used with the compatible runtime. Choose another OpenCode model or update OpenCode.": "Bu OpenCode oturum açma yöntemi uyumlu çalışma ortamıyla kullanılamıyor. Başka bir OpenCode modeli seçin veya OpenCode'u güncelleyin.",
-  "This build cannot connect OpenCode. Install the verified Linux build.": "Bu sürüm OpenCode’a bağlanamıyor. Doğrulanmış Linux sürümünü kurun.",
+  "The bundled OpenCode runtime could not be verified. Reinstall the verified build for your operating system.": "Birlikte gelen OpenCode çalışma zamanı doğrulanamadı. İşletim sisteminize uygun doğrulanmış sürümü yeniden yükleyin.",
+  "The OpenCode service is not supported on this platform in this build.": "OpenCode hizmeti bu derlemede bu platformda desteklenmiyor.",
   "This is a visual preview. Install the desktop build to run Freefall.": "Bu görsel bir önizlemedir. Freefall'ı çalıştırmak için masaüstü sürümünü kurun.",
   "This is the model API, not the local Freefall brain.": "Bu, model API'sidir; yerel Freefall beyni değildir.",
   "This profile is already saved.": "Bu profil zaten kayıtlı.",
@@ -695,5 +696,7 @@
   "· configured": "· yapılandırıldı",
   "· detected": "· algılandı",
   "· unavailable": "· kullanılamıyor",
-  "Private app control requires the Linux accessibility service (at-spi2-core). Check that it is installed and available in your desktop session before retrying.": "Tek bir uygulamayı ayrı olarak kontrol etmek için Linux erişilebilirlik hizmeti (at-spi2-core) gerekir. Tekrar denemeden önce hizmetin kurulu ve masaüstü oturumunuzda kullanılabilir olduğundan emin olun."
+  "Private app control requires the Linux accessibility service (at-spi2-core). Check that it is installed and available in your desktop session before retrying.": "Tek bir uygulamayı ayrı olarak kontrol etmek için Linux erişilebilirlik hizmeti (at-spi2-core) gerekir. Tekrar denemeden önce hizmetin kurulu ve masaüstü oturumunuzda kullanılabilir olduğundan emin olun.",
+  "The Windows temporary folder path is too long for OpenCode. Choose a shorter user-owned temporary folder, then restart Freefall.": "Windows geçici klasör yolu OpenCode için çok uzun. Size ait daha kısa yollu bir geçici klasör seçin ve Freefall’u yeniden başlatın.",
+  "The private compatible OpenCode profile could not be prepared. No task started.": "Uyumlu özel OpenCode profili hazırlanamadı. Hiçbir görev başlatılmadı."
 }
