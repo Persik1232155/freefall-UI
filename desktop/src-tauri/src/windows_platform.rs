@@ -327,7 +327,7 @@ pub fn private_credential_source(path:&Path,home:&Path)->Option<std::path::PathB
     if !open_security(parent).is_ok_and(|f|f.metadata().is_ok_and(|m|m.is_dir())&&private_read_acl(&f)){return None;}
     let verify=|p:&Path|open_security(p).is_ok_and(|f|f.metadata().is_ok_and(|m|m.is_file())&&private_read_acl(&f));
     if !verify(&real){return None;}
-    for suffix in ["-wal","-shm"]{let side=parent.join(format!("opencode.db{suffix}")); match std::fs::symlink_metadata(&side){Ok(_)=>if !verify(&side){return None;},Err(e) if e.kind()==std::io::ErrorKind::NotFound=>{},Err(_)=>return None;}}
+    for suffix in ["-wal","-shm"]{let side=parent.join(format!("opencode.db{suffix}")); match std::fs::symlink_metadata(&side){Ok(_)=>if !verify(&side){return None;},Err(e) if e.kind()==std::io::ErrorKind::NotFound=>{},Err(_)=>return None,}}
     Some(real)
 }
 pub fn trusted_resource(path:&Path)->bool{
