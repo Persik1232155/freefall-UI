@@ -19,31 +19,39 @@ conn=Gio.DBusConnection.new_for_address_sync(addr,Gio.DBusConnectionFlags.AUTHEN
 def call(ref,interface,method,args=None):return conn.call_sync(ref[0],ref[1],interface,method,args,None,Gio.DBusCallFlags.NONE,1500,None).unpack()
 def children(ref):return call(ref,'org.a11y.atspi.Accessible','GetChildren')[0]
 def pid_of(ref):return call(('org.freedesktop.DBus','/org/freedesktop/DBus'),'org.freedesktop.DBus','GetConnectionUnixProcessID',GLib.Variant('(s)',(ref[0],)))[0]
-for _ in range(30):
-    roots=children(('org.a11y.atspi.Registry','/org/a11y/atspi/accessible/root'));q=[]
-    for ref in roots:
-        try:
-            if pid_of(ref)==target:q.append(ref)
-        except GLib.Error:pass
-    observed=False;seen=set()
-    while q and len(seen)<150:
-        ref=tuple(q.pop(0))
-        if ref in seen:continue
-        seen.add(ref)
-        try:
-            if pid_of(ref)!=target:continue
-            n=call(ref,'org.freedesktop.DBus.Properties','Get',GLib.Variant('(ss)',('org.a11y.atspi.Accessible','Name')))[0]
-            role=call(ref,'org.a11y.atspi.Accessible','GetRoleName')[0];flags=call(ref,'org.a11y.atspi.Accessible','GetState')[0]
-            if n=='New Folder' and role in ('push button','button') and flags[0]&(1<<25) and flags[0]&(1<<8):observed=True;break
-            q.extend(children(ref))
-        except GLib.Error:pass
-    if observed:break
-    time.sleep(.25)
-else:raise RuntimeError('Exact confined GTK target not visible in private AT-SPI registry')
-print('Actual exact confined target PID, X11 class and actionable New Folder independently observed in private AT-SPI',flush=True)
-ui.xdo('windowmove',wid,200,120);ui.xdo('windowsize',wid,850,600);ui.xdo('windowraise',wid);ui.xdo('windowfocus',wid)
-ui.click(*ui.locate('New Folder',(200,120,850,600),15))
-ui.locate('Folder name',(200,120,850,600),15)
+ui.xdo('windowmove',wid,200,120);ui.xdo('windowsize',wid,850,600);ui.xdo('windowraise',wid);ui.xdo('windowfocus',wid);time.sleep(.4)
+def exact_control(label,roles,focused=False):
+    for _ in range(30):
+        roots=children(('org.a11y.atspi.Registry','/org/a11y/atspi/accessible/root'));q=[]
+        for ref in roots:
+            try:
+                if pid_of(ref)==target:q.append(ref)
+            except GLib.Error:pass
+        hits=[];seen=set()
+        while q and len(seen)<150:
+            ref=tuple(q.pop(0))
+            if ref in seen:continue
+            seen.add(ref)
+            try:
+                if pid_of(ref)!=target:continue
+                n=call(ref,'org.freedesktop.DBus.Properties','Get',GLib.Variant('(ss)',('org.a11y.atspi.Accessible','Name')))[0]
+                role=call(ref,'org.a11y.atspi.Accessible','GetRoleName')[0];flags=call(ref,'org.a11y.atspi.Accessible','GetState')[0]
+                if n==label and role in roles and flags[0]&(1<<25) and flags[0]&(1<<8) and (not focused or flags[0]&(1<<12)):
+                    box=call(ref,'org.a11y.atspi.Component','GetExtents',GLib.Variant('(u)',(0,)))
+                    if len(box)==1 and isinstance(box[0],(list,tuple)):box=box[0]
+                    if len(box)==4:
+                        x,y,w,h=box
+                        if 0<=x<1280 and 0<=y<1024 and 0<w<=850 and 0<h<=600:hits.append((x+w//2,y+h//2))
+                q.extend(children(ref))
+            except GLib.Error:pass
+        if len(set(hits))==1:return hits[0]
+        time.sleep(.25)
+    raise RuntimeError('Exact focused actionable target unavailable: '+label)
+point=exact_control('New Folder',('push button','button'))
+print('Actual exact confined target PID, X11 class and actionable New Folder independently observed in private AT-SPI at '+str(point),flush=True)
+ui.click(*point)
+exact_control('Folder name',('entry','text'),focused=True)
+print('Actual exact Folder name field focused after physical user click',flush=True)
 ui.xdo('type','--clearmodifiers','QA-FOLDER');ui.xdo('key','Return')
 for _ in range(30):
     if (fixture/'QA-FOLDER').is_dir():break
