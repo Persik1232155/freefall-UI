@@ -1,0 +1,17 @@
+{
+  "bundle": {
+    "targets": [
+      "nsis",
+      "msi"
+    ],
+    "resources": [
+      "resources/core/windows/",
+      "../LICENSE-UPSTREAM",
+      "../LICENSE",
+      "../THIRD_PARTY_NOTICES.md"
+    ],
+    "icon": [
+      "icons/icon.ico"
+    ]
+  }
+}

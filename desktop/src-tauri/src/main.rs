@@ -3,6 +3,12 @@ mod providers;
 mod runner;
 mod desktop_shell;
 mod local_export;
+#[cfg(windows)]
+mod windows_platform;
+#[cfg(windows)]
+mod windows_core;
+#[cfg(windows)]
+mod windows_terminal;
 use tauri::{Manager, menu::{Menu, MenuItem}, tray::{TrayIconBuilder, TrayIconEvent, MouseButton, MouseButtonState}};
 fn main() {
     let app = tauri::Builder::default()

@@ -22,7 +22,7 @@ pub struct ProviderInfo {
 
 const PROVIDERS: &[ProviderInfo] = &[
     ProviderInfo { id: "openai", name: "OpenAI", description: "OpenAI Responses API · API key", default_model: "gpt-6-luna", default_base_url: Some("https://api.openai.com/v1"), auth: "api-key", available: true },
-    ProviderInfo { id: "chatgpt", name: "ChatGPT", description: "Codex CLI · browser sign-in from Settings", default_model: "", default_base_url: None, auth: "codex", available: true },
+    ProviderInfo { id: "chatgpt", name: "ChatGPT", description: if cfg!(windows) { "Unavailable in the original Windows core" } else { "Codex CLI · browser sign-in from Settings" }, default_model: "", default_base_url: None, auth: "codex", available: !cfg!(windows) },
     ProviderInfo { id: "anthropic", name: "Claude", description: "Anthropic Messages API · API key", default_model: "claude-sonnet-5-6", default_base_url: Some("https://api.anthropic.com/v1"), auth: "api-key", available: true },
     ProviderInfo { id: "deepseek", name: "DeepSeek", description: "Native DeepSeek provider · vision-capable model required", default_model: "deepseek-flash", default_base_url: Some("https://api.deepseek.com"), auth: "api-key", available: true },
     ProviderInfo { id: "grok", name: "Grok", description: "Grok legacy Chat Completions compatibility · API key", default_model: "grok-4.7", default_base_url: Some("https://api.grok.com/v1"), auth: "api-key", available: true },
@@ -184,10 +184,13 @@ fn write_settings(path: &Path, settings: ProviderSettings) -> Result<ProviderSet
     fs::create_dir_all(parent).map_err(|_| "Could not create the app configuration folder.")?;
     let temp = parent.join(format!(".provider-settings-{}-{}.tmp", std::process::id(), TEMP_ID.fetch_add(1, Ordering::Relaxed)));
     let result = (|| -> std::io::Result<()> {
-        let mut options = OpenOptions::new();
-        options.write(true).create_new(true);
+        #[cfg(not(windows))]
+        let mut options = { let mut o = OpenOptions::new(); o.write(true).create_new(true); o };
         #[cfg(unix)] { use std::os::unix::fs::OpenOptionsExt; options.mode(0o600); }
+        #[cfg(not(windows))]
         let mut file = options.open(&temp)?;
+        #[cfg(windows)]
+        let mut file = crate::windows_platform::create_private(&temp)?;
         file.write_all(&contents)?;
         file.sync_all()?;
         drop(file);
@@ -304,6 +307,7 @@ pub fn apply_opencode_profile(app: AppHandle, profile: ImportedProfile) -> Resul
 pub fn provider_launch_env(settings: &ProviderSettings, key: Option<&str>) -> Result<Vec<(String, String)>, String> {
     let s = validate(settings.clone())?;
     let p = info(&s.provider).ok_or("Unknown provider.")?;
+    if !p.available { return Err("This provider is unavailable in the original engine on this platform.".into()); }
     if key.is_some_and(|k| k.len() > 8192 || k.bytes().any(|c| c.is_ascii_control())) { return Err("Credential format is invalid.".into()); }
     if p.auth == "codex" && key.is_some_and(|k| !k.trim().is_empty()) { return Err("ChatGPT plan does not require an API key.".into()); }
     if matches!(p.auth, "api-key" | "access-token") && !key.is_some_and(|k| !k.trim().is_empty()) { return Err("Enter the provider credential for this session.".into()); }
@@ -324,6 +328,7 @@ pub struct CodexStatus {
 
 fn status(kind: &'static str) -> CodexStatus {
     let message = match kind {
+        "unsupported" => "ChatGPT-plan authentication is unavailable in the original Windows engine.",
         "missing" => "No trusted Codex CLI found. Install Codex using its official distribution, then use this sign-in button.",
         "chatgpt" => "Codex reports an existing ChatGPT sign-in.",
         "api-key" => "Codex is signed in with an API key, not a ChatGPT plan.",
@@ -430,7 +435,7 @@ fn local_codex_status(home: &Path) -> CodexStatus {
 }
 
 #[cfg(not(unix))]
-fn local_codex_status(_: &Path) -> CodexStatus { status("missing") }
+fn local_codex_status(_: &Path) -> CodexStatus { status("unsupported") }
 
 static CODEX_LOGIN_STATE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
@@ -497,7 +502,7 @@ mod tests {
         assert!(vars.contains(&("FREEFALL_OPENAI_COMPATIBLE_BASE_URL".into(), "https://api.grok.com/v1".into())));
         assert!(vars.contains(&("OPENAI_COMPATIBLE_API_KEY".into(), "test-only-key".into())));
         assert!(provider_launch_env(&setting("grok", "grok-model", None), None).is_err());
-        assert!(provider_launch_env(&setting("chatgpt", "", None), None).is_ok());
+        assert_eq!(provider_launch_env(&setting("chatgpt", "", None), None).is_ok(), !cfg!(windows));
     }
     #[test] fn endpoint_restrictions() {
         for url in ["http://example.com/v1", "https://user:secret@example.com/v1", "https://example.com/v1?key=secret", "https://example.com/v1#token", "file:///tmp/key"] {

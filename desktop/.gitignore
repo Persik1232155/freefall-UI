@@ -6,3 +6,5 @@
 *.log
 .env
 .env.*
+/src-tauri/resources/core/windows/
+/scripts/__pycache__/
