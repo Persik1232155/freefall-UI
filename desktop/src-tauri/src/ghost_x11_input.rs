@@ -232,7 +232,7 @@ pub(crate) fn fixture_snapshot(window:&tauri::WebviewWindow)->Option<FixtureSnap
 
 #[cfg(test)]
 #[derive(Clone,Debug)]
-pub(crate) struct FixtureColors{pub matches:usize,pub leading:Vec<([u8;3],usize)>}
+pub(crate) struct FixtureColors{pub matches:usize,pub neutral:usize,pub corners:[[u8;3];4],pub leading:Vec<([u8;3],usize)>}
 #[cfg(test)]
 #[derive(Clone,Debug)]
 pub(crate) struct FixturePaint{pub root:FixtureColors,pub own:Option<FixtureColors>,pub above_target:bool,pub compositor:bool,pub opacity:Option<u32>,pub gtk_opacity:f64}
@@ -247,16 +247,18 @@ fn fixture_colors(connection:&RustConnection,screen:&x11rb::protocol::xproto::Sc
     let stride=(48*bpp).div_ceil(pad)*pad/8;
     if img.data.len()<stride*48{return None;}
     let channel=|value:u32,mask:u32|->Option<u8>{if mask==0{return None;}let shift=mask.trailing_zeros();let max=mask>>shift;Some(u8::try_from(u64::from((value&mask)>>shift)*255/u64::from(max)).ok()?)};
-    let mut hist=std::collections::BTreeMap::<[u8;3],usize>::new();let mut matching=0;
+    let mut hist=std::collections::BTreeMap::<[u8;3],usize>::new();let mut matching=0;let mut neutral=0;let mut corners=[[0u8;3];4];
     for row in 0..48{for col in 0..48{
         let at=row*stride+col*(bpp/8);let bytes=img.data.get(at..at+bpp/8)?;
         let value=if connection.setup().image_byte_order==ImageOrder::LSB_FIRST{bytes.iter().enumerate().fold(0u32,|a,(i,b)|a|(u32::from(*b)<<(8*i)))}else{bytes.iter().fold(0u32,|a,b|(a<<8)|u32::from(*b))};
         let rgb=[channel(value,visual.red_mask)?,channel(value,visual.green_mask)?,channel(value,visual.blue_mask)?];
         *hist.entry(rgb).or_insert(0)+=1;
+        if rgb.iter().all(|v|v.abs_diff(240)<=2){neutral+=1;}
+        match (row,col){(0,0)=>corners[0]=rgb,(0,47)=>corners[1]=rgb,(47,0)=>corners[2]=rgb,(47,47)=>corners[3]=rgb,_=>{}}
         if [[133u8,173,205],[181,213,234]].iter().any(|c|c.iter().zip(rgb).all(|(a,b)|a.abs_diff(b)<=8)){matching+=1;}
     }}
     let mut leading:Vec<_>=hist.into_iter().collect();leading.sort_by_key(|(_,n)|std::cmp::Reverse(*n));leading.truncate(4);
-    Some(FixtureColors{matches:matching,leading})
+    Some(FixtureColors{matches:matching,neutral,corners,leading})
 }
 #[cfg(test)]
 pub(crate) fn fixture_paint(window:&tauri::WebviewWindow,target:&gtk::Window,x:i16,y:i16)->Option<FixturePaint>{

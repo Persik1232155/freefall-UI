@@ -26,7 +26,9 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libdbus-1-dev libx11-dev libxdo-dev xvfb dbus-x11 xauth iproute2 jq imagemagick
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libdbus-1-dev libx11-dev libxdo-dev xvfb dbus-x11 xauth iproute2 jq imagemagick python3 xcompmgr=1.1.8-1
+          dpkg-query -W -f='Verified Ubuntu compositor package: ${Package} ${Version}\n' xcompmgr
+          PYTHONDONTWRITEBYTECODE=1 python3 desktop/scripts/test-ghost-native-paint.py
           rustup toolchain install 1.101.0 --profile minimal
       - name: Build only the locked desktop test executable
         shell: bash
@@ -45,7 +47,7 @@ jobs:
           testbin="$(jq -r 'select(.reason=="compiler-artifact" and .target.name=="freefall-desktop" and .profile.test==true and .executable!=null)|.executable' "$RUNNER_TEMP/ghost-native-build.jsonl")"
           test -f "$testbin" && test -x "$testbin"
           printf 'FREEFALL_NATIVE_TEST_EXE=%s\n' "$testbin" >> "$GITHUB_ENV"
-      - name: Actual authenticated hidden WebView pixels and original root crop in disposable isolated Xvfb
+      - name: Actual authenticated native transparent pixels with real signed X11 compositor and Python root oracle
         shell: bash
         run: |
           set -euo pipefail

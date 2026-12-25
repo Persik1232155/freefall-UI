@@ -117,6 +117,13 @@ mod native_lifecycle_fixture{
   serde_json::to_vec(&json!({"body":body,"proof":proof(token,&body)})).ok().is_some_and(|p|socket.send(&p).is_ok())
  }
  fn exit(app:&AppHandle,code:i32){let app=app.clone();thread::spawn(move||app.exit(code));}
+ fn python_root_pixels(x:i16,y:i16)->Option<(usize,usize,bool)>{
+  use std::process::{Command,Stdio};
+  let code="import importlib.util,json,sys;spec=importlib.util.spec_from_file_location('fixture',sys.argv[1]);m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m);raw=m.root_rgb((int(sys.argv[2]),int(sys.argv[3]),48,48));pixels=[raw[i:i+3] for i in range(0,len(raw),3)];neutral=lambda p:all(abs(v-240)<=2 for v in p);print(json.dumps([m.matching_pixels(raw),sum(neutral(p) for p in pixels),all(neutral(pixels[i]) for i in (0,47,2256,2303))]))";
+  let result=Command::new("python3").args(["-c",code]).arg(std::env::var_os("FREEFALL_NATIVE_PAINT_PY")?).arg(x.to_string()).arg(y.to_string()).env("PYTHONDONTWRITEBYTECODE","1").stderr(Stdio::null()).output().ok()?;
+  if !result.status.success(){return None;}
+  serde_json::from_slice::<(usize,usize,bool)>(&result.stdout).ok()
+ }
  fn image_magick_pixels(x:i16,y:i16)->Option<usize>{
   use std::process::{Command,Stdio};
   let file=std::env::temp_dir().join("freefall-native-paint-synthetic.png");
@@ -133,6 +140,7 @@ mod native_lifecycle_fixture{
  #[ignore="requires explicit isolated native Xvfb WebView lifecycle fixture"]
  fn actual_authenticated_hidden_webview_geometry(){
   assert_eq!(std::env::var("FREEFALL_ISOLATED_GHOST_NATIVE_TEST").as_deref(),Ok("1"));
+  assert_eq!(std::env::var("FREEFALL_REQUIRE_COMPOSITOR").as_deref(),Ok("1"));
   assert_ne!(unsafe{libc::geteuid()},0);
   assert!(std::env::var("DISPLAY").is_ok_and(|v|v.starts_with(':')));
   assert!(std::env::var_os("WAYLAND_DISPLAY").is_none());
@@ -178,11 +186,12 @@ mod native_lifecycle_fixture{
     let mut last_eval=Instant::now()-Duration::from_secs(1);
     let dom_ready=Arc::new(AtomicBool::new(false));
     let mut guard=Some(guard);
-    let mut last_paint:Option<(usize,Option<usize>,bool,Option<u32>,bool)>=None;
+    let mut last_paint:Option<(usize,Option<usize>,bool,Option<u32>,bool,usize,bool)>=None;
     let mut maximum_root=0usize;
     let mut maximum_own=0usize;
-    let mut image_magick=None::<std::sync::mpsc::Receiver<Option<usize>>>;
+    let mut image_magick=None::<std::sync::mpsc::Receiver<(Option<usize>,Option<(usize,usize,bool)>)>>;
     let mut image_magick_count=None::<usize>;
+    let mut python_count=None::<(usize,usize,bool)>;
     glib::timeout_add_local(Duration::from_millis(25),move||{
      let now=Instant::now();
      let mut fail=None;
@@ -205,21 +214,21 @@ mod native_lifecycle_fixture{
         let mut pixels_ready=false;
         if let Some(paint)=paint{
          maximum_root=maximum_root.max(paint.root.matches);maximum_own=maximum_own.max(paint.own.as_ref().map_or(0,|p|p.matches));
-         let signature=(paint.root.matches,paint.own.as_ref().map(|p|p.matches),paint.above_target,paint.opacity,dom_ready.load(Ordering::Acquire));
+         let signature=(paint.root.matches,paint.own.as_ref().map(|p|p.matches),paint.above_target,paint.opacity,dom_ready.load(Ordering::Acquire),paint.root.neutral,paint.compositor);
          if last_paint!=Some(signature){
-          eprintln!("synthetic independent paint: elapsed_ms={} dom={} root={:?}/{} own={:?} above_target={} compositor={} opacity={:?} gtk_opacity={}",sent_at.map_or(0,|t|now.saturating_duration_since(t).as_millis()),dom_ready.load(Ordering::Acquire),paint.root.leading,paint.root.matches,paint.own.as_ref().map(|p|(&p.leading,p.matches)),paint.above_target,paint.compositor,paint.opacity,paint.gtk_opacity);
+          eprintln!("synthetic independent paint: elapsed_ms={} dom={} root={:?}/{} own={:?} above_target={} compositor={} opacity={:?} gtk_opacity={} neutral={} corners={:?}",sent_at.map_or(0,|t|now.saturating_duration_since(t).as_millis()),dom_ready.load(Ordering::Acquire),paint.root.leading,paint.root.matches,paint.own.as_ref().map(|p|(&p.leading,p.matches)),paint.above_target,paint.compositor,paint.opacity,paint.gtk_opacity,paint.root.neutral,paint.root.corners);
           last_paint=Some(signature);
          }
-         pixels_ready=paint.root.matches>=20&&paint.above_target;
+         pixels_ready=paint.root.matches>=20&&paint.above_target&&paint.compositor&&paint.root.neutral>=1000&&paint.root.corners.iter().all(|rgb|rgb.iter().all(|v|v.abs_diff(240)<=2));
          if pixels_ready&&dom_ready.load(Ordering::Acquire)&&!second&&!expiry&&image_magick.is_none(){
           let (tx,rx)=std::sync::mpsc::channel();image_magick=Some(rx);
-          let (x,y)=(snapshot.rect.0,snapshot.rect.1);thread::spawn(move||{let _=tx.send(image_magick_pixels(x,y));});
+          let (x,y)=(snapshot.rect.0,snapshot.rect.1);thread::spawn(move||{let py=thread::spawn(move||python_root_pixels(x,y));let mag=image_magick_pixels(x,y);let _=tx.send((mag,py.join().ok().flatten()));});
          }
-         if let Some(rx)=image_magick.as_ref(){if let Ok(result)=rx.try_recv(){image_magick_count=result; eprintln!("synthetic original ImageMagick root crop matches={result:?}");}}
-         if !second&&!expiry{pixels_ready&=image_magick_count.is_some_and(|n|n>=20);}
+         if let Some(rx)=image_magick.as_ref(){if let Ok((result,python))=rx.try_recv(){image_magick_count=result;python_count=python;eprintln!("synthetic original ImageMagick root crop matches={result:?}; actual Python XGetImage=(matches,neutral,transparent_corners)={python:?}");}}
+         if !second&&!expiry{pixels_ready&=image_magick_count.is_some_and(|n|n>=20)&&python_count.is_some_and(|(m,n,c)|m>=20&&n>=1000&&c);}
         }
         if dom_ready.load(Ordering::Acquire)&&pixels_ready{
-         eprintln!("PASS synthetic exact native mapped geometry, independent empty input shape, unchanged pointer/focus, WebView phase and actual root painted palette pixels");
+         eprintln!("PASS synthetic exact native mapped geometry, independent empty input shape, unchanged pointer/focus, compositor ownership, actual neutral transparent corners and painted palette pixels");
          if expiry{clear_at=Some(now);eprintln!("synthetic expiry pose visible, no clear packet sent");}
          else if !second{
           second=true;dom_ready.store(false,Ordering::Release);last_paint=None;
@@ -237,7 +246,7 @@ mod native_lifecycle_fixture{
        if loaded.load(Ordering::Acquire){
         let at=*loaded_at.get_or_insert(now);
         if now.duration_since(at)>Duration::from_millis(300){
-         let baseline=fixture_paint(&w,&target_window,496,396);if baseline.as_ref().is_none_or(|p|p.root.matches>=20){fail=Some("synthetic target baseline is not independently neutral");}else{eprintln!("synthetic root target baseline palette={:?}/{}",baseline.as_ref().map(|p|&p.root.leading),baseline.as_ref().map_or(0,|p|p.root.matches));}
+         let baseline=fixture_paint(&w,&target_window,496,396);if baseline.as_ref().is_none_or(|p|p.root.matches>=20||!p.compositor||p.root.neutral<2000){fail=Some("synthetic target baseline is not independently neutral");}else{eprintln!("synthetic root target baseline palette={:?}/{}",baseline.as_ref().map(|p|&p.root.leading),baseline.as_ref().map_or(0,|p|p.root.matches));}
          let body=json!({"sequence":1,"command":1,"phase":"applied","display":1,"point":[504.0,404.0],"bounds":[0.0,0.0,1280.0,1024.0],"scope":[200.0,120.0,650.0,430.0],"animate":false});
          if send(&socket,&token,body){sent_at=Some(now);eprintln!("synthetic authenticated pose sent; expect root X11 rect (496,396,48,48)");}else{fail=Some("authenticated packet send failed");}
         }
