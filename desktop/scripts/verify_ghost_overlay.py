@@ -106,16 +106,24 @@ def root_rgb(rect):
         lib.XCloseDisplay(display)
 
 def wait_native_paint(wid,rect,reason='Native cursor not actually painted'):
-    start=time.monotonic();deadline=start+.75;attempts=0;maximum=0
+    start=time.monotonic();deadline=start+.75;attempts=0;maximum=0;discarded=0
+    def pose():
+        current=painted_windows()
+        if not current:return False
+        if current!=[wid] or geometry(wid)!=rect:raise AssertionError(reason)
+        return True
     while time.monotonic()<deadline:
-        if painted_windows()!=[wid] or geometry(wid)!=rect:break
+        if not pose():
+            time.sleep(.02);continue
         raw=root_rgb(rect);attempts+=1;count=matching_pixels(raw);maximum=max(maximum,count)
-        if count>=20 and len(raw)==48*48*3 and painted_windows()==[wid] and geometry(wid)==rect:
-            at=time.time_ns()//1_000_000
-            print('Ghost diagnostic: positive independent native XGetImage pixels='+str(count)+' attempts='+str(attempts)+' paint_wait_ms='+str(round((time.monotonic()-start)*1000)),flush=True)
-            return raw,at
+        if count>=20 and len(raw)==48*48*3:
+            if pose() and time.monotonic()<deadline:
+                at=time.time_ns()//1_000_000
+                print('Ghost diagnostic: positive independent native XGetImage pixels='+str(count)+' attempts='+str(attempts)+' paint_wait_ms='+str(round((time.monotonic()-start)*1000))+' discarded='+str(discarded),flush=True)
+                return raw,at
+            discarded+=1
         time.sleep(.02)
-    print('Ghost diagnostic: original visible pose expired or paint deadline; samples='+str(attempts)+' max_matching_pixels='+str(maximum),flush=True)
+    print('Ghost diagnostic: original visible pose expired or paint deadline; samples='+str(attempts)+' max_matching_pixels='+str(maximum)+' discarded='+str(discarded),flush=True)
     raise AssertionError(reason)
 
 def save_native_crop(path,raw):
@@ -287,3 +295,4 @@ class GhostProof:
             except subprocess.TimeoutExpired:self.probe.kill();self.probe.wait()
         if self.capture_out:self.capture_out.close()
         if self.probe_err:self.probe_err.close()
+

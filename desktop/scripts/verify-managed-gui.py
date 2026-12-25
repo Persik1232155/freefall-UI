@@ -4,10 +4,13 @@ from verify_task_terminal import classify_terminal,is_success
 from verify_owned_task import OwnedTask,explicit_core_failure
 from verify_native_accessibility import actual_controls,descendants
 from verify_direct_ui import DirectUI
+from verify_task_controls import TaskControls
 
 root=pathlib.Path(os.environ['FREEFALL_VERIFY_ROOT'])
 home=pathlib.Path(os.environ['HOME'])
 assert os.geteuid()!=0 and home==root/'home' and os.environ.get('DISPLAY')
+(home/'Downloads').mkdir(mode=0o700)
+(home/'config/user-dirs.dirs').write_text('XDG_DOWNLOAD_DIR="$HOME/Downloads"\n')
 assert {l.split(':',1)[0].strip() for l in pathlib.Path('/proc/net/dev').read_text().splitlines()[2:] if ':' in l}=={'lo'}
 assert all(l.split()[0]=='lo' for l in pathlib.Path('/proc/net/route').read_text().splitlines()[1:] if l.strip())
 proof=root/'proof'; proof.mkdir(exist_ok=True)
@@ -23,13 +26,14 @@ real=phase in ('real','real-click','real-click-guided','real-type-guided','direc
 folder=phase=='real-folder'
 folder_path=root/'folder-fixture';folder_ready=root/'folder-ready.json'
 mock_action=phase=='mock-action'
+mock_invalid=phase=='mock-invalid';mock_cancel=phase=='mock-cancel';mock_transport=mock_invalid or mock_cancel
 ghost_mode=os.environ.get('FREEFALL_VERIFY_GHOST')=='1'
 assert not ghost_mode or mock_action, 'Ghost proof only runs deterministic synthetic Background phase'
 ghost=None
 if ghost_mode:
     from verify_ghost_overlay import GhostProof
-private=real or mock_action
-controls=phase in ('mock-action','real-click','real-click-guided','direct-click-guided')
+private=real or mock_action or mock_transport
+controls=phase in ('mock-action','mock-invalid','mock-cancel','real-click','real-click-guided','direct-click-guided')
 control_state=root/'control-state.json'
 alias='migration-fixture/claude-fable-5-1@default'
 wire=os.environ['FREEFALL_VISION_MODEL'] if real else 'synthetic-migrated-vision'
@@ -38,7 +42,7 @@ endpoint=os.environ['FREEFALL_VISION_BASE_URL'] if real else 'http://127.0.0.1:1
 assert endpoint.startswith('http://127.0.0.1:') and endpoint.endswith('/v1')
 if direct:
     req=urllib.request.Request(endpoint+'/models',headers={'Authorization':'Bearer '+key});opener=urllib.request.build_opener(urllib.request.ProxyHandler({}));ids=[x['id'] for x in json.load(opener.open(req,timeout=4))['data']];assert ids==[wire],'Direct model must be actually reported by exact local authenticated recipient'
-calls=[]
+calls=[];gateway_errors=[];first_request=threading.Event();cancel_release=threading.Event()
 def access_connection():
     from gi.repository import Gio,GLib
     session=Gio.bus_get_sync(Gio.BusType.SESSION,None)
@@ -118,13 +122,28 @@ class Gateway(http.server.BaseHTTPRequestHandler):
                 ghost.wait_first_request()
                 if any(c['action']=='press' for c in calls):ghost.wait_click()
                 if any(c['action']=='type' for c in calls):ghost.wait_second()
-            out,action=deterministic_action(m) if mock_action else ('say \"Synthetic GUI verified\"\ndone \"Synthetic test complete\"\n','preview')
+            if mock_cancel:
+                from verify_prompt_envelope import decode_user
+                decoded=decode_user(m[-1],require_managed=True);assert decoded['images']>=1
+                assert not calls,'Unexpected second provider request during cancellation hold'
+                calls.append({'image':image,'tools':tools,'roles':[v['role'] for v in m],'action':'hold'})
+                first_request.set()
+                if not cancel_release.wait(35):raise RuntimeError('Bounded synthetic cancellation hold expired')
+                return
+            if mock_invalid:
+                valid,verb=deterministic_action(m)
+                assert verb=='press' and re.fullmatch(r'press #[0-9]+\n',valid),'Actual unique button ID not available for invalid DSL test'
+                assert len(calls)<8,'Original invalid DSL retry limit not reached within synthetic guard'
+                out=valid.replace('press #','click #',1);action='invalid_dsl'
+                print('Synthetic non-LLM transport: deliberately returning unsupported click DSL for actual scoped ID',flush=True)
+            else:out,action=deterministic_action(m) if mock_action else ('say "Synthetic GUI verified"\ndone "Synthetic test complete"\n','preview')
             calls.append({'image':image,'tools':tools,'roles':[v['role'] for v in m],'action':action})
             self.send_response(200);self.send_header('Content-Type','text/event-stream');self.end_headers()
             for delta,reason in [({'role':'assistant','content':out},None),({},'stop')]:
                 self.wfile.write(('data: '+json.dumps({'id':'synthetic','object':'chat.completion.chunk','created':0,'model':wire,'choices':[{'index':0,'delta':delta,'finish_reason':reason}]})+'\n\n').encode());self.wfile.flush()
             self.wfile.write(b'data: [DONE]\n\n');self.wfile.flush()
-        except Exception:
+        except Exception as e:
+            gateway_errors.append(type(e).__name__)
             if ghost_mode and ghost is not None:ghost.report_failure()
             self.send_error(400,'Synthetic fixture rejected')
 gateway=None
@@ -339,6 +358,14 @@ def owned_click(label,timeout=10):
         if len(set(hits))==1:click(*hits[0]);return
         time.sleep(.25)
     raise RuntimeError('Exact owned accessible control unavailable: '+label)
+def task_controls():
+    return TaskControls(DirectUI(proof,owned_window_pid()))
+def exact_task_input(name,value):
+    task_controls().input(name,value)
+def verify_direct_start_disclosure(provider,recipient,target,seconds,mode='Background'):
+    task_controls().start_disclosure(provider,recipient,target,seconds,mode)
+def native_private_export(kind):
+    return task_controls().private_export(home,kind)
 def begin_owned_task():
     tracker=OwnedTask(owned_window_pid());end=time.monotonic()+18
     while time.monotonic()<end:
@@ -361,7 +388,7 @@ def fresh_clipboard_from(label):
         if raw and raw!=sentinel:return raw[:65536]
         time.sleep(.15)
     raise RuntimeError('Actual copied current transcript/report unavailable or stale')
-def terminal_after_owned(tracker,timeout=35):
+def terminal_after_owned(tracker,timeout=35,expected_cancel=False):
     deadline=time.monotonic()+timeout
     while time.monotonic()<deadline:
         state=tracker.poll()
@@ -371,28 +398,49 @@ def terminal_after_owned(tracker,timeout=35):
     print('Actual original brain and client exited; both exact identities gone for >=3s',flush=True)
     xdo('windowraise',wid);xdo('windowfocus',wid)
     status=task_terminal()
+    error_visible=any(h['showing'] for h in owned_control_query(['Error']))
+    stopped_visible=any(h['showing'] for h in owned_control_query(['Stopped.']))
     if not status:
         f=screen('terminal-after-owned-exit')
         if phrase_visible('Task output',f) and phrase_visible('Export',f) and phrase_visible('Ended',f) and phrase_visible('Session finished',f):status='finished'
-    raw=fresh_clipboard_from('Copy')
-    if explicit_core_failure(raw):status='error'
-    # Native runner clears active only after child exit/reap. Also obtain
-    # positive actual UI idle state before proceeding; never infer from absence.
+    native_stopped=status=='stopped'
+    raw=None;transcript_source='unavailable';idle_source='unavailable'
+    try:
+        raw=fresh_clipboard_from('Copy');transcript_source='fresh_clipboard'
+    except Exception:
+        print('Actual task transcript clipboard unavailable; trying separate native private Export consent',flush=True)
+        try:
+            raw=native_private_export('output');transcript_source='fresh_private_export'
+        except Exception as e:
+            print('Actual private task output export unavailable: '+type(e).__name__,flush=True)
+    if raw is not None and explicit_core_failure(raw):status='error'
     try:
         try:owned_click('Diagnostics')
         except RuntimeError:clickphrase('Diagnostics',timeout=6)
         wait('System check',15)
-        report=fresh_clipboard_from('Copy report')
+        try:report=fresh_clipboard_from('Copy report');idle_source='fresh_diagnostic_clipboard'
+        except Exception:
+            report=native_private_export('report');idle_source='fresh_private_diagnostic_export'
         if re.findall(r'^Task active:\s*(yes|no)\s*$',report,re.M)!=['no']:raise RuntimeError('Actual native UI report did not attest task inactive')
         try:owned_click('Assistant')
         except RuntimeError:clickphrase('Assistant',timeout=6)
         print('Actual fresh native diagnostic report independently attested Task active: no',flush=True)
     except Exception:
-        # Exact inactive transcript controls plus exact owned core exit can
-        # attest idle without relying on navigation to the diagnostic panel.
         if not task_terminal():raise RuntimeError('Actual UI inactive state not independently attested')
-    print('Actual scoped terminal evidence state='+str(status or 'inactive_unknown')+'; fresh current transcript copied; owned core quiet',flush=True)
-    return status or 'inactive_unknown',raw
+        idle_source='exact_inactive_transcript'
+    if expected_cancel and (native_stopped or stopped_visible):status='stopped'
+    if raw is None:
+        if idle_source=='unavailable':raise RuntimeError('No independently attested inactive state')
+        if expected_cancel and status=='stopped':
+            print('Actual explicit user-stopped terminal and independently inactive; no output was delivered',flush=True)
+        elif status=='error' or error_visible:
+            status='error'
+            print('Actual explicit terminal Error, independently inactive and owned core quiet; no current transcript, failure only',flush=True)
+        else:raise RuntimeError('No fresh current transcript and no explicit actual terminal error')
+        raw=''
+    evidence={'owned_brain_client_exited':True,'transcript_source':transcript_source,'idle_source':idle_source,'explicit_error_without_transcript':transcript_source=='unavailable' and status=='error'}
+    print('Actual scoped terminal evidence state='+str(status or 'inactive_unknown')+'; transcript_source='+transcript_source+'; owned core quiet',flush=True)
+    return status or 'inactive_unknown',raw,evidence
 def verify_new_task_after_terminal():
     xdo('windowraise',wid);xdo('windowfocus',wid);xdo('key','--clearmodifiers','ctrl+n')
     deadline=time.monotonic()+15
@@ -644,7 +692,7 @@ try:
         print('Actual AppImage exact OpenCode reported alias selected; route='+route+'; installed='+expected_cli,flush=True)
     if qa:
         from verify_qa_batch import run_batch
-        run_batch({'root':root,'wid':wid,'click':click,'wait':wait,'clickphrase':clickphrase,'primary_button':primary_button,'screen':screen,'xdo':xdo,'geometry':geometry,'cmd':cmd,'stop':stop,'a11y_find':a11y_find,'phrase_visible':phrase_visible,'regions':regions,'wait_home':wait_home,'task_terminal':task_terminal,'await_terminal':await_terminal,'begin_owned_task':begin_owned_task,'terminal_after_owned':terminal_after_owned,'verify_new_task_after_terminal':verify_new_task_after_terminal,'verify_modal_timeout':verify_modal_timeout,'access_connection':access_connection,'inspect_target':inspect_target,'alias':alias,'wire':wire,'route':route,'direct':direct,'legacy':legacy,'recipient':endpoint,'app_pid':app.pid})
+        run_batch({'root':root,'wid':wid,'click':click,'wait':wait,'clickphrase':clickphrase,'primary_button':primary_button,'screen':screen,'xdo':xdo,'geometry':geometry,'cmd':cmd,'stop':stop,'a11y_find':a11y_find,'phrase_visible':phrase_visible,'regions':regions,'wait_home':wait_home,'task_terminal':task_terminal,'await_terminal':await_terminal,'begin_owned_task':begin_owned_task,'exact_task_input':exact_task_input,'verify_direct_start_disclosure':verify_direct_start_disclosure,'terminal_after_owned':terminal_after_owned,'verify_new_task_after_terminal':verify_new_task_after_terminal,'verify_modal_timeout':verify_modal_timeout,'access_connection':access_connection,'inspect_target':inspect_target,'alias':alias,'wire':wire,'route':route,'direct':direct,'legacy':legacy,'recipient':endpoint,'app_pid':app.pid})
         raise SystemExit(0)
     if private:
         editor_file=root/'editor-value.txt';editor_file.write_text('')
@@ -691,8 +739,7 @@ try:
         click(1150,64);wait('Interaction mode')
         if direct:wait(wire)
         clickphrase('Background');wait('App or process name')
-        clickphrase('App or process name')
-        xdo('key','--clearmodifiers','ctrl+a');xdo('type','--clearmodifiers',target)
+        exact_task_input('Application name',target)
         clickphrase('60 seconds');xdo('key','Home','Down','Down','Down','Return');wait('300 seconds')
         screen('background-settings')
         click(1150,64)
@@ -717,7 +764,7 @@ try:
     screen('start-consent')
     if private:
         wait(target)
-        if direct:wait('OpenAI compatible');wait(endpoint)
+        if direct:verify_direct_start_disclosure('OpenAI compatible',endpoint,target,300)
         try:verify_modal_timeout()
         except RuntimeError:
             # Never approve an unverified timeout. Cancel and change the visible
@@ -738,18 +785,37 @@ try:
                 paths=list(folder_path.iterdir());return len(paths)==1 and paths[0].name=='QA-FOLDER' and paths[0].is_dir() and not paths[0].is_symlink() and list(paths[0].iterdir())==[]
             if not controls:return editor_file.read_text()=='FREEFALL TEST OK'
             state=json.loads(control_state.read_text())
+            if mock_transport:return state==before
             return state['count']==(2 if ghost_mode else 1) and state['reference']=='UNCHANGED' and state['flag'] is False and (state['text']=='SYNTHETIC OK' and state['entry_changes']>=1 if mock_action else state['text']=='' and state['entry_changes']==0)
-        end=time.monotonic()+300
+        if mock_cancel:
+            assert first_request.wait(25),'No actual managed image request reached cancellation fixture'
+            print('Actual synthetic recipient image request entered bounded no-output hold; requesting normal Stop control',flush=True)
+            xdo('windowraise',wid);xdo('windowfocus',wid);task_controls().action('Stop active task')
+        end=time.monotonic()+(35 if mock_cancel else 300)
         while time.monotonic()<end:
             if tracker.poll()['quiet_after_both']:break
             time.sleep(.5)
-        terminal,terminal_transcript=terminal_after_owned(tracker)
+        if mock_cancel:cancel_release.set()
+        terminal,terminal_transcript,terminal_evidence=terminal_after_owned(tracker,expected_cancel=mock_cancel)
+        if mock_transport:
+            assert actual_oracle(),'Synthetic transport stress unexpectedly mutated scoped target'
+            assert terminal==('stopped' if mock_cancel else 'error'),'Unexpected actual terminal status for synthetic transport stress'
+            assert not gateway_errors and calls and all(c['image'] and c['tools']==0 for c in calls)
+            assert all(c['action']==('hold' if mock_cancel else 'invalid_dsl') for c in calls)
+            if mock_cancel:assert len(calls)==1,'Cancellation allowed more than one actual provider request'
+            else:assert len(calls)<=8,'Original invalid DSL exceeded bounded retry guard'
+            accepted=re.findall(r'c_[A-Za-z0-9]+\s+ok=true',terminal_transcript)
+            assert not accepted,'Synthetic invalid/cancel attempt produced accepted core command receipt'
+            print('NON_LLM_TRANSPORT PASS phase='+phase+' actual_image_requests='+str(len(calls))+' terminal='+terminal+' independent_state_unchanged=true accepted_commands=0',flush=True)
+            raise SystemExit(0)
         if folder:
             paths=list(folder_path.iterdir());print('Independent actual confined file-manager outcome: path_count='+str(len(paths))+'; exact_empty_folder='+str(actual_oracle()),flush=True)
         elif controls:
             final=json.loads(control_state.read_text())
             print('Independent synthetic controls outcome: count='+str(final['count'])+'; exact_text='+str(final['text']=='SYNTHETIC OK')+'; text_empty='+str(final['text']=='')+'; entry_changes='+str(final['entry_changes'])+'; unrelated_unchanged='+str(final['reference']=='UNCHANGED' and not final['flag']),flush=True)
         else:print('Independent editor outcome: exact='+str(editor_file.read_text()=='FREEFALL TEST OK')+'; empty='+str(editor_file.read_text()=='')+'; length='+str(len(editor_file.read_text())),flush=True)
+        if terminal_evidence['transcript_source']=='unavailable':print('Actual terminal failure only: no fresh current transcript',flush=True)
+        if terminal_transcript:exact_synthetic_error(terminal_transcript)
         if not actual_oracle() and real_ghost_probe:print('Actual supplemental model ghost evidence: '+json.dumps(real_ghost_probe.finish(False),separators=(',',':')),flush=True)
         assert actual_oracle(),'Actual independent synthetic control oracle failed'
         screen('actual-control-result');action_at=time.monotonic()
@@ -757,7 +823,6 @@ try:
         assert actual_oracle(),'Independent fixture changed before session completion'
         if ghost_mode:ghost.finish()
         if real_ghost_probe:print('Actual supplemental model ghost evidence: '+json.dumps(real_ghost_probe.finish(True),separators=(',',':')),flush=True)
-        exact_synthetic_error(terminal_transcript)
         if mock_action:
             assert [x['action'] for x in calls if x['action']!='wait']==['press','type','done'] and all(x['image'] and x['tools']==0 for x in calls)
             print('PASS: deterministic mock Background actual scoped accessible click and type; no LLM inference counted',flush=True)
@@ -769,10 +834,11 @@ try:
 except Exception:
     if ghost_mode and ghost is not None:ghost.report_failure()
     safe_diagnostic()
-    if private:exact_synthetic_error()
+    if private and 'terminal_evidence' not in locals():exact_synthetic_error()
     raise
 finally:
     if ghost is not None:ghost.close()
     if real_ghost_probe and not real_ghost_probe.stop.is_set():real_ghost_probe.finish(False)
     stop(editor);stop(app)
+    cancel_release.set()
     if gateway:gateway.shutdown();gateway.server_close()

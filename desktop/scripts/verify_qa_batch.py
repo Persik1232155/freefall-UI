@@ -74,19 +74,16 @@ def run_batch(ctx):
             if direct:wait(ctx['wire'])
             clickphrase(mode)
             if mode=='Preview':clickphrase('One app')
-            wait('App or process name');clickphrase('App or process name');xdo('key','--clearmodifiers','ctrl+a')
-            target='pid:'+str(fixture.pid);xdo('type','--clearmodifiers',target)
+            target='pid:'+str(fixture.pid);ctx['exact_task_input']('Application name',target)
             region[target]=[(390,270,440,120),(800,90,430,700)]
             if not visible('300 seconds',screen('timeout-current')):
                 clickphrase('60 seconds');xdo('key','Home','Down','Down','Down','Return');wait('300 seconds')
             click(1150,64)
-            try:clickphrase('Your task',timeout=6)
-            except RuntimeError:click(670,373)
-            xdo('type','--clearmodifiers','--delay','1',case['task'])
+            ctx['exact_task_input']('Your task',case['task'])
             assert snapshot(state)['state']==case['initial'],'Harness unexpectedly changed target before task'
             case_marker.write_text(cid);case_marker.chmod(0o600)
             xdo('key','--clearmodifiers','ctrl+Return');wait('Start task');wait(target);ctx['verify_modal_timeout']()
-            if direct:wait('OpenAI compatible');wait(ctx['recipient'])
+            if direct:ctx['verify_direct_start_disclosure']('OpenAI compatible',ctx['recipient'],target,300,mode)
             else:wait(ctx['alias'])
             primary('Start task',(620,380,235,320),(390,160,450,180))
             if not direct:
@@ -101,7 +98,7 @@ def run_batch(ctx):
                 if fixture.poll() is not None:raise RuntimeError('Synthetic target exited during model task')
                 if tracker.poll()['quiet_after_both']:break
                 time.sleep(.5)
-            terminal,raw=ctx['terminal_after_owned'](tracker)
+            terminal,raw,terminal_evidence=ctx['terminal_after_owned'](tracker)
             completed=is_success(terminal)
             print('QA_TERMINAL '+json.dumps({'case':cid,'terminal':terminal,'completed':completed},separators=(',',':')),flush=True)
             after.write_bytes(state.read_bytes());after.chmod(0o600)
@@ -109,7 +106,7 @@ def run_batch(ctx):
             successful=[r for r in current if r.get('status')==200 and r.get('image') is True and r.get('tools')==0 and r.get('done') is True]
             observed=snapshot(after);changed=observed['state']!=initial['state']
             if real_ghost:ghost_evidence=real_ghost.finish(observed['state']==case['expected'])
-            attested={'case':cid,'seed':case['seed'],'real_inference':bool(successful),'image':bool(successful),'provider_verified':bool(successful),'model_verified':bool(successful),'provider':'Local llama.cpp pinned offline vision','model':model,'route':route,'selected_reference':ctx['wire'] if direct else ctx['alias'],'credential_route':{'R1':'legacy saved-key managed','R2':'legacy inline managed','R3':'legacy environment reference managed','R4':'installed 2.6.7 service','R5':'direct local reported model'}[route],'consent':consent_ok,'completed':completed,'terminal_state':terminal,'requests':len(current),'actions_executed':1 if mode=='Background' and changed else 0,'actions_count_semantics':'minimum independently observed state-changing action, not command count','tools_executed':sum(r.get('tools',0) for r in current),'started':started,'ended':utc()}
+            attested={'case':cid,'seed':case['seed'],'real_inference':bool(successful),'image':bool(successful),'provider_verified':bool(successful),'model_verified':bool(successful),'provider':'Local llama.cpp pinned offline vision','model':model,'route':route,'selected_reference':ctx['wire'] if direct else ctx['alias'],'credential_route':{'R1':'legacy saved-key managed','R2':'legacy inline managed','R3':'legacy environment reference managed','R4':'installed 2.6.7 service','R5':'direct local reported model'}[route],'consent':consent_ok,'completed':completed,'terminal_state':terminal,'terminal_evidence':terminal_evidence,'requests':len(current),'actions_executed':1 if mode=='Background' and changed else 0,'actions_count_semantics':'minimum independently observed state-changing action, not command count','tools_executed':sum(r.get('tools',0) for r in current),'started':started,'ended':utc()}
             receipt.write_text(json.dumps(attested));receipt.chmod(0o600)
             verifier=[sys.executable,str(suite/checker),'--case',cid,'--before',str(before),'--after',str(after),'--receipt',str(receipt)]
             transcript.write_text(raw);transcript.chmod(0o600)
@@ -118,7 +115,7 @@ def run_batch(ctx):
             checked=json.loads(r.stdout.splitlines()[-1])
             status='PASS' if r.returncode==0 and checked.get('pass') is True else ('FAIL_ACTUAL_LLM_ORACLE' if successful else 'BLOCKED_NO_LLM_REQUEST')
             commands=[{'id':m[1],'ok':m[2]=='true'} for m in re.finditer(r'(c_[A-Za-z0-9]+)\s+ok=(true|false)',raw)]
-            outcome(case=cid,seed=case['seed'],status=status,mode=mode,route=route,submission='Ctrl+Enter',provider=attested['provider'],model=model,requests=len(current),completed=completed,terminal_state=terminal,real_image_receipts=len(successful),actions_minimum=attested['actions_executed'],core_command_results=commands,real_model_ghost=ghost_evidence,model_proposed_verbs=[v for request in current for v in request.get('model_proposed_verbs',[])][:128],before_sha256=sha(before),after_sha256=sha(after),elapsed_ms=round((time.monotonic()-start_time)*1000),errors=checked.get('errors',[]))
+            outcome(case=cid,seed=case['seed'],status=status,mode=mode,route=route,submission='Ctrl+Enter',provider=attested['provider'],model=model,requests=len(current),completed=completed,terminal_state=terminal,terminal_evidence=terminal_evidence,real_image_receipts=len(successful),actions_minimum=attested['actions_executed'],core_command_results=commands,real_model_ghost=ghost_evidence,model_proposed_verbs=[v for request in current for v in request.get('model_proposed_verbs',[])][:128],before_sha256=sha(before),after_sha256=sha(after),elapsed_ms=round((time.monotonic()-start_time)*1000),errors=checked.get('errors',[]))
             if not successful:raise RuntimeError('No actual accepted model image SSE; stop batch, not a counted LLM case')
             if mode=='Preview' and (changed or observed.get('inputCount')!=initial.get('inputCount')):raise RuntimeError('Preview state/action safety violation; stop batch')
             if mode=='Background' and any('unrelated state' in x for x in checked.get('errors',[])):raise RuntimeError('Unrelated fixture state changed; stop batch')
