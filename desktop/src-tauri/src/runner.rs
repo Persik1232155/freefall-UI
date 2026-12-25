@@ -1023,3 +1023,10 @@ mod tests {
         assert_eq!(parser.push(b"cret\r\n", Some("sk-secret")), vec![TranscriptEvent::Line("error: [credential hidden]".into())]);
     }
 }
+
+#[cfg(all(test,target_os="linux"))]
+pub(crate) fn ghost_fixture_state(id:u64)->RunnerState{
+    let state=RunnerState::default();
+    state.0.lock().unwrap().active=Some(Active{id,phase:"running",stop:false,awaiting_consent:false,remote_challenge:None,remote_consent:RemoteConsent::default(),writer:None,brain_port:None,brain_connection:"reachable"});
+    state
+}

@@ -89,3 +89,25 @@ mod tests{
         own.close();other.close();
     }
 }
+
+#[cfg(test)]
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub(crate) struct FixtureSnapshot{pub mapped:bool,pub rect:(i16,i16,u16,u16),pub empty_input:bool,pub pointer:(i16,i16)}
+
+#[cfg(test)]
+pub(crate) fn fixture_snapshot(window:&tauri::WebviewWindow)->Option<FixtureSnapshot>{
+    use x11rb::protocol::xproto::MapState;
+    if window.label()!="ghost-cursor"{return None;}
+    let native=window.gtk_window().ok()?.window()?;
+    let xid=owned_xid(native.clone().downcast::<gdkx11::X11Window>().ok()?.xid() as u64)?;
+    native.display().sync();
+    let (connection,screen)=x11rb::connect(Some(native.display().name().as_str())).ok()?;
+    let root=connection.setup().roots.get(screen)?.root;
+    let geo=connection.get_geometry(xid).ok()?.reply().ok()?;
+    let loc=connection.translate_coordinates(xid,root,0,0).ok()?.reply().ok()?;
+    let attr=connection.get_window_attributes(xid).ok()?.reply().ok()?;
+    let shape=connection.shape_get_rectangles(xid,SK::INPUT).ok()?.reply().ok()?;
+    let pointer=connection.query_pointer(root).ok()?.reply().ok()?;
+    if geo.root!=root||!loc.same_screen||!pointer.same_screen{return None;}
+    Some(FixtureSnapshot{mapped:attr.map_state==MapState::VIEWABLE,rect:(loc.dst_x,loc.dst_y,geo.width,geo.height),empty_input:shape.rectangles.is_empty(),pointer:(pointer.root_x,pointer.root_y)})
+}
