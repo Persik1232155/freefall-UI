@@ -1,0 +1,116 @@
+name: Verify pinned Windows core startup arguments and original consent (no release)
+on:
+  push:
+    branches:
+      - windows-058-core-start-probe
+permissions:
+  contents: read
+  actions: read
+jobs:
+  native:
+    if: github.repository == 'Persik1232155/freefall-UI' && github.ref == 'refs/heads/windows-058-core-start-probe'
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: windows-core
+          run-id: 51838783280
+          github-token: ${{ github.token }}
+          repository: Persik1232155/freefall-UI
+          path: ${{ runner.temp }}/freefall-core
+      - name: Stage exact verified official upstream runtime
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $tar="$env:RUNNER_TEMP/freefall-core/windows-core.tar"
+          if((Get-FileHash $tar -Algorithm SHA256).Hash.ToLowerInvariant() -ne '594b02d4192ed191102011623354fb3ec416ce72ab90b6b72b8df284aa30d792'){throw 'Official upstream runtime archive identity mismatch'}
+          New-Item -ItemType Directory -Force desktop/src-tauri/resources/core |Out-Null
+          tar -xf $tar -C desktop/src-tauri/resources/core
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+          rustup toolchain install 1.101.0 --profile minimal --no-self-update
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+          rustup override set 1.101.0
+      - name: Rebuild official upstream client and brain with exact timer and observer patches
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:RUSTUP_TOOLCHAIN = '1.101.0'
+          $source = Join-Path $env:RUNNER_TEMP 'core-src'
+          $patch = Join-Path $env:RUNNER_TEMP 'upstream-no-time-limit.patch'
+          python -c "import pathlib,subprocess,sys; pathlib.Path(sys.argv[1]).write_bytes(subprocess.check_output(['git','show','HEAD:desktop/core-patches/upstream-no-time-limit.patch']))" "$patch"
+          if ($LASTEXITCODE -ne 0) { throw 'Read reviewed timer patch failed' }
+          if ((Get-FileHash $patch -Algorithm SHA256).Hash.ToLowerInvariant() -ne '78e954c5a5ab084f900990597c459eeaf43274da5607acd8d3d4ad1dabe197d6') { throw 'Timer patch SHA mismatch' }
+          git -c advice.detachedHead=false -c core.autocrlf=false clone --depth=1 --branch v0.3.1 https://github.com/walidboulanouar/freefall.git "$source"
+          if ($LASTEXITCODE -ne 0) { throw 'Upstream checkout failed' }
+          if ((git -C "$source" rev-parse HEAD).Trim() -ne '88520b21c6afdb85ad616d3486ca6cf988a40eeb') { throw 'Upstream commit mismatch' }
+          git -C "$source" apply --check "$patch"
+          if ($LASTEXITCODE -ne 0) { throw 'Timer patch check failed' }
+          git -C "$source" apply "$patch"
+          if ($LASTEXITCODE -ne 0) { throw 'Timer patch failed' }
+          $observer = Join-Path $env:RUNNER_TEMP 'upstream-ghost-observer.patch'
+          python -c "import hashlib,pathlib,subprocess,sys; path='desktop/core-patches/upstream-ghost-client.patch'; content=subprocess.check_output(['git','show','HEAD:'+path]); assert hashlib.sha256(content).hexdigest()=='2603c509aa9976cc85dbe51ad4b0a7d631ebd11d6ac6a43132012ba0bb05f597'; pathlib.Path(sys.argv[1]).write_bytes(content); print('Reviewed observer source:',path)" "$observer"
+          if ($LASTEXITCODE -ne 0) { throw 'Read reviewed observer patch failed' }
+          if ((Get-FileHash $observer -Algorithm SHA256).Hash.ToLowerInvariant() -ne '2603c509aa9976cc85dbe51ad4b0a7d631ebd11d6ac6a43132012ba0bb05f597') { throw 'Observer patch SHA mismatch' }
+          git -C "$source" apply --check "$observer"
+          if ($LASTEXITCODE -ne 0) { throw 'Observer patch check failed' }
+          git -C "$source" apply "$observer"
+          if ($LASTEXITCODE -ne 0) { throw 'Observer patch failed' }
+          git -C "$source" diff --exit-code -- clients/Cargo.lock
+          if ($LASTEXITCODE -ne 0) { throw 'Unexpected upstream Cargo.lock change' }
+          python -c "import subprocess,sys; root,*patches=sys.argv[1:]; allowed={line.split(chr(9),2)[2] for p in patches for line in subprocess.check_output(['git','-C',root,'apply','--numstat',p],text=True).splitlines()}; changed=set(subprocess.check_output(['git','-C',root,'diff','--name-only','HEAD'],text=True).splitlines())|set(subprocess.check_output(['git','-C',root,'ls-files','--others','--exclude-standard'],text=True).splitlines()); assert changed==allowed and changed; print('Exact reviewed changed paths:',sorted(changed))" "$source" "$patch" "$observer"
+          if ($LASTEXITCODE -ne 0) { throw 'Upstream reviewed patch path verification failed' }
+          git -C "$source" diff --check
+          if ($LASTEXITCODE -ne 0) { throw 'Reviewed patch diff failed' }
+          cargo test --manifest-path "$source/clients/Cargo.toml" --locked -p freefall-client-core --lib
+          if ($LASTEXITCODE -ne 0) { throw 'Core runner tests failed' }
+          $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $HOME '.cargo' }
+          $oldFlags = $env:RUSTFLAGS
+          $env:RUSTFLAGS = "-C target-feature=+crt-static --remap-path-prefix=$source=freefall --remap-path-prefix=$cargoHome=cargo"
+          cargo build --locked --release --manifest-path "$source/clients/Cargo.toml" -p freefall-windows --bin freefall-windows
+          if ($LASTEXITCODE -ne 0) { throw 'Patched Windows client build failed' }
+          $env:RUSTFLAGS = $oldFlags
+          $client = Join-Path $source 'clients/target/release/freefall-windows.exe'
+          python -I "$source/scripts/ci/check_msi.py" imports "$client"
+          if ($LASTEXITCODE -ne 0) { throw 'Windows client DLL dependency check failed' }
+          python desktop/scripts/finish-windows-core.py "$source" desktop/src-tauri/resources/core/windows "$client" "$patch" "$observer"
+          if ($LASTEXITCODE -ne 0) { throw 'Patched Windows runtime verification failed' }
+      - name: Build exact portable terminal and unique synthetic editor
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          Copy-Item desktop/src-tauri/Cargo.lock desktop/windows-core-start-probe/Cargo.lock
+          $env:CARGO_TARGET_DIR="$env:RUNNER_TEMP/core-start-probe-target"
+          cargo metadata --format-version 1 --manifest-path desktop/windows-core-start-probe/Cargo.toml |Out-Null
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+          python -c "import tomllib; a=tomllib.load(open('desktop/src-tauri/Cargo.lock','rb')); b=tomllib.load(open('desktop/windows-core-start-probe/Cargo.lock','rb')); identities=lambda x:{(p['name'],p['version'],p.get('checksum')) for p in x['package'] if p.get('source')}; assert identities(b)<=identities(a),identities(b)-identities(a); print('Exact shared registry pins for portable terminal verified')"
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+          cargo build --release --locked --manifest-path desktop/windows-core-start-probe/Cargo.toml
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+          dotnet build desktop/windows-core-start-probe/editor/FreefallCoreFixtureEditor.csproj -c Release
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+      - name: Actual core no-sharing argument and target A/B
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $probe=(Resolve-Path "$env:RUNNER_TEMP/core-start-probe-target/release/freefall-core-start-probe.exe").Path
+          $python=(Resolve-Path 'desktop/src-tauri/resources/core/windows/runtime/brain/python/python.exe').Path
+          $client=(Resolve-Path 'desktop/src-tauri/resources/core/windows/client/bin/freefall-windows.exe').Path
+          $editor=(Resolve-Path 'desktop/windows-core-start-probe/editor/bin/Release/net8.0-windows/FreefallCoreFixtureEditor.exe').Path
+          $rules=@()
+          try{
+            foreach($program in @($python,$client)){
+              $name='Freefall synthetic original core probe '+[guid]::NewGuid().ToString('N')
+              New-NetFirewallRule -DisplayName $name -Direction Outbound -Action Block -Program $program -RemoteAddress @('0.0.0.0-126.255.255.255','128.0.0.0-255.255.255.255','::2-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff') -Profile Any |Out-Null
+              $rules+=,$name
+              if(!(Get-NetFirewallRule -DisplayName $name|Where-Object Enabled -eq 'True')){throw 'Loopback-only guard unavailable'}
+            }
+            $env:FREEFALL_CI_LOOPBACK_GUARD='1'
+            & $probe $python $client $editor
+            if($LASTEXITCODE){exit $LASTEXITCODE}
+          } finally {
+            foreach($name in $rules){Remove-NetFirewallRule -DisplayName $name}
+          }

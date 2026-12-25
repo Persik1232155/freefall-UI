@@ -1,0 +1,234 @@
+#![cfg(windows)]
+#[path="../../src-tauri/src/windows_platform.rs"]
+mod windows_platform;
+#[path="../../src-tauri/src/windows_terminal.rs"]
+mod windows_terminal;
+
+use portable_pty::{native_pty_system,CommandBuilder,PtySize};
+use rand::RngCore;
+use std::{io::{Read,Write},net::{TcpListener,TcpStream,Ipv4Addr,SocketAddr},os::windows::{process::CommandExt,io::AsRawHandle},path::{Path,PathBuf},process::{Child,Command,Stdio},sync::{mpsc,Arc,atomic::{AtomicBool,AtomicUsize,Ordering}},thread,time::{Duration,Instant}};
+use windows_sys::Win32::{Foundation::{HWND,LPARAM,CloseHandle},System::Threading::{OpenProcess,QueryFullProcessImageNameW,PROCESS_QUERY_LIMITED_INFORMATION},UI::WindowsAndMessaging::{EnumWindows,IsWindowVisible,GetWindowThreadProcessId,GetWindowTextW}};
+
+const CONFIG:&[u8]=b"log_sessions = false\napp_notes = false\nconfirmations = true\ndrive_allowed = false\nmax_tokens = 512\n";
+
+const CONSENT_START: &str = "Freefall sends your screen, the text you type and the text of the app you use to ";
+const CONSENT_END: &str = "Press Enter to accept, or type n and Enter to stop: ";
+const LINE_LIMIT: usize = 64 * 1024;
+#[derive(Default)]
+struct Transcript {
+    buf: Vec<u8>,
+    discarding: bool,
+    owner_verified: bool,
+    gate_complete: bool,
+    prompt_seen: bool,
+    #[cfg(windows)]
+    vt: crate::windows_terminal::VtFilter,
+}
+
+#[derive(Debug, PartialEq)]
+enum TranscriptEvent {
+    #[cfg(windows)]
+    StartupCursorReport,
+    Line(String),
+    Consent(String),
+    GateReady,
+    OwnerVerified,
+}
+
+fn safe_text(bytes: &[u8], credential: Option<&str>) -> String {
+    let decoded = String::from_utf8_lossy(bytes);
+    let redacted = if let Some(key) = credential.filter(|s| !s.is_empty()) {
+        decoded.replace(key, "[credential hidden]")
+    } else {
+        decoded.into_owned()
+    };
+    redacted.chars().filter(|c| !c.is_control() || *c == '\t').collect()
+}
+
+impl Transcript {
+    fn push(&mut self, bytes: &[u8], key: Option<&str>) -> Vec<TranscriptEvent> {
+        let mut events = Vec::new();
+        #[cfg(windows)]
+        let filtered = self.vt.clean(bytes);
+        #[cfg(windows)]
+        if self.vt.take_startup_cursor_report() && !self.owner_verified && !self.gate_complete && !self.prompt_seen {
+            events.push(TranscriptEvent::StartupCursorReport);
+        }
+        #[cfg(windows)]
+        let bytes = filtered.as_slice();
+        for &b in bytes {
+            if self.discarding {
+                if b == b'\n' {
+                    self.discarding = false;
+                    events.push(TranscriptEvent::Line("[Long output line omitted]".into()));
+                }
+                continue;
+            }
+            if b == b'\n' {
+                let line = safe_text(&self.buf, key);
+                self.buf.clear();
+                if line == "brain verified: it is the brain this launch started" {
+                    self.owner_verified = true;
+                    events.push(TranscriptEvent::OwnerVerified);
+                }
+                if self.owner_verified && !self.gate_complete && line.starts_with("consent: accepted ") {
+                    self.gate_complete = true;
+                    events.push(TranscriptEvent::GateReady);
+                }
+                if !line.is_empty() && !(self.prompt_seen && matches!(line.as_str(), "y" | "n")) {
+                    events.push(TranscriptEvent::Line(line));
+                }
+            } else if self.buf.len() == LINE_LIMIT {
+                self.buf.clear();
+                self.discarding = true;
+            } else {
+                self.buf.push(b);
+                if self.owner_verified && !self.gate_complete && !self.prompt_seen
+                    && self.buf.starts_with(CONSENT_START.as_bytes())
+                    && self.buf.ends_with(CONSENT_END.as_bytes())
+                {
+                    self.prompt_seen = true;
+                    events.push(TranscriptEvent::Consent(safe_text(&self.buf, key)));
+                    self.buf.clear();
+                }
+            }
+        }
+        events
+    }
+}
+
+
+struct Owned(Child,windows_platform::Job);
+impl Drop for Owned{fn drop(&mut self){let _=self.0.stdin.take();let _=self.0.kill();let _=self.0.wait();}}
+fn launch(mut cmd:Command)->Result<Owned,&'static str>{
+    let job=windows_platform::Job::new().map_err(|_|"job creation")?;
+    let mut child=cmd.spawn().map_err(|_|"child spawn")?;
+    if job.assign(child.as_raw_handle()).is_err()||!job.contains(child.as_raw_handle()){let _=child.kill();let _=child.wait();return Err("job assignment");}
+    Ok(Owned(child,job))
+}
+struct Profile(PathBuf);
+impl Drop for Profile{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+
+fn unique_editor(pid:u32,exe:&Path)->bool{
+    struct Match{pid:u32,exe:PathBuf,found:usize,owner:usize}
+    unsafe extern "system" fn inspect(hwnd:HWND,p:LPARAM)->windows_sys::core::BOOL{
+        let state=&mut *(p as *mut Match);
+        if IsWindowVisible(hwnd)==0{return 1}
+        let mut pid=0;GetWindowThreadProcessId(hwnd,&mut pid);
+        let handle=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,0,pid);
+        if handle.is_null(){return 1}
+        let mut buf=[0u16;32768];let mut len=buf.len() as u32;
+        let ok=QueryFullProcessImageNameW(handle,0,buf.as_mut_ptr(),&mut len);
+        CloseHandle(handle);
+        if ok==0{return 1}
+        let image=PathBuf::from(String::from_utf16_lossy(&buf[..len as usize]));
+        if image.file_name().and_then(|n|n.to_str()).zip(state.exe.file_name().and_then(|n|n.to_str())).is_some_and(|(a,b)|a.eq_ignore_ascii_case(b)){
+            state.found+=1;
+            let mut title=[0u16;128];let n=GetWindowTextW(hwnd,title.as_mut_ptr(),title.len() as i32);
+            if pid==state.pid&&image.to_string_lossy().eq_ignore_ascii_case(&state.exe.to_string_lossy())&&n>0&&String::from_utf16_lossy(&title[..n as usize])=="FreefallCoreFixtureEditor"{state.owner+=1;}
+        }
+        1
+    }
+    let mut state=Match{pid,exe:exe.to_owned(),found:0,owner:0};
+    unsafe{EnumWindows(Some(inspect),&mut state as *mut _ as LPARAM);}
+    state.found==1&&state.owner==1
+}
+fn owner_token()->String{let mut b=[0u8;32];rand::rngs::OsRng.fill_bytes(&mut b);b.iter().map(|n|format!("{n:02x}")).collect()}
+fn local_port()->u16{TcpListener::bind((Ipv4Addr::LOCALHOST,0)).unwrap().local_addr().unwrap().port()}
+
+#[derive(Default)]
+struct Attestation {exit:u32,owner:bool,disclosed:bool,declined:bool,accepted:bool,unknown_width:bool,target_missing:bool,graphics_unavailable:bool,terminal_problem:bool,other_error:bool,refused:bool}
+fn case(client:&Path,env:&[(String,String)],url:&str,target:&str,with_width:bool)->Result<Attestation,&'static str>{
+    let pair=native_pty_system().openpty(PtySize{rows:28,cols:8192,pixel_width:0,pixel_height:0}).map_err(|_|"private terminal")?;
+    let mut reader=pair.master.try_clone_reader().map_err(|_|"terminal reader")?;
+    let mut writer=pair.master.take_writer().map_err(|_|"terminal writer")?;
+    let mut command=CommandBuilder::new(client);command.cwd(client.parent().ok_or("client parent")?);command.env_clear();
+    for (k,v) in env{command.env(k,v);}
+    command.args(["--brain",url,"--mode","background"]);
+    if with_width{command.args(["--max-width","1280"]);}
+    command.args(["--text","Synthetic no-sharing test","--seconds","300","--private",target]);
+    let job=windows_platform::Job::new().map_err(|_|"client job")?;
+    let mut child=pair.slave.spawn_command(command).map_err(|_|"client launch")?;
+    if !child.as_raw_handle().is_some_and(|h|job.assign(h).is_ok()&&job.contains(h)){let _=child.kill();let _=child.wait();return Err("client containment");}
+    drop(pair.slave);
+    let(tx,rx)=mpsc::channel();
+    thread::spawn(move||{let mut b=[0u8;8192];loop{match reader.read(&mut b){Ok(0)|Err(_)=>break,Ok(n)=>{if tx.send(b[..n].to_vec()).is_err(){break;}}}}});
+    let mut a=Attestation::default();let mut parser=Transcript::default();let deadline=Instant::now()+Duration::from_secs(40);let mut exit_at=None;
+    loop{
+        if let Ok(bytes)=rx.recv_timeout(Duration::from_millis(50)){
+            for event in parser.push(&bytes,None){
+                match event{
+                    TranscriptEvent::StartupCursorReport=>{windows_terminal::reply_startup_cursor(&mut *writer).map_err(|_|"terminal cursor")?;}
+                    TranscriptEvent::OwnerVerified=>a.owner=true,
+                    TranscriptEvent::Consent(_question)=>{a.disclosed=true;writer.write_all(b"n\r").and_then(|_|writer.flush()).map_err(|_|"normal refusal")?;a.declined=true;}
+                    TranscriptEvent::GateReady=>a.accepted=true,
+                    TranscriptEvent::Line(line)=>{
+                        let l=line.to_ascii_lowercase();
+                        if l.contains("unknown argument --max-width"){a.unknown_width=true;}
+                        if l.contains("no screen sent: you did not accept"){a.refused=true;}
+                        if l.contains("no visible window of an app named"){a.target_missing=true;}
+                        if l.contains("capture")&&(l.contains("not supported")||l.contains("unavailable")||l.contains("no monitor")||l.contains("session 0")){a.graphics_unavailable=true;}
+                        if l.contains("terminal")&&l.contains("error"){a.terminal_problem=true;}
+                        if l.starts_with("error:")&&!a.target_missing&&!a.graphics_unavailable&&!a.terminal_problem{a.other_error=true;}
+                    }
+                }
+            }
+        }
+        if exit_at.is_none(){if let Some(status)=child.try_wait().map_err(|_|"client status")?{a.exit=status.exit_code();exit_at=Some(Instant::now());}}
+        if exit_at.is_some_and(|t|t.elapsed()>Duration::from_secs(1)){break;}
+        if Instant::now()>=deadline{let _=child.kill();let _=child.wait();return Err("client deadline before normal refusal");}
+    }
+    drop(writer);drop(pair.master);drop(job);
+    Ok(a)
+}
+fn report(label:&str,a:&Attestation){
+    println!("Actual core case={} exit={} owner={} disclosure={} declined={} accepted={} unknownWidth={} targetMissing={} graphicsUnavailable={} terminalProblem={} otherError={} refusalAttested={}",label,a.exit,a.owner,a.disclosed,a.declined,a.accepted,a.unknown_width,a.target_missing,a.graphics_unavailable,a.terminal_problem,a.other_error,a.refused);
+}
+fn run()->Result<(),&'static str>{
+    if std::env::var("GITHUB_ACTIONS").as_deref()!=Ok("true")||std::env::var("FREEFALL_CI_LOOPBACK_GUARD").as_deref()!=Ok("1"){return Err("synthetic CI only")}
+    let mut args=std::env::args_os().skip(1);let python=PathBuf::from(args.next().ok_or("python")?);let client=PathBuf::from(args.next().ok_or("client")?);let editor_path=PathBuf::from(args.next().ok_or("editor")?);
+    windows_platform::ensure_parent_job().map_err(|_|"parent job")?;
+    let profile=Profile(windows_platform::private_workspace("freefall-opencode-service-").map_err(|_|"profile root")?);
+    let home=windows_platform::create_private_dir(&profile.0.join("home")).map_err(|_|"profile home")?;
+    let appdata=windows_platform::create_private_dir(&home.join("appdata")).map_err(|_|"profile appdata")?;
+    let local=windows_platform::create_private_dir(&home.join("localappdata")).map_err(|_|"profile local")?;
+    let temp=windows_platform::create_private_dir(&home.join("temp")).map_err(|_|"profile temp")?;
+    std::env::set_var("TEMP",&temp);std::env::set_var("TMP",&temp);
+    let sys=std::env::var("SystemRoot").map_err(|_|"system root")?;
+    let env=vec![("SYSTEMROOT".into(),sys.clone()),("WINDIR".into(),sys),("USERPROFILE".into(),home.to_string_lossy().into_owned()),("APPDATA".into(),appdata.to_string_lossy().into_owned()),("LOCALAPPDATA".into(),local.to_string_lossy().into_owned()),("TEMP".into(),temp.to_string_lossy().into_owned()),("TMP".into(),temp.to_string_lossy().into_owned())];
+    let mut editor_cmd=Command::new(&editor_path);editor_cmd.env_clear().envs(env.iter().map(|(k,v):&(String,String)|(k,v))).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    let mut editor=launch(editor_cmd)?;
+    let wait=Instant::now()+Duration::from_secs(15);
+    while !unique_editor(editor.0.id(),&editor_path){if Instant::now()>=wait||editor.0.try_wait().map_err(|_|"editor status")?.is_some(){return Err("unique synthetic editor visibility");}thread::sleep(Duration::from_millis(100));}
+    println!("PASS unique owned synthetic editor, exact executable and visible window");
+    let config=windows_platform::PrivateSessionConfig::create(CONFIG).map_err(|_|"private config")?;
+    let gateway=TcpListener::bind((Ipv4Addr::LOCALHOST,0)).map_err(|_|"loopback gateway")?;gateway.set_nonblocking(true).map_err(|_|"gateway nonblocking")?;
+    let gateway_url=format!("http://127.0.0.1:{}/v1",gateway.local_addr().map_err(|_|"gateway address")?.port());
+    let requests=Arc::new(AtomicUsize::new(0));let done=Arc::new(AtomicBool::new(false));
+    let rq=requests.clone();let dd=done.clone();
+    let watcher=thread::spawn(move||{while !dd.load(Ordering::SeqCst){if let Ok((mut stream,_))=gateway.accept(){rq.fetch_add(1,Ordering::SeqCst);let _=stream.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");}thread::sleep(Duration::from_millis(20));}});
+    let provider=[("FREEFALL_PROVIDER".to_owned(),"openai-compatible:fixture-vision-wire".to_owned()),("FREEFALL_OPENAI_COMPATIBLE_BASE_URL".to_owned(),gateway_url),("OPENAI_COMPATIBLE_API_KEY".to_owned(),owner_token())];
+    let token=owner_token();let port=local_port();let url=format!("ws://127.0.0.1:{port}/v1/session");
+    let mut brain_cmd=Command::new(&python);brain_cmd.current_dir(python.parent().ok_or("python parent")?).args(["-I","-B","-m","freefall.cli","serve","--host","127.0.0.1","--port",&port.to_string(),"--only-named-hosted","--config"]).arg(config.path()).creation_flags(0x08000000).env_clear().envs(env.iter().map(|(k,v)|(k,v))).envs(provider.iter().map(|(k,v)|(k,v))).env("FREEFALL_EXIT_WITH_APP","1").env("FREEFALL_OWNER_TOKEN",&token).env("FREEFALL_MAX_SECONDS","300").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut brain=launch(brain_cmd)?;
+    for reader in [brain.0.stdout.take().map(|x|Box::new(x) as Box<dyn Read+Send>),brain.0.stderr.take().map(|x|Box::new(x) as Box<dyn Read+Send>)].into_iter().flatten(){thread::spawn(move||{let mut r=reader;let _=std::io::copy(&mut r,&mut std::io::sink());});}
+    let wait=Instant::now()+Duration::from_secs(45);
+    while TcpStream::connect_timeout(&SocketAddr::from(([127,0,0,1],port)),Duration::from_millis(150)).is_err(){if Instant::now()>=wait||brain.0.try_wait().map_err(|_|"brain status")?.is_some(){return Err("actual brain startup");}thread::sleep(Duration::from_millis(100));}
+    println!("PASS actual bundled Python brain reachable, protected config and owned process");
+    let mut client_env=env.clone();client_env.extend(provider.iter().filter(|(k,_)|k=="FREEFALL_PROVIDER"||k.ends_with("_BASE_URL")).cloned());client_env.push(("FREEFALL_OWNER_TOKEN".into(),token));client_env.push(("FREEFALL_OWNER_BRAIN".into(),url.clone()));
+    let pid_alias=format!("pid:{}",editor.0.id());
+    let first=case(&client,&client_env,&url,&pid_alias,true)?;report("original-desktop-arguments",&first);
+    let second=case(&client,&client_env,&url,&pid_alias,false)?;report("without-max-width-pid-target",&second);
+    if !unique_editor(editor.0.id(),&editor_path){return Err("synthetic target identity changed")}
+    let name=editor_path.file_name().and_then(|x|x.to_str()).ok_or("editor name")?;
+    let third=case(&client,&client_env,&url,name,false)?;report("without-max-width-unique-executable",&third);
+    let no_requests=requests.load(Ordering::SeqCst)==0;
+    done.store(true,Ordering::SeqCst);let _=watcher.join();
+    drop(brain);drop(config);drop(editor);
+    if first.exit!=2||!first.unknown_width||first.disclosed||first.accepted{return Err("original argument incompatibility not proven")}
+    if second.exit!=1||!second.target_missing||second.disclosed||second.accepted{return Err("PID target incompatibility not proven")}
+    if third.exit!=1||!third.owner||!third.disclosed||!third.declined||!third.refused||third.accepted||!no_requests{return Err("actual supported original disclosure/refusal not proven")}
+    println!("PASS actual pinned core argument A/B, exact visible synthetic executable, owner proof, original sharing consent declined, zero model calls");
+    Ok(())
+}
+fn main(){if let Err(e)=run(){eprintln!("Synthetic core test category: {e}");std::process::exit(1)}}
