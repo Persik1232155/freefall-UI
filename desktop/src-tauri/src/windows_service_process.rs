@@ -191,6 +191,21 @@ pub fn spawn_owned_version(binary:&Path,home:&Path,directory:&Path,port:u16,pass
     }
 }
 
+fn portable_profile_failure(code:&str)->&'static str{
+    match code{
+        "unsupported_connection_options"=>"Selected OpenCode model requires connection options not verified for portable compatibility.",
+        "unsupported_connection_key"|"invalid_connection"=>"Selected OpenCode authentication cannot be safely reused by the portable runtime.",
+        "credential_store_unavailable"|"credential_schema_unsupported"|"active_connection_changed"|"credential_store_changed"=>"Selected saved OpenCode key changed or uses an unsupported private store.",
+        "model_changed"|"recipient_changed"=>"Exact selected model or declared recipient changed. No task started.",
+        "unsafe_private_profile"|"native_permissions_unverified"|"private_profile_invalid"|"private_profile_not_empty"=>"Private compatible OpenCode profile path or permissions could not be verified.",
+        "portable_runtime_unverified"=>"Bundled Windows portable runtime path or identity could not be verified.",
+        "portable_initialization_timeout"=>"Private compatible OpenCode profile initialization timed out.",
+        "portable_initialization_failed"|"portable_profile_failed"=>"Private compatible OpenCode profile initialization failed.",
+        "invalid_request"|"invalid_recipient"|"invalid_model"|"consent_required"=>"Private compatible OpenCode profile identity was not approved or valid.",
+        _=>"Could not prepare the isolated compatible OpenCode runtime."
+    }
+}
+
 pub fn run_private_profile_helper(node:&Path,helper:&Path,home:&Path,source_home:Option<&Path>,mut input:Vec<u8>)->Result<(),String>{
     let checked=(||->Result<Option<(PathBuf,PathBuf)>,String>{
         if input.len()>1024*1024||!windows_platform::private_directory_verified(home)||!windows_platform::trusted_resource(node)||!windows_platform::trusted_resource(helper)||node.file_name().and_then(|n|n.to_str())!=Some("node.exe")||helper.file_name().and_then(|n|n.to_str())!=Some("portable-profile.mjs"){return Err("Private Windows portable helper paths are not verified.".into());}
@@ -224,10 +239,22 @@ pub fn run_private_profile_helper(node:&Path,helper:&Path,home:&Path,source_home
         let until=Instant::now()+Duration::from_secs(2);
         let status=loop{if let Some(status)=child.try_wait().map_err(|_|"Could not monitor portable profile helper.")?{break status;}if Instant::now()>=until{return Err("Private portable profile helper did not exit.".into());}thread::sleep(Duration::from_millis(20));};
         let reply=serde_json::from_slice::<serde_json::Value>(&bytes).ok();
-        if !status.success()||reply.as_ref().and_then(|r|r.get("type")).and_then(|v|v.as_str())!=Some("prepared"){let code=reply.as_ref().and_then(|r|r.get("code")).and_then(|v|v.as_str()).unwrap_or("");let message=match code{"unsupported_connection_options"=>"Selected OpenCode model requires connection options not verified for portable compatibility.","unsupported_connection_key"|"invalid_connection"=>"Selected OpenCode authentication cannot be safely reused by the portable runtime.","credential_store_unavailable"|"credential_schema_unsupported"|"active_connection_changed"|"credential_store_changed"=>"Selected saved OpenCode key changed or uses an unsupported private store.","model_changed"|"recipient_changed"=>"Exact selected model or declared recipient changed. No task started.",_=>"Could not prepare the isolated compatible OpenCode runtime."};return Err(message.into());}
+        if !status.success()||reply.as_ref().and_then(|r|r.get("type")).and_then(|v|v.as_str())!=Some("prepared"){let code=reply.as_ref().and_then(|r|r.get("code")).and_then(|v|v.as_str()).unwrap_or("");let message=portable_profile_failure(code);return Err(message.into());}
         if !windows_platform::private_profile_verified(home){return Err("Windows temporary portable profile permissions changed.".into());}
         if let Some((db,source_home))=&source{if windows_platform::private_credential_source(db,source_home).as_ref()!=Some(db){return Err("Selected Windows credential store permissions changed.".into());}}
         Ok(())
     })();
     input.fill(0);drop(job);let _=child.kill();let _=child.wait();result
+}
+
+#[cfg(test)]
+mod tests{
+    use super::*;
+    #[test]
+    fn portable_helper_failure_reports_only_static_categories(){
+        assert_eq!(portable_profile_failure("portable_profile_failed"),"Private compatible OpenCode profile initialization failed.");
+        assert_eq!(portable_profile_failure("unsafe_private_profile"),"Private compatible OpenCode profile path or permissions could not be verified.");
+        assert_eq!(portable_profile_failure("portable_runtime_unverified"),"Bundled Windows portable runtime path or identity could not be verified.");
+        assert_eq!(portable_profile_failure("untrusted/private/path"),"Could not prepare the isolated compatible OpenCode runtime.");
+    }
 }

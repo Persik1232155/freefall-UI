@@ -28,7 +28,7 @@ fn random_id()->Result<String,String>{use rand::RngCore;let mut b=[0u8;32];rand:
 #[cfg(target_os="linux")]
 fn private_root()->Result<PrivateRoot,String>{use std::os::unix::fs::{DirBuilderExt,MetadataExt};let parent=Path::new("/tmp");let m=fs::symlink_metadata(parent).map_err(|_|"Cannot inspect private OpenCode workspace parent.")?;if !m.is_dir()||![0,unsafe{libc::geteuid()}].contains(&m.uid())||(m.mode()&0o022!=0&&m.mode()&0o1000==0){return Err("OpenCode workspace parent is unsafe.".into());}let path=parent.join(format!("freefall-opencode-service-{}",random_id()?));fs::DirBuilder::new().mode(0o700).create(&path).map_err(|_|"Cannot create private OpenCode workspace.")?;Ok(PrivateRoot(path))}
 #[cfg(windows)]
-fn private_root()->Result<PrivateRoot,String>{crate::windows_platform::private_workspace("freefall-opencode-service-").map(PrivateRoot).map_err(|_|"Cannot create protected Windows OpenCode workspace.".into())}
+fn private_root()->Result<PrivateRoot,String>{crate::windows_platform::private_workspace("freefall-opencode-service-").map(PrivateRoot).map_err(crate::windows_platform::private_workspace_error)}
 #[cfg(not(any(target_os="linux",windows)))]
 fn private_root()->Result<PrivateRoot,String>{Err("OpenCode service bridge is not verified on this platform.".into())}
 #[cfg(target_os="linux")]

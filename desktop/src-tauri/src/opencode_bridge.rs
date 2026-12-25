@@ -229,7 +229,7 @@ fn private_home()->Result<PrivateHome,String>{
 }
 #[cfg(windows)]
 fn private_home()->Result<PrivateHome,String>{
-    let home=PrivateHome(crate::windows_platform::private_workspace("freefall-opencode-").map_err(|_|"Could not create protected Windows companion workspace.")?);
+    let home=PrivateHome(crate::windows_platform::private_workspace("freefall-opencode-").map_err(crate::windows_platform::private_workspace_error)?);
     for name in ["config","data","cache","state","tmp"]{crate::windows_platform::create_private_dir(&home.0.join(name)).map_err(|_|"Could not create protected Windows companion directory.")?;}
     Ok(home)
 }

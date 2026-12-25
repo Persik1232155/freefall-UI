@@ -11,7 +11,9 @@ assert.equal(process.platform,'win32');
 assert.equal(process.env.GITHUB_ACTIONS,'true');assert.equal(process.env.FREEFALL_CI_LOOPBACK_GUARD,'1');
 const probe=path.resolve(process.env.FREEFALL_WIN_PROBE),oldCLI=path.resolve(process.env.FREEFALL_OPENCODE_230),desktop=path.resolve(process.env.FREEFALL_WIN_DESKTOP),python=path.resolve(process.env.FREEFALL_WIN_CORE_PYTHON),managedCLI=path.resolve(process.env.FREEFALL_WIN_MANAGED_CLI),analyzer=path.resolve('desktop/windows-service-probe/verify-image.py'),editorScript=path.resolve('desktop/windows-service-probe/fixture-editor.ps1');
 const phase=process.argv[2]||'action';assert(['action','decline','real'].includes(phase));const real=phase==='real';
-const fixture=spawnSync(probe,['--fixture-root'],{encoding:'utf8',windowsHide:true,timeout:10000});assert.equal(fixture.status,0,fixture.stderr);
+const hostHome=await realpath(process.env.USERPROFILE),hostTemp=await realpath(path.join(process.env.LOCALAPPDATA,'Temp'));
+assert(hostTemp.toLowerCase().startsWith(hostHome.toLowerCase()+path.sep),'Synthetic CI temp must be inside current disposable Windows profile');
+const fixture=spawnSync(probe,['--fixture-root'],{encoding:'utf8',windowsHide:true,timeout:10000,env:{...process.env,TEMP:hostTemp,TMP:hostTemp}});assert.equal(fixture.status,0,fixture.stderr);
 const {root,home,project}=JSON.parse(fixture.stdout);
 const cli=path.join(home,'.opencode','bin','opencode.exe');
 for(const d of ['config','data','cache','state','appdata','localappdata','temp','.opencode/bin'].map(x=>path.join(home,x)))await mkdir(d,{recursive:true});
@@ -99,7 +101,7 @@ try{
  await copyFile(oldCLI,cli);
  firewall(cli);firewall(process.execPath);firewall(desktop);firewall(managedCLI);firewall(python);firewall(path.resolve(process.env.FREEFALL_WIN_CORE_CLIENT));
  if(real)await startLocalModel();const oldCredential=await setupLegacy(),oldConfigDigest=await digest(configPath);assert.equal(calls,0);
- const hostProfile=await realpath(process.env.USERPROFILE);
+ const hostProfile=hostHome;
  const fakeProfile=await realpath(home);
  if(hostProfile.toLowerCase()!==fakeProfile.toLowerCase()){
   const candidate=path.join(hostProfile,'.opencode');
@@ -133,7 +135,7 @@ try{
  const assertNoModelCalls=()=>assert.equal(calls,0,'Unexpected model request before both real task consents');
  const reference=providerID+'/'+modelAlias;
  const safeState=items=>items.filter(x=>/open.?code|model|connection|runtime|error|failed|cannot|not found|available|permission|consent|configured/i.test(x.Name)).map(x=>({name:x.Name.slice(0,400),id:x.Id,type:x.Type,enabled:x.Enabled})).slice(0,30);
- const modelState=()=>{const items=controls(),title=modalTitle(items),text=norm(items.map(x=>x.Name).join(' '));if(title)return {kind:'modal',title};const picker=items.find(x=>x.Id==='model-picker-toggle'&&x.Type==='Button'&&x.Enabled);const configured=items.some(x=>x.Type==='Button'&&norm(x.Name).includes(norm(reference))&&norm(x.Name).includes('configured'));const prompt=items.some(x=>x.Id==='prompt'&&x.Type==='Edit'&&x.Enabled);if(picker&&norm(picker.Name)===norm(reference)&&configured&&prompt)return {kind:'selected'};const retry=items.some(x=>x.Id==='picker-service'&&x.Type==='Button'&&x.Enabled);if(retry)return {kind:'failed',labels:safeState(items)};return false;};
+ const modelState=()=>{const items=controls(),title=modalTitle(items),text=norm(items.map(x=>x.Name).join(' '));if(title)return {kind:'modal',title};const picker=items.find(x=>x.Id==='model-picker-toggle'&&x.Type==='Button'&&x.Enabled);const configured=items.some(x=>x.Type==='Button'&&norm(x.Name).includes(norm(reference))&&norm(x.Name).includes('configured'));const prompt=items.some(x=>x.Id==='prompt'&&x.Type==='Edit'&&x.Enabled);if(picker&&norm(picker.Name)===norm(reference)&&configured&&prompt)return {kind:'selected'};const retry=items.some(x=>x.Id==='picker-service'&&x.Type==='Button'&&x.Enabled);const blocked=items.some(x=>x.Id==='service-clear'&&x.Type==='Button'&&x.Enabled)&&items.some(x=>norm(x.Name).includes('opencode service is unavailable. no direct model has been selected.'));if(retry||blocked)return {kind:'failed',labels:safeState(items)};return false;};
  await waitText('Assistant',90000);
  const first=snapshot();assert(/^Freefall(?: Desktop)?$/.test(first.window)&&first.bounds[2]>=500&&first.bounds[3]>=300);
  await click('Select model','Button','exact','model-picker-toggle');
