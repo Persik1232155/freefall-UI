@@ -1,4 +1,5 @@
 #![cfg(windows)]
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 #[path = "../../src-tauri/src/windows_platform.rs"]
 mod windows_platform;
 #[path = "../../src-tauri/src/windows_service_process.rs"]
@@ -71,8 +72,18 @@ fn fixture_prepare()->Result<(),String>{
     windows_service_process::run_private_profile_helper(&node,&helper,&home,Some(&source_home),control)?;
     print_json(serde_json::json!({"type":"prepared"}))
 }
+fn fixture_private_root()->Result<(),String>{
+    let root=windows_platform::private_workspace("freefall-opencode-service-").map_err(|_|"Diagnostic: private workspace creation failed.")?;
+    print_json(serde_json::json!({"root":root}))
+}
+fn fixture_private_child()->Result<(),String>{
+    let root=PathBuf::from(std::env::args_os().nth(2).ok_or("Diagnostic: root missing.")?);
+    if !windows_platform::private_directory_verified(&root){return Err("Diagnostic: parent private workspace not verified.".into());}
+    let child=windows_platform::create_private_dir(&root.join(format!("task-{}","a".repeat(64)))).map_err(|_|"Diagnostic: private task child creation failed.")?;
+    print_json(serde_json::json!({"child":child}))
+}
 fn main(){
     let result=if windows_service_process::is_supervisor(){windows_service_process::supervisor()}
-    else {match std::env::args().nth(1).as_deref(){Some("--fixture-root")=>fixture_root(),Some("--fixture-service")=>fixture_service(),Some("--fixture-prepare")=>fixture_prepare(),_=>Err("Unknown verification fixture command.".into())}};
+    else {match std::env::args().nth(1).as_deref(){Some("--fixture-root")=>fixture_root(),Some("--fixture-private-root")=>fixture_private_root(),Some("--fixture-private-child")=>fixture_private_child(),Some("--fixture-service")=>fixture_service(),Some("--fixture-prepare")=>fixture_prepare(),_=>Err("Unknown verification fixture command.".into())}};
     if let Err(message)=result{eprintln!("{message}");std::process::exit(1);}
 }
