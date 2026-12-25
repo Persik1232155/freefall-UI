@@ -42,7 +42,9 @@ try:
         actual_pid=int(ui.xdo('getwindowpid',tw[0]).strip());assert actual_pid==target.pid
         ui.xdo('windowraise',wid);ui.xdo('windowfocus',wid);ui.xdo('key','--clearmodifiers','ctrl+n');time.sleep(.5)
         controls.action('Task settings')
-        controls.action('Background')
+        mode='Background' if n==1 else 'Preview'
+        controls.action(mode,(800,90,430,700))
+        if mode=='Preview':controls.action('One app',(800,90,430,700))
         controls.input('Application name','pid:'+str(actual_pid))
         # The source select is an ordinary native UI control; select exact 300
         # through existing keyboard interaction and attest the actual modal.
@@ -53,12 +55,13 @@ try:
         controls.action('Task settings')
         controls.input('Your task','Synthetic pre-launch control '+str(n))
         ui.xdo('key','--clearmodifiers','ctrl+Return')
-        controls.start_disclosure('OpenAI compatible',endpoint,'pid:'+str(actual_pid),300)
+        controls.start_disclosure('OpenAI compatible',endpoint,'pid:'+str(actual_pid),300,mode)
+        controls.start_action(activate=False)
         controls.action('Cancel',(380,100,480,650))
         state=tracker.poll();assert not state['observed_both'] and not state['live_brain'] and not state['live_client']
         assert marker.is_file() and not os.access(marker,os.X_OK)
         target.terminate();target.wait(5)
-        print('PASS: actual native pre-launch target reset '+str(n)+' and exact direct provider/recipient/timeout modal attested, explicitly cancelled; no core launch or model call',flush=True)
+        print('PASS: actual native pre-launch target reset '+str(n)+' mode='+mode+' and exact direct provider/recipient/timeout modal attested, explicitly cancelled; no core launch or model call',flush=True)
     controls.action('Diagnostics',(0,90,244,695))
     report=controls.private_export(home,'report')
     assert 'Task active: no' in report.splitlines() and key not in report and wire not in report and not list((home/'Downloads').iterdir())

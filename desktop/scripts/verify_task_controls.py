@@ -3,7 +3,7 @@ from verify_native_accessibility import actual_controls,actual_visible_text
 class TaskControls:
     def __init__(self,ui):self.ui=ui;self.pid=ui.pid
     def controls(self,names,values=None):return actual_controls(self.pid,names,expected_values=values)['hits']
-    def action(self,name,region=(0,0,1240,810),timeout=15):
+    def action_target(self,name,region=(0,0,1240,810),timeout=15):
         x,y,w,h=region;end=time.monotonic()+timeout
         while time.monotonic()<end:
             hits=[]
@@ -11,9 +11,17 @@ class TaskControls:
                 if not a['enabled'] or not a['showing'] or 'Action' not in a.get('interfaces',[]) or len(a['rect'])!=4:continue
                 q,r,s,t=a['rect'];pt=(q+s//2,r+t//2)
                 if s>0 and t>0 and x<=pt[0]<x+w and y<=pt[1]<y+h:hits.append(pt)
-            if len(set(hits))==1:self.ui.click(*hits[0]);return
+            if len(set(hits))==1:return hits[0]
             time.sleep(.2)
         raise RuntimeError('Exact owned accessible Action control unavailable: '+name)
+    def action(self,name,region=(0,0,1240,810),timeout=15):
+        self.ui.click(*self.action_target(name,region,timeout))
+    def start_action(self,activate=True):
+        self.text(['Start task?'])
+        point=self.action_target('Start task',(380,100,480,650))
+        print('Actual exact owned modal Start Action target verified: '+str(point),flush=True)
+        if activate:self.ui.click(*point)
+        return point
     def input(self,name,value,timeout=12):
         end=time.monotonic()+timeout
         while time.monotonic()<end:
@@ -41,8 +49,8 @@ class TaskControls:
             time.sleep(.25)
         print('Actual owned disclosure match booleans='+repr([bool(last and last['matches'][x]) for x in expected]),flush=True)
         raise RuntimeError('Exact owned accessible disclosure does not attest all expected fields')
-    def start_disclosure(self,provider,endpoint,target,seconds):
-        self.text(['Start task?', 'Background mode · '+target,'Model: '+provider+' ('+endpoint+')','Task timeout: '+str(seconds)+' seconds'])
+    def start_disclosure(self,provider,endpoint,target,seconds,mode='Background'):
+        self.text(['Start task?', mode+' mode · '+target,'Model: '+provider+' ('+endpoint+')','Task timeout: '+str(seconds)+' seconds'])
     def private_export(self,home,kind):
         if kind not in ('report','output'):raise ValueError('Unknown focused export kind')
         home=pathlib.Path(home);d=home/'Downloads'
@@ -50,12 +58,19 @@ class TaskControls:
         suffix='md' if kind=='report' else 'txt';pattern=f'Freefall-{kind}-*.{suffix}';before=set(d.glob(pattern))
         # The actual export UI includes a separate normal confirmation.
         self.action('Export',(235,0,1005,810))
-        if kind=='report':
-            self.text(['Export diagnostic report?','Save the sanitized report to Downloads. No prompt, output or credentials.'])
-            self.action('Export',(380,100,480,650))
-        else:
-            self.text(['Export task output?','Save this session’s current output as a text file in Downloads. Configured credentials are redacted; other private content may remain.'])
-            self.action('Export output',(380,100,480,650))
+        title='Export diagnostic report?' if kind=='report' else 'Export task output?'
+        try:
+            if kind=='report':
+                self.text([title,'Save the sanitized report to Downloads. No prompt, output or credentials.'])
+                self.action('Export',(380,100,480,650))
+            else:
+                self.text([title,'Save this session’s current output as a text file in Downloads. Configured credentials are redacted; other private content may remain.'])
+                self.action('Export output',(380,100,480,650))
+        except Exception:
+            # Close only the actual matching export confirmation if still open.
+            try:self.text([title],timeout=3);self.action('Cancel',(380,100,480,650),timeout=3)
+            except Exception:pass
+            raise
         deadline=time.monotonic()+12
         while time.monotonic()<deadline:
             files=set(d.glob(pattern))-before
