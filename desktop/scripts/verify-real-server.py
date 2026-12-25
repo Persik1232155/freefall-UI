@@ -1,5 +1,25 @@
-import os,sys,subprocess,socket,urllib.request,urllib.error,json,time,secrets,pathlib,http.server,threading
+import os,sys,subprocess,socket,urllib.request,urllib.error,json,time,secrets,pathlib,http.server,threading,re
 root=pathlib.Path(os.environ['FREEFALL_VISION_ASSETS'])
+verify_root=pathlib.Path(os.environ['FREEFALL_VERIFY_ROOT'])
+marker=verify_root/'qa-case-id.txt';receipt_path=verify_root/'actual-model-receipts.jsonl'
+receipt_lock=threading.Lock()
+def case_id():
+    try:value=marker.read_text().strip()
+    except OSError:return 'SMOKE'
+    return value if re.fullmatch(r'LLM-\d{3}',value) else 'SMOKE'
+def record(receipt):
+    with receipt_lock:
+        fd=os.open(receipt_path,os.O_WRONLY|os.O_CREAT|os.O_APPEND,0o600)
+        with os.fdopen(fd,'a') as f:f.write(json.dumps(receipt,separators=(',',':'))+'\n')
+def proposed_verbs(text):
+    text=re.sub(r'<think>.*?</think>','',text,flags=re.S|re.I)
+    if '<think>' in text.lower():text=text[:text.lower().index('<think>')]
+    allowed={'move','click','double','drag','scroll','type','press','hold','release','wait','inspect','say','done','note','point','open','el_press','el_type','el_focus','focus','point_at','circle','arrow','highlight','copy'}
+    out=[]
+    for line in text.splitlines():
+        m=re.match(r'^\s*([a-z_]+)\b(?:\s+#(\d{1,6})\b)?',line,re.I)
+        if m and m[1].lower() in allowed:out.append({'verb':m[1].lower(),'element_id':int(m[2]) if m[2] else None})
+    return out[:128]
 keyfile=pathlib.Path(os.environ['FREEFALL_VERIFY_ROOT'])/'vision-test-key'
 fd=os.open(keyfile,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
 with os.fdopen(fd,'w') as f:f.write(secrets.token_urlsafe(32))
@@ -30,7 +50,7 @@ class AuditProxy(http.server.BaseHTTPRequestHandler):
                     raise ValueError('invalid synthetic inference shape')
             except Exception:
                 self.send_error(400,'Expected actual image model request');return
-        receipt=None;started=time.monotonic()
+        receipt=None;started=time.monotonic();case=case_id();generated=''
         try:
             headers={'Authorization':'Bearer '+key}
             if raw is not None:headers['Content-Type']='application/json'
@@ -39,7 +59,7 @@ class AuditProxy(http.server.BaseHTTPRequestHandler):
                 self.send_header('Content-Type',response.headers.get('Content-Type','application/json'))
                 self.end_headers()
                 if is_model:
-                    receipt={'status':response.status,'image':image,'tools':tools,'done':False,'first_byte_ms':None,'elapsed_ms':None,'sse_chunks':0}
+                    receipt={'case':case,'status':response.status,'image':image,'tools':tools,'done':False,'first_byte_ms':None,'elapsed_ms':None,'sse_chunks':0}
                     receipts.append(receipt)
                 for chunk in response:
                     if receipt is not None:
@@ -51,6 +71,9 @@ class AuditProxy(http.server.BaseHTTPRequestHandler):
                             else:
                                 try:
                                     obj=json.loads(payload)
+                                    for choice in obj.get('choices',[]):
+                                        part=choice.get('delta',{}).get('content')
+                                        if isinstance(part,str):generated=(generated+part)[:65536]
                                     for keyname in ('timings','usage'):
                                         vals=obj.get(keyname)
                                         if isinstance(vals,dict):
@@ -59,14 +82,16 @@ class AuditProxy(http.server.BaseHTTPRequestHandler):
                                 except Exception:pass
                     self.wfile.write(chunk);self.wfile.flush()
         except urllib.error.HTTPError as e:
-            if is_model:receipts.append({'status':e.code,'image':image,'tools':tools,'done':False})
+            if is_model:
+                receipt={'case':case,'status':e.code,'image':image,'tools':tools,'done':False};receipts.append(receipt)
             self.send_error(e.code,'Local actual model returned an error')
         except (BrokenPipeError,ConnectionResetError):
             return
         except Exception:
             self.send_error(502,'Local actual model request failed')
         finally:
-            if receipt is not None:receipt['elapsed_ms']=round((time.monotonic()-started)*1000)
+            if receipt is not None:
+                receipt['elapsed_ms']=round((time.monotonic()-started)*1000);receipt['model_proposed_verbs']=proposed_verbs(generated);record(receipt)
     def do_GET(self):self.relay('GET')
     def do_POST(self):
         try:
@@ -92,7 +117,7 @@ try:
     thread=threading.Thread(target=proxy.serve_forever,daemon=True);thread.start()
     proxy_url='http://127.0.0.1:'+str(proxy.server_address[1])+'/v1'
     try:
-        subprocess.run(sys.argv[1:],env={**os.environ,'FREEFALL_VISION_BASE_URL':proxy_url,'FREEFALL_VISION_KEY_FILE':str(keyfile),'FREEFALL_VISION_MODEL':model},check=True,timeout=420)
+        subprocess.run(sys.argv[1:],env={**os.environ,'FREEFALL_VISION_BASE_URL':proxy_url,'FREEFALL_VISION_KEY_FILE':str(keyfile),'FREEFALL_VISION_MODEL':model},check=True,timeout=420 if not os.environ.get('FREEFALL_QA_CASES') else 3600)
     finally:
         print('Actual local model request receipts (no content): '+repr(receipts),flush=True)
     assert any(r['status']==200 and r['image'] and r['tools']==0 and r['done'] for r in receipts),'No completed actual model SSE image request observed'

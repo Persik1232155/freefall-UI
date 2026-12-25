@@ -727,6 +727,11 @@ impl Transcript {
     }
 }
 
+fn display_transcript_line(mut line: String) -> String {
+    line.push('\n');
+    line
+}
+
 fn read_client(
     app: AppHandle, state: RunnerState, id: u64,
     mut reader: Box<dyn Read + Send>, key: Option<String>,
@@ -744,7 +749,7 @@ fn read_client(
                     if line.starts_with("error:") || line.starts_with("log:") || line.starts_with("capture:") {
                         if let Some(d) = classify_failure(&line) { note_diagnostic(&app, &state, id, d); }
                     }
-                    emit_line(&app, id, line);
+                    emit_line(&app, id, display_transcript_line(line));
                 }
                 TranscriptEvent::OwnerVerified => update_connection(&state, id, None, "verified"),
                 TranscriptEvent::GateReady => {
@@ -762,7 +767,7 @@ fn read_client(
         }
     }
     if !parser.buf.is_empty() && !parser.discarding {
-        emit_line(&app, id, safe_text(&parser.buf, key.as_deref()));
+        emit_line(&app, id, display_transcript_line(safe_text(&parser.buf, key.as_deref())));
     }
 }
 
@@ -991,6 +996,18 @@ mod tests {
         assert_eq!(classify_failure("error: port 43210 is already in use").unwrap().code, "port-busy");
         assert_eq!(classify_failure("error: Freefall's Linux client needs PipeWire's library (libpipewire-0.3.so.0)").unwrap().code, "pipewire-library");
         assert!(classify_failure("arbitrary unrecognized trace with secret").is_none());
+    }
+
+    #[test]
+    fn transcript_display_preserves_sanitized_line_boundaries() {
+        let mut parser = Transcript::default();
+        let first = parser.push(b"say: hello\r\nerror: sk-se", Some("sk-secret"));
+        let second = parser.push(b"cret\r\n\n", Some("sk-secret"));
+        let shown: String = first.into_iter().chain(second).filter_map(|event| match event {
+            TranscriptEvent::Line(line) => Some(display_transcript_line(line)),
+            _ => None,
+        }).collect();
+        assert_eq!(shown, "say: hello\nerror: [credential hidden]\n");
     }
 
     #[test]

@@ -70,6 +70,12 @@ jobs:
           curl --fail --location --proto '=https' --tlsv1.2 --retry 2 -o "$cli" https://registry.npmjs.org/@opencode/cli-linux-x64/-/cli-linux-x64-2.3.0.tgz
           printf '%s  %s\n' 408f854b5fac7857a3b4df4e783d3a8b70f5cc8c7c3187aac09c5be0576c14ae "$cli" | sha256sum --strict -c -
           timeout 420 sudo unshare --net --fork -- bash -c 'set -e; ip link set lo up; runuser -u "$1" -- env RUNNER_TEMP="$2" bash "$3" "$4" "$5" mock' _ "$(id -un)" "$RUNNER_TEMP" "$PWD/desktop/scripts/verify-managed-gui.sh" "$app" "$cli"
+      - name: Deterministic scoped Background click and type regression (not LLM)
+        shell: bash
+        run: |
+          set -euo pipefail
+          app="$(find "$RUNNER_TEMP/freefall-verification" -maxdepth 1 -name '*.AppImage' -type f -print -quit)"
+          timeout 600 sudo unshare --net --fork -- bash -c 'set -e; ip link set lo up; runuser -u "$1" -- env RUNNER_TEMP="$2" bash "$3" "$4" "$5" mock-action' _ "$(id -un)" "$RUNNER_TEMP" "$PWD/desktop/scripts/verify-managed-gui.sh" "$app" "$RUNNER_TEMP/opencode-2.3.0.tgz"
       - name: Fetch official pinned CPU vision assets
         shell: bash
         run: |
@@ -85,9 +91,20 @@ jobs:
           curl --fail --location --proto '=https' --tlsv1.2 --retry 2 -o Qwen3VL-2B-Instruct-Q4_K_M.gguf "$base/Qwen3VL-2B-Instruct-Q4_K_M.gguf"
           curl --fail --location --proto '=https' --tlsv1.2 --retry 2 -o mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf "$base/mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf"
           printf '%s  %s\n' 089d75c52f4b7ffc56ba998ffc50aae89fcafc755f9e7208aacca281dca6c2ae Qwen3VL-2B-Instruct-Q4_K_M.gguf f9a68fabba69c3b81e153367b2c7521030b0fa8bb0de400c9599c8e6725f9c82 mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf | sha256sum --strict -c -
-      - name: Verify real offline vision model controls only disposable editor
+      - name: Verify actual offline vision model click and text entry separately
+        if: ${{ success() }}
         shell: bash
         run: |
           set -euo pipefail
           app="$(find "$RUNNER_TEMP/freefall-verification" -maxdepth 1 -name '*.AppImage' -type f -print -quit)"
-          timeout 600 sudo unshare --net --fork -- bash -c 'set -e; ip link set lo up; runuser -u "$1" -- env RUNNER_TEMP="$2" bash "$3" "$4" "$5" real "$6"' _ "$(id -un)" "$RUNNER_TEMP" "$PWD/desktop/scripts/verify-managed-gui.sh" "$app" "$RUNNER_TEMP/opencode-2.3.0.tgz" "$RUNNER_TEMP/freefall-vision"
+          status=0
+          for phase in real-click real; do
+            echo "Actual offline model task phase: $phase"
+            if timeout 600 sudo unshare --net --fork -- bash -c 'set -e; ip link set lo up; runuser -u "$1" -- env RUNNER_TEMP="$2" bash "$3" "$4" "$5" "$6" "$7"' _ "$(id -un)" "$RUNNER_TEMP" "$PWD/desktop/scripts/verify-managed-gui.sh" "$app" "$RUNNER_TEMP/opencode-2.3.0.tgz" "$phase" "$RUNNER_TEMP/freefall-vision"; then
+              echo "Actual task $phase passed"
+            else
+              echo "Actual task $phase failed independent oracle or infrastructure gate"
+              status=1
+            fi
+          done
+          exit "$status"

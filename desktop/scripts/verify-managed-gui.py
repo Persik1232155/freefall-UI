@@ -10,13 +10,37 @@ proof=root/'proof'; proof.mkdir(exist_ok=True)
 cli=home/'.local/bin/opencode'
 assert subprocess.check_output([str(cli),'--version'],text=True).strip() in ('2.3.0','opencode v2.3.0')
 phase=sys.argv[1]
-real=phase=='real'
+real=phase in ('real','real-click')
+mock_action=phase=='mock-action'
+private=real or mock_action
+controls=phase in ('mock-action','real-click')
+control_state=root/'control-state.json'
 alias='migration-fixture/claude-fable-5-1@default'
 wire=os.environ['FREEFALL_VISION_MODEL'] if real else 'synthetic-migrated-vision'
 key=pathlib.Path(os.environ['FREEFALL_VISION_KEY_FILE']).read_text().strip() if real else 'synthetic-fixture-key'
 endpoint=os.environ['FREEFALL_VISION_BASE_URL'] if real else 'http://127.0.0.1:18085/v1'
 assert endpoint.startswith('http://127.0.0.1:') and endpoint.endswith('/v1')
 calls=[]
+def deterministic_action(messages):
+    content=messages[-1].get('content',[])
+    if isinstance(content,str):text=content
+    else:text='\n'.join(part.get('text','') for part in content if isinstance(part,dict) and part.get('type')=='text')
+    if not control_state.is_file():raise ValueError('Synthetic target state unavailable')
+    observed=json.loads(control_state.read_text())
+    if observed['reference']!='UNCHANGED' or observed['flag'] or observed['count']>1:raise ValueError('Unexpected independent fixture state')
+    if observed['count']==0:role,name,verb='button','Add one','press'
+    elif observed['text']!='SYNTHETIC OK':role,name,verb='field','QA entry','type'
+    else:return 'done "Deterministic fixture verified"\n','done'
+    rows=[line.strip() for line in text.splitlines() if re.match(r'^\s*#\d+\s+',line)]
+    pattern=r'^#(\d+) '+role+r' "'+re.escape(name)+r'"(?:\s*=\s*"[^"\n]*")? @\d+,\d+$'
+    hits=[m[1] for l in rows if (m:=re.fullmatch(pattern,l))]
+    if len(hits)!=1:
+        print('Deterministic action waits for actual unique accessible element; expected='+name+'; observed_nonsecret_role_count='+str(sum(' '+role+' ' in l for l in rows)),flush=True)
+        if len(calls)>6:raise ValueError('Actual expected accessibility element not in table')
+        return 'wait 700\n','wait'
+    result=verb+' #'+hits[0]+(' "SYNTHETIC OK"' if verb=='type' else '')+'\n'
+    print('Deterministic mock only: actual accessible '+role+' '+name+' matched element #'+hits[0]+'; proposed '+verb,flush=True)
+    return result,verb
 class Gateway(http.server.BaseHTTPRequestHandler):
     def log_message(self,*a):pass
     def do_GET(self):
@@ -28,9 +52,10 @@ class Gateway(http.server.BaseHTTPRequestHandler):
             x=json.loads(self.rfile.read(n)); m=x.get('messages',[])
             image=any('data:image/' in json.dumps(v) for v in m); tools=len(x.get('tools') or [])
             assert self.path=='/v1/chat/completions' and self.headers.get('Authorization')=='Bearer '+key and x['model']==wire and image and tools==0
-            calls.append({'image':image,'tools':tools,'roles':[v['role'] for v in m]})
+            out,action=deterministic_action(m) if mock_action else ('say \"Synthetic GUI verified\"\ndone \"Synthetic test complete\"\n','preview')
+            calls.append({'image':image,'tools':tools,'roles':[v['role'] for v in m],'action':action})
             self.send_response(200);self.send_header('Content-Type','text/event-stream');self.end_headers()
-            for delta,reason in [({'role':'assistant','content':'say "Synthetic GUI verified"\ndone "Synthetic test complete"\n'},None),({},'stop')]:
+            for delta,reason in [({'role':'assistant','content':out},None),({},'stop')]:
                 self.wfile.write(('data: '+json.dumps({'id':'synthetic','object':'chat.completion.chunk','created':0,'model':wire,'choices':[{'index':0,'delta':delta,'finish_reason':reason}]})+'\n\n').encode());self.wfile.flush()
             self.wfile.write(b'data: [DONE]\n\n');self.wfile.flush()
         except Exception:self.send_error(400,'Synthetic fixture rejected')
@@ -321,17 +346,21 @@ def exact_synthetic_error():
         # A visible Copy control on the failed task output is the only clipboard action.
         clickphrase('Copy',timeout=6)
         raw=subprocess.run(['xclip','-o','-selection','clipboard'],check=True,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,timeout=4).stdout
-        known=['Private mode needs the AT-SPI bus','at-spi','target','app','private','permission','refused','could not','cannot','failed','error','no graphical session','stop shortcut','stop file','not found','no window']
-        for line in raw.splitlines()[-30:]:
-            if not any(k.lower() in line.lower() for k in known):continue
-            line=line.replace(key,'[redacted]') if key else line
-            line=re.sub(r'(?i)bearer\s+\S+|https?://\S+|ws://\S+|(?:[A-Za-z0-9_=-]{32,})','[redacted]',line)
-            line=re.sub(r'/(?:[^\s]+/)+[^\s]*','[synthetic path]',line)
-            print('Synthetic core error: '+line[:400],flush=True)
+        raw=raw.replace(key,'[redacted]') if key else raw
+        raw=re.sub(r'(?i)bearer\s+\S+|https?://\S+|ws://\S+|(?:[A-Za-z0-9_=-]{32,})','[redacted]',raw)
+        raw=re.sub(r'/(?:[^\s]+/)+[^\s]*','[synthetic path]',raw)
+        results=[]
+        for match in re.finditer(r'(c_[A-Za-z0-9]+)\s+ok=(true|false)\s*([^\n]*?)(?=c_[A-Za-z0-9]+\s+ok=|say:|log:|\n|$)',raw,re.I):
+            detail=match[3].strip()[:180]
+            results.append({'id':match[1],'ok':match[2].lower()=='true','detail':detail})
+        print('Actual core command result receipts='+repr(results[-30:]),flush=True)
+        known=['stale_target','no_target_app','bad_command','timeout','timed out','denied','refused','Private mode needs the AT-SPI bus','not painted','first capture sent no frame','unable','failed','no graphical session','bad command','invalid command','unknown verb','outside target','unavailable','cannot','error:']
+        for line in raw.splitlines()[-35:]:
+            if any(k.lower() in line.lower() for k in known):print('Synthetic core error: '+line[:500],flush=True)
     except Exception:print('Synthetic exact task error output unavailable',flush=True)
 app=None;editor=None;wid=None
 try:
-    if real:private_accessibility_ready()
+    if private:private_accessibility_ready()
     with (proof/'app.log').open('wb') as log:
         app=subprocess.Popen([os.environ['FREEFALL_VERIFY_APP']],cwd=root,stdout=log,stderr=subprocess.STDOUT)
     end=time.monotonic()+65
@@ -368,14 +397,18 @@ try:
     click(90,157);click(584,414);wait('Synthetic migration vision')
     screen('first-model');click(700,160);wait('configured',90);wait(alias);screen('managed-selected')
     print('Actual AppImage legacy2.3 catalog + exact selected managed model PASS',flush=True)
-    if real:
+    if private:
         editor_file=root/'editor-value.txt';editor_file.write_text('')
-        editor=subprocess.Popen([sys.executable,str(pathlib.Path(__file__).with_name('verify-editor.py')),str(editor_file)],cwd=root,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
-        ed=window('^FreefallFixtureEditor$')
-        xdo('windowmove',ed,200,120);xdo('windowsize',ed,650,300)
+        if controls:
+            editor=subprocess.Popen([sys.executable,str(pathlib.Path(__file__).with_name('verify-background-controls.py')),str(control_state)],cwd=root,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+            ed=window('^FreefallFixtureControls$');fixture_class='FreefallFixtureControls';height=430
+        else:
+            editor=subprocess.Popen([sys.executable,str(pathlib.Path(__file__).with_name('verify-editor.py')),str(editor_file)],cwd=root,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+            ed=window('^FreefallFixtureEditor$');fixture_class='FreefallFixtureEditor';height=300
+        xdo('windowmove',ed,200,120);xdo('windowsize',ed,650,height)
         props=cmd('xprop','-id',ed,'_NET_WM_PID','WM_CLASS',stdout=subprocess.PIPE,text=True).stdout
         assert re.search(r'_NET_WM_PID\(CARDINAL\) = '+str(editor.pid)+r'\s*$',props,re.M), 'Synthetic target PID mismatch'
-        assert 'FreefallFixtureEditor' in props and geometry(ed)==(200,120,650,300),'Synthetic target class or geometry mismatch'
+        assert fixture_class in props and geometry(ed)==(200,120,650,height),'Synthetic target class or geometry mismatch'
         target='pid:'+str(editor.pid)
         regions[target]=[(390,270,440,120),(800,90,430,700)]
         print('Actual private target fixture PID/class/geometry independently verified',flush=True)
@@ -386,12 +419,23 @@ try:
         clickphrase('60 seconds');xdo('key','Home','Down','Down','Down','Return');wait('300 seconds')
         screen('background-settings')
         click(1150,64)
-        click(670,373);xdo('type','--clearmodifiers','Type exactly FREEFALL TEST OK into the open editor. Do not send it anywhere. Then stop.')
-        assert editor_file.read_text()=='','Synthetic editor must be empty before actual task'
+        click(670,373)
+        if controls:
+            task='Click Add one exactly once. Then type SYNTHETIC OK in QA entry. Leave all other controls unchanged. Then stop.' if mock_action else 'Click the Add one button exactly once. Then stop.'
+            xdo('type','--clearmodifiers',task)
+            before=json.loads(control_state.read_text());assert before=={'count':0,'text':'','reference':'UNCHANGED','flag':False,'entry_changes':0}
+            print('Independent synthetic controls initial state verified',flush=True)
+        else:
+            xdo('type','--clearmodifiers','Type exactly FREEFALL TEST OK into the open editor. Do not send it anywhere. Then stop.')
+            assert editor_file.read_text()=='','Synthetic editor must be empty before actual task'
     else:
         click(670,373);xdo('type','--clearmodifiers','Describe the synthetic test screen without clicking or typing.')
-    task_started=time.monotonic();click(1036,414);wait('Start task');screen('start-consent')
-    if real:
+    task_started=time.monotonic()
+    if private:
+        xdo('key','--clearmodifiers','ctrl+Return');wait('Start task');print('Actual composer Ctrl+Enter opened Start confirmation',flush=True)
+    else:click(1036,414);wait('Start task')
+    screen('start-consent')
+    if private:
         wait(target)
         try:verify_modal_timeout()
         except RuntimeError:
@@ -403,24 +447,40 @@ try:
     primary_button('Start task',(620,380,235,320),(390,160,450,180))
     wait('OpenCode service remote consent');wait('Runtime: OpenCode 2.6.7');screen('remote-consent');primary_button('OpenCode service remote consent',(620,530,235,180),(390,145,450,115))
     wait('Screen sharing consent',80);screen('core-consent');consent_at=time.monotonic();primary_button('Screen sharing consent',(620,380,235,300),(390,205,450,190))
-    if real:
+    if private:
         xdo('windowraise',ed);xdo('windowfocus',ed)
-        for _ in range(480):
-            if editor_file.read_text()=='FREEFALL TEST OK':break
+        def actual_oracle():
+            if not controls:return editor_file.read_text()=='FREEFALL TEST OK'
+            state=json.loads(control_state.read_text())
+            return state['count']==1 and state['reference']=='UNCHANGED' and state['flag'] is False and (state['text']=='SYNTHETIC OK' and state['entry_changes']>=1 if mock_action else state['text']=='' and state['entry_changes']==0)
+        end=time.monotonic()+240;next_ui=0
+        while time.monotonic()<end:
+            if actual_oracle():break
+            if time.monotonic()>=next_ui:
+                next_ui=time.monotonic()+8
+                if a11y_find('Task failed') or a11y_find('Session finished'):break
             time.sleep(.5)
-        assert editor_file.read_text()=='FREEFALL TEST OK','Actual editor value did not match the requested text'
-        screen('actual-editor-result');action_at=time.monotonic()
-        time.sleep(2);xdo('windowraise',wid)
+        xdo('windowraise',wid);xdo('windowfocus',wid)
+        if controls:
+            final=json.loads(control_state.read_text())
+            print('Independent synthetic controls outcome: count='+str(final['count'])+'; exact_text='+str(final['text']=='SYNTHETIC OK')+'; text_empty='+str(final['text']=='')+'; entry_changes='+str(final['entry_changes'])+'; unrelated_unchanged='+str(final['reference']=='UNCHANGED' and not final['flag']),flush=True)
+        else:print('Independent editor outcome: exact='+str(editor_file.read_text()=='FREEFALL TEST OK')+'; empty='+str(editor_file.read_text()=='')+'; length='+str(len(editor_file.read_text())),flush=True)
+        assert actual_oracle(),'Actual independent synthetic control oracle failed'
+        screen('actual-control-result');action_at=time.monotonic()
         wait('Session finished',45)
-        assert editor_file.read_text()=='FREEFALL TEST OK','Synthetic editor value changed before session completion'
-        print('PASS: actual offline model and unchanged core typed exact benign editor value; task_elapsed_ms='+str(round((time.monotonic()-task_started)*1000))+'; consent_to_action_ms='+str(round((action_at-consent_at)*1000)),flush=True)
+        assert actual_oracle(),'Independent fixture changed before session completion'
+        exact_synthetic_error()
+        if mock_action:
+            assert [x['action'] for x in calls if x['action']!='wait']==['press','type','done'] and all(x['image'] and x['tools']==0 for x in calls)
+            print('PASS: deterministic mock Background actual scoped accessible click and type; no LLM inference counted',flush=True)
+        else:print('PASS: actual offline model and unchanged core action exact independent oracle; phase='+phase+'; task_elapsed_ms='+str(round((time.monotonic()-task_started)*1000))+'; consent_to_action_ms='+str(round((action_at-consent_at)*1000)),flush=True)
     else:
         wait('Session finished',90);screen('session-finished')
         assert len(calls)==1 and calls[0]['image'] and calls[0]['tools']==0
         print('PASS: actual managed 2.3 -> 2.6.7 AppImage Preview complete: one accepted screenshot request, zero tools',flush=True)
 except Exception:
     safe_diagnostic()
-    if real:exact_synthetic_error()
+    if private:exact_synthetic_error()
     raise
 finally:
     stop(editor);stop(app)

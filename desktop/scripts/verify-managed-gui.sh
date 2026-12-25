@@ -2,7 +2,7 @@
 set -euo pipefail
 umask 077
 app="$(realpath "${1:?actual AppImage}")"; legacy="$(realpath "${2:?verified 2.3 archive}")"; phase="${3:?mock or real}"; assets="${4:-}"
-test "$phase" = mock || test "$phase" = real
+case "$phase" in mock|mock-action|real|real-click) ;; *) exit 2 ;; esac
 test "$(id -u)" != 0
 test "$(ip -o link show | wc -l)" = 1
 test -z "$(ip -4 route show default)" && test -z "$(ip -6 route show default)"
@@ -15,7 +15,7 @@ tar -xzf "$legacy" -C "$root/cli" package/bin/opencode package/package.json
 install -m755 "$root/cli/package/bin/opencode" "$h/.local/bin/opencode"
 script="$(cd -- "$(dirname -- "$0")" && pwd)"
 run=(/usr/bin/python3 "$script/verify-managed-gui.py" "$phase")
-if [[ "$phase" = real ]]; then
+if [[ "$phase" = real || "$phase" = real-click ]]; then
     assets="$(realpath "$assets")"
     run=(/usr/bin/python3 "$script/verify-real-server.py" "${run[@]}")
 fi
