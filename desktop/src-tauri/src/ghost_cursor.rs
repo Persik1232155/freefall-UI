@@ -185,7 +185,7 @@ mod native_lifecycle_fixture{
     let socket=UdpSocket::bind("127.0.0.1:0").unwrap();
     socket.connect(format!("127.0.0.1:{}",env[0].1)).unwrap();
 
-    fn pose_body(sequence:u64,command:u64,point:[f64;2])->serde_json::Value{json!({"sequence":sequence,"command":command,"phase":"applied","display":1,"point":point,"bounds":[0.0,0.0,1280.0,1024.0],"scope":[200.0,120.0,650.0,430.0],"animate":false})}
+    fn pose_body(sequence:u64,command:u64,point:[f64;2])->serde_json::Value{json!({"sequence":sequence,"command":command,"phase":"applied","display":1,"point":point,"bounds":[0.0,0.0,1280.0,1024.0],"scope":[200.0,120.0,650.0,430.0],"animate":true})}
     let start=Instant::now();let mut loaded_at=None;
     let mut stage=0u8;let mut sent_at=Instant::now();let mut transition_at=Instant::now();
     let mut paint_seen=None::<Instant>;let mut stationary_checks=0u32;
@@ -193,6 +193,7 @@ mod native_lifecycle_fixture{
     let dom_ready=Arc::new(AtomicBool::new(false));let mut guard=Some(guard);
     let mut last_paint:Option<(usize,Option<usize>,bool,Option<u32>,bool,usize,bool)>=None;
     let mut maximum_root=0usize;let mut maximum_own=0usize;
+    let mut intermediate_mapped=0u32;let mut intermediate_visible=0u32;let mut intermediate_painted=0u32;
     let mut image_magick=None::<std::sync::mpsc::Receiver<(Option<usize>,Option<(usize,usize,bool)>)>>;
     let mut image_magick_count=None::<usize>;let mut python_count=None::<(usize,usize,bool)>;
     glib::timeout_add_local(Duration::from_millis(25),move||{
@@ -202,7 +203,19 @@ mod native_lifecycle_fixture{
       if snapshot.pointer!=before.pointer||!snapshot.empty_input||w.is_focused().unwrap_or(true){fail=Some("pointer/input/focus invariant failed");}
       let target=if stage==2||stage==3{(596,476,48,48)}else{(496,396,48,48)};
       let stationary=paint_seen.is_some()&&(matches!(stage,1|2|4|6)||(stage==5&&now.duration_since(sent_at)<Duration::from_millis(1000)));
-      if snapshot.mapped&&snapshot.rect!=target&&!(stage==2&&paint_seen.is_none()&&snapshot.rect==(496,396,48,48))&&!snapshot.empty_bounding{fail=Some("native pending map exposed paint at wrong geometry");}
+      if stage==2&&paint_seen.is_none()&&snapshot.mapped&&snapshot.rect!=target{
+       let (x,y,width,height)=snapshot.rect;
+       let on_path=width==48&&height==48&&(496..=596).contains(&x)&&(396..=476).contains(&y)&&((x-496)*80-(y-396)*100).abs()<=180;
+       if snapshot.rect!=(496,396,48,48)&&on_path{
+        intermediate_mapped+=1;
+        if !snapshot.empty_bounding{
+         intermediate_visible+=1;
+         let count=fixture_paint(&w,&target_window,x,y).map_or(0,|p|p.root.matches);
+         if count>=20{intermediate_painted+=1;}
+         eprintln!("synthetic animated visible intermediate rect={:?} elapsed_ms={} palette_pixels={count}",snapshot.rect,now.duration_since(sent_at).as_millis());
+        }
+       }else if !on_path&&!snapshot.empty_bounding{fail=Some("animated native pose exposed geometry outside authenticated path");}
+      }else if snapshot.mapped&&snapshot.rect!=target&&!snapshot.empty_bounding{fail=Some("native pending map exposed paint at wrong geometry");}
       if stationary&&(!snapshot.mapped||snapshot.empty_bounding||snapshot.rect!=target){fail=Some("stationary authenticated pose re-masked or moved after actual paint");}
       if fail.is_none(){
        match stage{
@@ -213,6 +226,7 @@ mod native_lifecycle_fixture{
           if now.duration_since(at)>Duration::from_millis(300){
            let baseline=fixture_paint(&w,&target_window,496,396);
            if baseline.as_ref().is_none_or(|p|p.root.matches>=20||!p.compositor||p.root.neutral<2000){fail=Some("synthetic target baseline is not independently neutral");}
+           else if !MOTION.load(Ordering::Acquire){fail=Some("actual ghost WebView did not enable motion");}
            else if send(&socket,&token,pose_body(1,1,[504.0,404.0])){sent_at=now;stage=1;eprintln!("synthetic authenticated first stationary pose sent");}
            else{fail=Some("authenticated packet send failed");}
           }
@@ -241,7 +255,7 @@ mod native_lifecycle_fixture{
            eprintln!("PASS synthetic stationary exact composited native pose: stage={stage} consecutive_painted_samples={stationary_checks} elapsed_after_first_paint_ms={}",paint_seen.map_or(0,|at|now.duration_since(at).as_millis()));
            match stage{
             1=>{if send(&socket,&token,pose_body(2,2,[604.0,484.0])){stage=2;sent_at=now;paint_seen=None;stationary_checks=0;last_paint=None;dom_ready.store(false,Ordering::Release);}else{fail=Some("second authenticated pose send failed");}},
-            2=>{if send(&socket,&token,json!({"sequence":3,"command":2,"phase":"clear"})){stage=3;transition_at=now;}else{fail=Some("clear packet send failed");}},
+            2=>{eprintln!("PASS synthetic animated final native pose: intermediate_mapped={intermediate_mapped} intermediate_visible={intermediate_visible} intermediate_painted={intermediate_painted} final={target:?} elapsed_ms={}",now.duration_since(sent_at).as_millis());if intermediate_mapped==0{fail=Some("animated native test did not observe intermediate geometry");}else if send(&socket,&token,json!({"sequence":3,"command":2,"phase":"clear"})){stage=3;transition_at=now;}else{fail=Some("clear packet send failed");}},
             4=>{stage=5;eprintln!("synthetic expiry pose continuously observed; no clear sent");},
             6=>{crate::runner::ghost_fixture_revoke(&state);stage=7;transition_at=now;eprintln!("synthetic consent/run revoked; observe strict mask");},
             _=>{}
