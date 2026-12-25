@@ -446,7 +446,7 @@ fn bounded_private_workspace_path(parent:&Path,label:&str,suffix:&str)->io::Resu
 }
 
 pub fn private_workspace(prefix:&str)->io::Result<std::path::PathBuf>{
-    let label=match prefix{"freefall-opencode-"=>"ffo-","freefall-opencode-service-"=>"ffs-",_=>return Err(io::Error::other("Invalid private directory prefix."))};
+    let label=match prefix{"freefall-opencode-"=>"ffo-","freefall-opencode-service-"=>"ffs-","freefall-session-"=>"ffc-",_=>return Err(io::Error::other("Invalid private directory prefix."))};
     let parent=canonical_local_path(&std::env::temp_dir())?;
     if !trusted_directory(&parent){return Err(io::Error::other("Windows temporary parent is not trusted."));}
     let suffix=private_path_suffix()?;
@@ -454,10 +454,79 @@ pub fn private_workspace(prefix:&str)->io::Result<std::path::PathBuf>{
     create_private_dir(&path)
 }
 
+pub struct PrivateSessionConfig {
+    root: std::path::PathBuf,
+    path: std::path::PathBuf,
+}
+
+impl PrivateSessionConfig {
+    pub fn create(bytes: &[u8]) -> Result<Self, String> {
+        use std::{io::Write, os::windows::fs::MetadataExt};
+        let temp = std::env::temp_dir();
+        if !temp.is_absolute() || !trusted_directory(&temp)
+            || temp.ancestors().any(|entry| std::fs::symlink_metadata(entry).map_or(true, |m| !m.is_dir() || m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0)) {
+            return Err("Could not create a private Windows session config.".into());
+        }
+        let root = private_workspace("freefall-session-")
+            .map_err(|_| "Could not create a private Windows session config.")?;
+        let path = root.join("session.toml");
+        let guard = Self { root, path };
+        let mut file = create_private(&guard.path)
+            .map_err(|_| "Could not create a private Windows session config.")?;
+        file.write_all(bytes).and_then(|_| file.sync_all())
+            .map_err(|_| "Could not write private session config.")?;
+        drop(file);
+        Ok(guard)
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for PrivateSessionConfig {
+    fn drop(&mut self) {
+        if private_directory_verified(&self.root) {
+            if open_security(&self.path).is_ok_and(|f| f.metadata().is_ok_and(|m| m.is_file()) && descriptor().is_ok_and(|sd| acl_verified(&f, &sd))) {
+                let _ = std::fs::remove_file(&self.path);
+            }
+            let _ = std::fs::remove_dir(&self.root);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::{io::Write, time::{Duration, Instant}};
+
+    #[test]
+    fn private_session_config_has_exact_acl_bytes_exclusive_identity_and_cleanup() {
+        let bytes=b"log_sessions = false\napp_notes = false\nconfirmations = true\ndrive_allowed = false\nmax_tokens = 512\n";
+        let first=PrivateSessionConfig::create(bytes).unwrap();
+        let second=PrivateSessionConfig::create(bytes).unwrap();
+        assert_ne!(first.path(),second.path());
+        for guard in [&first,&second] {
+            let path=guard.path();
+            let root=path.parent().unwrap();
+            assert!(private_directory_verified(root));
+            assert!(root.file_name().unwrap().to_string_lossy().starts_with("ffc-"));
+            assert_eq!(root.file_name().unwrap().to_string_lossy().len(),56);
+            assert!(root.to_string_lossy().encode_utf16().count()<=180);
+            assert_eq!(canonical_local_path(path).unwrap(),path);
+            assert_eq!(std::fs::read(path).unwrap(),bytes);
+            assert!(acl_verified(&open_security(path).unwrap(),&descriptor().unwrap()));
+            assert!(create_private(path).is_err());
+        }
+        let first_path=first.path().to_owned();
+        let first_root=first_path.parent().unwrap().to_owned();
+        drop(first);
+        assert!(!first_path.exists()&&!first_root.exists());
+        let second_path=second.path().to_owned();
+        let second_root=second_path.parent().unwrap().to_owned();
+        let failing=(|| -> Result<(), ()> { let held=second; assert!(held.path().is_file()); Err(()) })();
+        assert!(failing.is_err()&&!second_path.exists()&&!second_root.exists());
+    }
 
     #[test]
     fn compact_private_workspace_names_keep_full_random_identity(){

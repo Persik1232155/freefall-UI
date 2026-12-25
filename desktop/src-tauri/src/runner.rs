@@ -630,33 +630,46 @@ fn task_config(service_limit: Option<u32>) -> Result<String, String> {
     Ok(config)
 }
 
-fn fresh_config(app: &AppHandle, id: u64, service_limit: Option<u32>) -> Result<PathBuf, String> {
+#[cfg(not(windows))]
+fn fresh_config(app: &AppHandle, id: u64, service_limit: Option<u32>) -> Result<ConfigGuard, String> {
     let config = task_config(service_limit)?;
     let dir = app.path().app_cache_dir().map_err(|_| "Cannot locate desktop cache.")?;
     fs::create_dir_all(&dir).map_err(|_| "Cannot create desktop cache.")?;
     let path = dir.join(format!("session-{}-{id}.toml", std::process::id()));
-    #[cfg(not(windows))]
     let mut options = { let mut o = OpenOptions::new(); o.write(true).create_new(true); o };
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    #[cfg(not(windows))]
     let mut file = options.open(&path).map_err(|_| "Could not create a private session config.")?;
-    #[cfg(windows)]
-    let mut file = crate::windows_platform::create_private(&path).map_err(|_| "Could not create a private Windows session config.")?;
     file.write_all(config.as_bytes())
         .map_err(|_| "Could not write private session config.")?;
-    Ok(path)
+    Ok(ConfigGuard(path))
 }
 
+#[cfg(windows)]
+fn fresh_config(_app: &AppHandle, _id: u64, service_limit: Option<u32>) -> Result<ConfigGuard, String> {
+    let config = task_config(service_limit)?;
+    ConfigGuard::create(config.as_bytes())
+}
+
+#[cfg(windows)]
+type ConfigGuard = crate::windows_platform::PrivateSessionConfig;
+
+#[cfg(not(windows))]
 struct ConfigGuard(PathBuf);
+#[cfg(not(windows))]
+impl ConfigGuard {
+    fn path(&self) -> &Path { &self.0 }
+}
+#[cfg(not(windows))]
 impl Drop for ConfigGuard {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.0);
     }
 }
+
 
 struct Brain(Child, #[cfg(windows)] crate::windows_platform::Job);
 impl Drop for Brain {
@@ -899,7 +912,7 @@ fn run(
     update_connection(state, id, Some(addr.port()), "starting");
     let brain_url = format!("ws://{addr}/v1/session");
     let token = owner_token()?;
-    let config = ConfigGuard(fresh_config(app, id, service_limit)?);
+    let config = fresh_config(app, id, service_limit)?;
 
     let mut client_env = process_env();
     client_env.extend(provider_env.iter().filter(|(k, _)| k == "FREEFALL_PROVIDER" || k.ends_with("_BASE_URL"))
@@ -910,7 +923,7 @@ fn run(
     ]);
     let _ghost=crate::ghost_cursor::GhostRun::start(app,state,id,request.private_target.as_deref().is_some_and(|s|!s.trim().is_empty())).map(|(guard,env)|{client_env.extend(env);guard});
     let brain_env = owned_brain_env(&request, provider_env, token);
-    let mut brain = start_brain(path, addr, &config.0, &brain_env)?;
+    let mut brain = start_brain(path, addr, config.path(), &brain_env)?;
     drop(brain_env);
     if let Some(reader) = brain.0.stdout.take() {
         let a = app.clone(); let s = state.clone();
