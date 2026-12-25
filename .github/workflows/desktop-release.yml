@@ -20,7 +20,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: desktop-linux-${{ github.ref }}
+  group: desktop-linux-${{ github.ref }}-${{ github.sha }}
   cancel-in-progress: false
 
 env:
