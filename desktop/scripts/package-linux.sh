@@ -69,6 +69,7 @@ stage="$tmp/stage"
 resource="$stage/usr/lib/Freefall Desktop"
 license="$stage/usr/share/licenses/freefall-desktop"
 install -Dm755 "$binary" "$stage/usr/bin/freefall-desktop"
+install -Dm755 "$desktop/scripts/freefall-desktop-launch" "$stage/usr/bin/freefall-desktop-launch"
 install -Dm755 "$core" "$resource/resources/core/Freefall-linux-x86_64.AppImage"
 install -Dm644 "$desktop/src-tauri/resources/core/SHA256SUMS" "$resource/resources/core/SHA256SUMS"
 install -Dm644 "$desktop/LICENSE-UPSTREAM" "$resource/_up_/LICENSE-UPSTREAM"
@@ -87,9 +88,10 @@ mkdir -p "$stage/usr/share/applications"
 cat > "$stage/usr/share/applications/freefall-desktop.desktop" <<'DESKTOP'
 [Desktop Entry]
 Type=Application
-Name=Freefall
+Name=Freefall Desktop
 Comment=Desktop workspace for the original Freefall assistant
-Exec=freefall-desktop
+Exec=/usr/bin/freefall-desktop-launch
+TryExec=/usr/bin/freefall-desktop-launch
 Icon=freefall-desktop
 StartupWMClass=freefall-desktop
 Terminal=false
@@ -121,6 +123,9 @@ verify_tree() {
   printf '%s  %s\n' "$core_sha" "$unpacked_core" | sha256sum -c -
   cmp "$desktop/LICENSE-UPSTREAM" "$root/usr/lib/Freefall Desktop/_up_/LICENSE-UPSTREAM"
   test -x "$root/usr/bin/freefall-desktop"
+  test -x "$root/usr/bin/freefall-desktop-launch"
+  bash -n "$root/usr/bin/freefall-desktop-launch"
+  cmp "$desktop/scripts/freefall-desktop-launch" "$root/usr/bin/freefall-desktop-launch"
   desktop-file-validate "$root/usr/share/applications/freefall-desktop.desktop"
   ldd "$root/usr/bin/freefall-desktop" > "$tmp/ldd-package"
   if grep -q 'not found' "$tmp/ldd-package"; then cat "$tmp/ldd-package" >&2; exit 1; fi
@@ -179,6 +184,7 @@ license = MIT
 license = custom:GSAP
 license = OFL-1.1
 license = CC0-1.0
+depend = bash
 depend = libpipewire
 depend = libayatana-appindicator
 depend = webkit2gtk-4.1
@@ -197,13 +203,16 @@ tar --zstd --no-same-owner -xf "$tmp/$archname" -C "$tmp/arch-check"
 grep -Fx "pkgver = $version-1" "$tmp/arch-check/.PKGINFO"
 gzip -t "$tmp/arch-check/.MTREE"
 verify_tree "$tmp/arch-check"
+grep -Fx 'Name=Freefall Desktop' "$tmp/arch-check/usr/share/applications/freefall-desktop.desktop"
+grep -Fx 'Exec=/usr/bin/freefall-desktop-launch' "$tmp/arch-check/usr/share/applications/freefall-desktop.desktop"
 
 appdir="$tmp/Freefall-Desktop.AppDir"
 mkdir "$appdir"
 cp -a "$stage/usr" "$appdir/"
 mark_bundle "$appdir/usr/bin/freefall-desktop" APP
+sed -i -e 's@^Exec=/usr/bin/freefall-desktop-launch$@Exec=freefall-desktop-launch@' -e '/^TryExec=/d' "$appdir/usr/share/applications/freefall-desktop.desktop"
 install -m644 "$tmp/LICENSE-AppImage-runtime" "$appdir/usr/share/licenses/freefall-desktop/LICENSE-AppImage-runtime"
-printf '%s\n' '#!/bin/sh' 'set -eu' 'exec "${APPDIR}/usr/bin/freefall-desktop" "$@"' > "$appdir/AppRun"
+printf '%s\n' '#!/bin/sh' 'set -eu' 'exec "${APPDIR}/usr/bin/freefall-desktop-launch" "$@"' > "$appdir/AppRun"
 chmod 755 "$appdir/AppRun"
 ln -s 'usr/share/applications/freefall-desktop.desktop' "$appdir/freefall-desktop.desktop"
 ln -s 'usr/share/icons/hicolor/256x256/apps/freefall-desktop.png' "$appdir/freefall-desktop.png"
@@ -224,6 +233,7 @@ PY
 unsquashfs -q -no-progress -o "$(stat -c %s "$tmp/runtime")" -d "$tmp/app-check" "$tmp/$appname"
 verify_tree "$tmp/app-check"
 test -x "$tmp/app-check/AppRun"
+grep -F '/usr/bin/freefall-desktop-launch' "$tmp/app-check/AppRun"
 
 (
   cd "$tmp"

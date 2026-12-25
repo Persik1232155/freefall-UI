@@ -1,0 +1,119 @@
+#!/usr/bin/env bash
+set -u
+umask 077
+
+dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)" || exit 1
+binary="$dir/freefall-desktop"
+state="${XDG_STATE_HOME:-${HOME:-/tmp}/.local/state}/freefall-desktop"
+work="$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/freefall-start.XXXXXXXX")" || {
+    printf 'Freefall Desktop: could not create startup diagnostic directory.\n' >&2
+    exit 1
+}
+child=""
+reader=""
+logfile="$work/startup.log"
+fifo="$work/stderr"
+
+cleanup() {
+    if [[ -n "$reader" ]]; then kill "$reader" 2>/dev/null || true; wait "$reader" 2>/dev/null || true; fi
+    rm -rf -- "$work"
+}
+stop() {
+    if [[ -n "$child" ]]; then kill -TERM "$child" 2>/dev/null || true; wait "$child" 2>/dev/null || true; fi
+    exit 143
+}
+trap cleanup EXIT
+trap stop TERM INT HUP
+
+capture() {
+    local line count=0 SECONDS=0
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        if (( SECONDS < 12 && count < 120 )); then
+            printf '%s\n' "${line:0:640}"
+            count=$((count+1))
+        fi
+    done
+}
+
+launch() {
+    local started=$SECONDS
+    : >"$logfile"
+    rm -f -- "$fifo"
+    if ! mkfifo -m 600 "$fifo"; then
+        printf 'Could not create diagnostic pipe.\n' >"$logfile"
+        status=1; elapsed=0; return 1
+    fi
+    capture <"$fifo" >"$logfile" &
+    reader=$!
+    "$@" 2>"$fifo" &
+    child=$!
+    wait "$child"
+    status=$?
+    child=""
+    elapsed=$((SECONDS-started))
+    for _ in {1..10}; do
+        kill -0 "$reader" 2>/dev/null || break
+        sleep 0.05
+    done
+    kill "$reader" 2>/dev/null || true
+    wait "$reader" 2>/dev/null || true
+    reader=""
+}
+
+show_failure() {
+    local code="$1" detail="$2" saved=""
+    if mkdir -p -- "$state" 2>/dev/null && [[ -d "$state" && ! -L "$state" ]]; then
+        local dest
+        dest="$(mktemp "$state/startup.XXXXXXXX")" || dest=""
+        if [[ -n "$dest" ]]; then
+            { printf 'Freefall Desktop startup failure (exit %s)\n%s\n' "$code" "$detail"
+              sed -E 's/(Bearer[[:space:]]+)[^[:space:]]+/\1[redacted]/Ig; s/(sk-|AIza|xai-)[A-Za-z0-9_-]{8,}/[redacted]/g' "$logfile"
+            } >"$dest"
+            if mv -fT -- "$dest" "$state/startup.log"; then saved="$state/startup.log"; else rm -f -- "$dest"; fi
+        fi
+    fi
+    local message="Freefall Desktop could not start (exit $code). $detail"
+    if [[ -n "$saved" ]]; then message+=$'\n\nStartup log: '"$saved"; fi
+    printf '%s\n' "$message" >&2
+    if [[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]]; then
+        if [[ -n "$saved" ]] && command -v kdialog >/dev/null 2>&1; then
+            kdialog --title "Freefall Desktop startup error" --textbox "$saved" 720 380 >/dev/null 2>&1 || true
+        elif command -v zenity >/dev/null 2>&1; then
+            zenity --error --title="Freefall Desktop" --text="$message" >/dev/null 2>&1 || true
+        elif command -v notify-send >/dev/null 2>&1; then
+            notify-send "Freefall Desktop startup error" "$message" >/dev/null 2>&1 || true
+        fi
+    fi
+}
+
+if [[ ! -x "$binary" ]]; then
+    : >"$logfile"
+    show_failure 127 "The desktop executable was not found beside its launcher."
+    exit 127
+fi
+
+status=0
+elapsed=0
+launch "$binary" "$@"
+if (( status == 0 )); then exit 0; fi
+first_status=$status
+first_elapsed=$elapsed
+fallback_used=false
+if (( elapsed < 12 )) && [[ -n "${WAYLAND_DISPLAY:-}" && "${WEBKIT_DISABLE_DMABUF_RENDERER:-}" != 1 ]]; then
+    if grep -Eiq 'Error 71|Protocol error.*Wayland|Wayland.*Protocol error|Failed to create GBM buffer|EGL_BAD_PARAMETER|DMA-BUF|dmabuf' "$logfile" || (( status == 139 || status == 134 )); then
+        mv -- "$logfile" "$work/first-attempt.log"
+        fallback_used=true
+        launch env WEBKIT_DISABLE_DMABUF_RENDERER=1 "$binary" "$@"
+        if (( status == 0 )); then exit 0; fi
+    fi
+fi
+if (( first_elapsed < 12 )) && { [[ "$fallback_used" != true ]] || (( elapsed < 12 )); }; then
+    if [[ "$fallback_used" == true ]]; then
+        { printf 'Initial attempt (exit %s):\n' "$first_status"; cat "$work/first-attempt.log"; printf '\nRenderer fallback (exit %s):\n' "$status"; cat "$logfile"; } >"$work/combined.log"
+        mv -- "$work/combined.log" "$logfile"
+        show_failure "$status" "The compatible WebKit renderer was also tried."
+    else
+        show_failure "$status" "See the captured startup error."
+    fi
+fi
+exit "$status"

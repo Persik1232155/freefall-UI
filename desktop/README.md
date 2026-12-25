@@ -1,4 +1,4 @@
-# Freefall Desktop 0.5.1
+# Freefall Desktop 0.5.2
 
 A Tauri 2 shell for the original Freefall v0.3.1 engine on Linux x86-64.
 
@@ -27,6 +27,12 @@ node palette-test.cjs
 node utilities-test.cjs
 node motion-test.cjs
 ```
+
+## Linux startup diagnostics
+
+The launcher uses the desktop binary directly, not the original Freefall executable. On an early failed launch, it captures a bounded, private startup log in $XDG_STATE_HOME/freefall-desktop/startup.log (default ~/.local/state/freefall-desktop/startup.log) and shows an error when the desktop has a dialog helper. A matching early Wayland graphics failure triggers one compatible WebKit renderer retry; the sandbox is unchanged.
+
+Run bash scripts/test-launcher.sh to exercise the launcher with offline mock executables.
 
 ## Privacy and platform notes
 

@@ -1,6 +1,6 @@
-# Freefall Desktop 0.5.1 — Linux x86-64
+# Freefall Desktop 0.5.2 — Linux x86-64
 
-License-only patch release: MITNC-1.0 for original desktop additions; upstream and third-party licenses preserved. Based on the unchanged official Freefall v0.3.1 engine.
+Startup patch: explicit Freefall Desktop launcher, private bounded startup diagnostics, and one compatible Wayland renderer retry for early graphics errors. MITNC-1.0 for original desktop additions; upstream and third-party licenses preserved. Based on the unchanged official Freefall v0.3.1 engine.
 
 - Native workspace, model configuration and local OpenCode profile import.
 - Four coordinated palettes, light and black modes, GSAP/Flip layout and navigation transitions.
@@ -9,9 +9,9 @@ License-only patch release: MITNC-1.0 for original desktop additions; upstream a
 
 ## Assets
 
-- `Freefall-Desktop-0.5.1-linux-x86_64.AppImage` — Ubuntu-compatible thin AppImage, requires glibc >= 2.39 and system GTK3, WebKitGTK 4.1, PipeWire and FUSE.
-- `freefall-desktop-bin-0.5.1-1-x86_64.pkg.tar.zst` — Arch/CachyOS package.
-- `SHA256SUMS-desktop-0.5.1.txt` — checksums.
+- `Freefall-Desktop-0.5.2-linux-x86_64.AppImage` — Ubuntu-compatible thin AppImage, requires glibc >= 2.39 and system GTK3, WebKitGTK 4.1, PipeWire and FUSE.
+- `freefall-desktop-bin-0.5.2-1-x86_64.pkg.tar.zst` — Arch/CachyOS package.
+- `SHA256SUMS-desktop-0.5.2.txt` — checksums.
 
 Release checksums are generated with each release build. The separately named local-build checksums refer only to the independently verified pre-publication packages.
 
