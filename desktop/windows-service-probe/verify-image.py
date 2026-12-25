@@ -22,4 +22,4 @@ for y in range(0,height,3):
 total=((width+2)//3)*((height+2)//3)
 assert marker/total>0.04 and field/total>0.20, 'Synthetic editor marker or field not present'
 assert (maxx-minx)>width*0.35 and (maxy-miny)>height*0.25
-print(json.dumps({'width':width,'height':height,'x':(minx+maxx)//2,'y':(miny+maxy)//2,'marker':round(marker/total,3),'field':round(field/total,3)}))
+print(json.dumps({'width':width,'height':height,'x':(minx+maxx)//2,'y':(miny+maxy)//2,'marker':round(marker/total,3),'field':round(field/total,3),'fieldBounds':[minx,miny,maxx,maxy]}))

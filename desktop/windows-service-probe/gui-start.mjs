@@ -7,6 +7,7 @@ import readline from 'node:readline';
 import {mkdir,writeFile,copyFile,rm,realpath,access,readFile} from 'node:fs/promises';
 import {DatabaseSync} from 'node:sqlite';
 import path from 'node:path';
+import {groundedEditorField} from './grounded-editor.mjs';
 assert.equal(process.platform,'win32');
 assert.equal(process.env.GITHUB_ACTIONS,'true');assert.equal(process.env.FREEFALL_CI_LOOPBACK_GUARD,'1');
 const probe=path.resolve(process.env.FREEFALL_WIN_PROBE),oldCLI=path.resolve(process.env.FREEFALL_OPENCODE_230),desktop=path.resolve(process.env.FREEFALL_WIN_DESKTOP),python=path.resolve(process.env.FREEFALL_WIN_CORE_PYTHON),managedCLI=path.resolve(process.env.FREEFALL_WIN_MANAGED_CLI),analyzer=path.resolve('desktop/windows-service-probe/verify-image.py'),editorBinary=path.resolve(process.env.FREEFALL_WIN_EDITOR);
@@ -36,7 +37,7 @@ const gateway=http.createServer(async(req,res)=>{try{
    res.writeHead(200,{'Content-Type':'text/event-stream'});let chunks=0,done=false,tail='';for await(const chunk of reply.body){const bytes=Buffer.from(chunk);tail=(tail+bytes.toString('utf8')).slice(-32768);chunks++;if(tail.includes('data: [DONE]'))done=true;if(!res.destroyed)res.write(bytes);}if(!res.destroyed)res.end();
    receipts.push({status:reply.status,done,chunks,elapsedMs:Date.now()-started,image:true,tools:0});assert(done&&chunks>0);gatewayStage='local-vision-response';return;
  }
- const value=await readFile(editorFile,'utf8');let response;if(n===1){assert.equal(value,'');response='click '+location.x+' '+location.y+'\ntype "'+expected+'"\n';}else{assert.equal(value,expected,'Native editor state did not change before next model turn');response='done "Synthetic editor verified"\n';}
+ const value=await readFile(editorFile,'utf8');let response;if(n===1){assert.equal(value,'');const target=groundedEditorField(body,location.fieldBounds);captured.at(-1).element={id:target.id,x:target.x,y:target.y,role:'field'};console.log('PASS actual exact native element row and verified image field geometry',JSON.stringify(captured.at(-1).element));response='type #'+target.id+' "'+expected+'"\n';}else{assert.equal(value,expected,'Native editor state did not change before next model turn');response='done "Synthetic editor verified"\n';}
  res.writeHead(200,{'Content-Type':'text/event-stream'});res.once('close',()=>{closed++;});const send=(delta,finish=null)=>res.write('data: '+JSON.stringify({id:'fixture',object:'chat.completion.chunk',created:0,model:wireID,choices:[{index:0,delta,finish_reason:finish}]})+'\n\n');
  send({role:'assistant',content:response});send({},'stop');res.write('data: '+JSON.stringify({id:'fixture',object:'chat.completion.chunk',created:0,model:wireID,choices:[],usage:{prompt_tokens:10,completion_tokens:2,total_tokens:12}})+'\n\n');res.end('data: [DONE]\n\n');ended++;gatewayStage='deterministic-response-ended';
 
@@ -161,6 +162,33 @@ try{
    if(labels.includes('Error')&&!reasons.length){const d=uia('core-diagnostic');if(d.kind==='core-diagnostic'&&Array.isArray(d.codes))reasons=d.codes.filter(x=>Object.hasOwn(coreFailureCodes,x)).map(x=>coreFailureCodes[x]);}
    return {modal:title==='Screen sharing consent'?'original-consent':title?'unexpected-modal':'closed',labels,signals,reasons,stop:items.some(x=>x.Id==='stop-task'&&x.Type==='Button'&&x.Enabled),start:items.some(x=>x.Id==='start-task'&&x.Type==='Button'&&x.Enabled)};
  };
+
+ const terminalCopyCategories=async()=>{
+   if(!found('Copy','Button','exact','copy-output').length)return {available:false,reason:'output-copy-not-visible'};
+   const sentinel='FREEFALL SYNTHETIC TRANSCRIPT '+randomBytes(12).toString('hex');
+   const clipEnv={...process.env,FREEFALL_TRANSCRIPT_SENTINEL:sentinel};
+   const ps=cmd=>spawnSync(powershell,['-NoProfile','-STA','-NonInteractive','-Command',cmd],{encoding:'utf8',timeout:10000,windowsHide:true,env:clipEnv});
+   if(ps("$ErrorActionPreference='Stop';Set-Clipboard -Value $env:FREEFALL_TRANSCRIPT_SENTINEL").status!==0)return {available:false,reason:'clipboard-sentinel-unavailable'};
+   try{
+     if(found('Copy','Button','exact','copy-output').length!==1)return {available:false,reason:'output-copy-not-unique'};
+     const result=uia('click','Copy','Button','exact','','copy-output');
+     if(!result.ok||result.id!=='copy-output')return {available:false,reason:'output-copy-action-failed'};
+     const classify="$ErrorActionPreference='Stop';$t=Get-Clipboard -Raw;if(!$t -or $t -ceq $env:FREEFALL_TRANSCRIPT_SENTINEL){[pscustomobject]@{available=$false;reason='pending'}|ConvertTo-Json -Compress;exit};if($t.Length -gt 40000 -or !$t.Contains('brain verified: it is the brain this launch started') -or !$t.Contains('consent: accepted for')){[pscustomobject]@{available=$false;reason='unattested'}|ConvertTo-Json -Compress;exit};$known=@('confirm false','confirm true','off_target_window','off_target','no_target_app','bad_command','stale_target','task stopped','command failed or denied','click denied','el_type denied','type denied','brain error stopped','brain error safety','first capture sent no frame','no screen sent','risk ','always asks','no usable risk score','provider error','connection closed','screen capture','protected','safety','confirmation','invalid','timeout','timed out','missing_key','bad_config','dry_run_only');$codes=@(foreach($c in $known){if($t.IndexOf($c,[StringComparison]::OrdinalIgnoreCase) -ge 0){$c}});$ok=[regex]::Matches($t,'(?m)^c_[A-Za-z0-9_-]+ ok=true').Count;$failed=[regex]::Matches($t,'(?m)^c_[A-Za-z0-9_-]+ ok=false').Count;[pscustomobject]@{available=$true;owner=$true;accepted=$true;commandsOk=$ok;commandsFailed=$failed;codes=$codes}|ConvertTo-Json -Compress";
+     const end=Date.now()+5000;
+     while(Date.now()<end){const q=ps(classify);if(q.status===0){try{const v=JSON.parse(q.stdout.trim());if(v.available===true||v.reason!=='pending')return v;}catch{}}await wait(250);}
+     return {available:false,reason:'output-copy-timeout'};
+   }finally{ps("$ErrorActionPreference='Stop';Set-Clipboard -Value ''");}
+ };
+
+ const accessibleTerminalReceipts=()=>{
+   try{const d=uia('core-diagnostic');if(d.kind==='core-diagnostic'&&d.owner===true&&d.accepted===true&&Number.isSafeInteger(d.commandsOk)&&Number.isSafeInteger(d.commandsFailed))return {available:true,source:'accessible-terminal',owner:true,accepted:true,commandsOk:d.commandsOk,commandsFailed:d.commandsFailed,codes:Array.isArray(d.codes)?d.codes.filter(x=>Object.hasOwn(coreFailureCodes,x)):[]};}catch{}
+   return {available:false,reason:'accessible-terminal-receipts-unavailable'};
+ };
+ const originalTerminalReceipts=async()=>{
+   let copied={available:false,reason:'copy-unavailable'};try{copied=await terminalCopyCategories();}catch{}
+   if(copied.available&&copied.commandsOk>0)return {...copied,source:'copy'};
+   const accessible=accessibleTerminalReceipts();return accessible.available?accessible:copied;
+ };
  const awaitNativeEditorAction=async()=>{
    const began=Date.now(),deadline=began+(real?420000:120000);let lastInfo=null,lastReport='',lastPoll=0,seenClosed=false;
    while(Date.now()<deadline){
@@ -174,7 +202,7 @@ try{
        if(info.modal==='unexpected-modal')throw Error('Unexpected native modal after one original consent confirmation: '+JSON.stringify(lastInfo));
        if(issues.length)throw Error('Synthetic gateway rejected actual request: '+JSON.stringify(lastInfo));
        if(info.signals.some(x=>['No pending Freefall disclosure for this session.','No matching Freefall core disclosure for this session.','Freefall input is not available.','Could not send the consent response.','no screen sent: you did not accept','no screen sent: Freefall needs your yes before the first frame'].includes(x)))throw Error('Original native consent or terminal rejected the single confirmation: '+JSON.stringify(lastInfo));
-       if(!changed&&info.modal==='closed'&&info.start&&info.labels.some(x=>['Error','Finished','Completed','Ended'].includes(x)))throw Error('Native task ended before requested editor action: '+JSON.stringify(lastInfo));
+       if(!changed&&info.modal==='closed'&&info.start&&info.labels.some(x=>['Error','Finished','Completed','Ended'].includes(x))){try{lastInfo.terminal=await originalTerminalReceipts();}catch{lastInfo.terminal={available:false,reason:'copy-classification-unavailable'};}throw Error('Native task ended before requested editor action: '+JSON.stringify(lastInfo));}
        if(!seenClosed&&Date.now()-began>=15000)throw Error('Fresh native original consent remained pending after a single click: '+JSON.stringify(lastInfo));
        if(changed&&seenClosed)return true;
      }
@@ -247,7 +275,7 @@ try{
    await eventually(()=>uia('selected','Task timeout','ComboBox','exact','300 seconds','timeout').selectedValue==='300 seconds','Collapsed native selected timeout');
    console.log('PASS native selected timeout 300 seconds');
  }
- await type('Your task',phase!=='decline'?'Type exactly FREEFALL TEST OK into the open editor. Do not send it anywhere. Then stop.':'Synthetic task; no capture allowed','prompt');
+ await type('Your task',phase!=='decline'?'Type exactly FREEFALL TEST OK into the open editor field. Finish when the text is present.':'Synthetic task; no capture allowed','prompt');
  if(phase!=='decline')assert(attestEditor(),'Exact synthetic editor identity changed before Start');
  await click('Start','Button','exact','start-task');await dialog('Start task?','Start task',[reference,recipient,phase==='decline'?'Task timeout':'Task timeout: 300 seconds','separate native screen-sharing consent']);assertNoModelCalls();await click('Start task','Button','exact','dialog-confirm');
  await dialog('OpenCode service remote consent','Allow this recipient',[providerID,modelAlias,wireID,recipient,'2.6.7','compatible OpenCode runtime','No screen capture or model inference starts before you accept','Original Freefall consent and stop controls still apply']);const disclosure=visibleText();assert(disclosure.includes(norm(modelAlias))&&disclosure.includes(norm(wireID))&&disclosure.includes(norm(recipient))&&disclosure.includes('2.6.7')&&disclosure.includes('compatible opencode runtime'));assert.equal(calls,0);
@@ -289,6 +317,8 @@ if(!real){
     assert.equal(await readFile(editorFile,'utf8'),expected);
     assert.equal(issues.length,0);if(real){assert(receipts.length>=1&&receipts.every(r=>r.done&&r.status===200&&r.image&&r.tools===0));console.log('PASS actual Windows app + real core + actual offline Qwen3-VL native private editor action, genuine UIA controls and both consents, verified screenshot and exact independent editor state',JSON.stringify({calls,captured,receipts}));}else console.log('PASS actual Windows app + real core + native private editor action with deterministic loopback mock model, genuine UIA controls and both consents, verified synthetic screenshot pixels and exact independent editor state',JSON.stringify({calls,captured}));
     if(ghostProbe){await writeFile(path.join(root,'ghost-stop'),'stop');await Promise.race([once(ghostProbe,'exit'),wait(8000)]);assert.equal(ghostProbe.exitCode,0,'Native ghost proof process failed');const ghost=JSON.parse(await readFile(path.join(root,'ghost-result.json'),'utf8'));console.log('Native Windows ghost evidence',JSON.stringify(ghost));assert(ghost.visible>0&&ghost.painted>0&&ghost.clickThrough>0&&ghost.pointerStable&&ghost.notFocused&&!ghost.multiple&&!ghost.preConsent,'Native visual cursor verification incomplete');}
+    const terminalReceipts=await originalTerminalReceipts();console.log('Native original terminal action receipts',JSON.stringify(terminalReceipts));
+    if(!real){assert(captured[0].element&&captured[0].element.role==='field','Exact grounded native field receipt missing');assert(terminalReceipts.available&&terminalReceipts.owner&&terminalReceipts.accepted&&terminalReceipts.commandsOk>=1&&terminalReceipts.commandsFailed===0,'Actual original native command receipt not verified');}
  }
  await click('OpenCode sync');await waitText('Enable synchronization');
  const toggle=found('Enable synchronization','CheckBox','exact','opencode-sync');assert.equal(toggle.length,1);assert.equal(toggle[0].Toggle,'On');
