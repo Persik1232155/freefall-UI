@@ -1,4 +1,4 @@
-name: Verify pinned Windows core startup arguments and original consent (no release)
+name: Verify actual Windows native action visibility and target semantics (no release)
 on:
   push:
     branches:
@@ -92,7 +92,9 @@ jobs:
           if($LASTEXITCODE){exit $LASTEXITCODE}
           dotnet build desktop/windows-core-start-probe/editor/FreefallCoreFixtureEditor.csproj -c Release
           if($LASTEXITCODE){exit $LASTEXITCODE}
-      - name: Actual core no-sharing argument and target A/B
+          dotnet build desktop/windows-core-start-probe/cover/FreefallCoreFixtureCover.csproj -c Release
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+      - name: Actual original consent and native synthetic action visibility A/B
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -100,6 +102,10 @@ jobs:
           $python=(Resolve-Path 'desktop/src-tauri/resources/core/windows/runtime/brain/python/python.exe').Path
           $client=(Resolve-Path 'desktop/src-tauri/resources/core/windows/client/bin/freefall-windows.exe').Path
           $editor=(Resolve-Path 'desktop/windows-core-start-probe/editor/bin/Release/net8.0-windows/FreefallCoreFixtureEditor.exe').Path
+          $cover=(Resolve-Path 'desktop/windows-core-start-probe/cover/bin/Release/net8.0-windows/FreefallCoreFixtureCover.exe').Path
+          $node=(Get-Command node.exe).Source
+          $gateway=(Resolve-Path 'desktop/windows-core-start-probe/action-gateway.mjs').Path
+          $analyzer=(Resolve-Path 'desktop/windows-service-probe/verify-image.py').Path
           $rules=@()
           try{
             foreach($program in @($python,$client)){
@@ -109,8 +115,10 @@ jobs:
               if(!(Get-NetFirewallRule -DisplayName $name|Where-Object Enabled -eq 'True')){throw 'Loopback-only guard unavailable'}
             }
             $env:FREEFALL_CI_LOOPBACK_GUARD='1'
-            & $probe $python $client $editor
-            if($LASTEXITCODE){exit $LASTEXITCODE}
+            foreach($mode in @('raw-visible','raw-occluded','element-occluded')){
+              & $probe $python $client $editor $cover $node $gateway $analyzer $mode
+              if($LASTEXITCODE){exit $LASTEXITCODE}
+            }
           } finally {
             foreach($name in $rules){Remove-NetFirewallRule -DisplayName $name}
           }
