@@ -105,11 +105,13 @@ def root_rgb(rect):
         if image:lib.XDestroyImage(image)
         lib.XCloseDisplay(display)
 
-def wait_native_paint(wid,rect,reason='Native cursor not actually painted'):
-    start=time.monotonic();deadline=start+.75;attempts=0;maximum=0;discarded=0
+def wait_native_paint(wid,rect,reason='Native cursor not actually painted',deadline=None,require_continuous=False):
+    start=time.monotonic();deadline=min(start+.75,deadline) if deadline is not None else start+.75;attempts=0;maximum=0;discarded=0
     def pose():
         current=painted_windows()
-        if not current:return False
+        if not current:
+            if require_continuous:raise AssertionError(reason)
+            return False
         if current!=[wid] or geometry(wid)!=rect:raise AssertionError(reason)
         return True
     while time.monotonic()<deadline:
@@ -124,6 +126,43 @@ def wait_native_paint(wid,rect,reason='Native cursor not actually painted'):
             discarded+=1
         time.sleep(.02)
     print('Ghost diagnostic: original visible pose expired or paint deadline; samples='+str(attempts)+' max_matching_pixels='+str(maximum)+' discarded='+str(discarded),flush=True)
+    raise AssertionError(reason)
+
+def fixture_final_rect(box):
+    x,y,w,h=box
+    return (x+w//2+1-8,y+h//2+1-8,48,48)
+
+def wait_settled_native_paint(wid,box,verify):
+    reason='Second cursor not actually painted'
+    start=time.monotonic();deadline=start+.75;settled=None;last=None
+    expected=fixture_final_rect(box)
+    ex,ey,ew,eh=box
+    while time.monotonic()<deadline:
+        current=painted_windows()
+        if not current:
+            settled=None
+        elif current!=[wid]:
+            print('Ghost diagnostic: second unexpected visible native window count='+str(len(current)),flush=True)
+            raise AssertionError(reason)
+        else:
+            rect=geometry(wid)
+            if rect!=last:
+                print('Ghost diagnostic: second settling actual geometry='+repr(rect)+' expected final='+repr(expected)+' elapsed_ms='+str(round((time.monotonic()-start)*1000)),flush=True)
+                last=rect
+            gx,gy,gw,gh=rect
+            if (gw,gh)!=(48,48) or max(abs(gx+8-(ex+ew/2)),abs(gy+8-(ey+eh/2)))>3:raise AssertionError(reason)
+            verify(wid)
+            now=time.monotonic()
+            if rect==expected:
+                if settled is None:settled=now
+                if now-settled>=.1:
+                    print('Ghost diagnostic: second exact destination settled_ms='+str(round((now-settled)*1000))+' elapsed_ms='+str(round((now-start)*1000)),flush=True)
+                    raw,at=wait_native_paint(wid,expected,reason,deadline=deadline,require_continuous=True)
+                    return expected,raw,at
+            else:
+                settled=None
+        time.sleep(.02)
+    print('Ghost diagnostic: second exact destination did not settle within original paint deadline',flush=True)
     raise AssertionError(reason)
 
 def save_native_crop(path,raw):
@@ -143,7 +182,7 @@ class GhostProof:
         self.stage=stage
         print('Ghost diagnostic stage: '+stage,flush=True)
     def report_failure(self):
-        allowed={'Multiple native ghost windows','Unexpected native cursor scale in fixed Xvfb fixture','Original scoped AX action moved physical system pointer','Ghost stole native focus','Ghost native X11 input region is not empty','Native cursor not actually painted','Ghost disappeared before capture exclusion proof','Ghost appeared in exact original private capture backend output','Did not obtain target-only frame while ghost was visible','Ghost disappeared before click-through','Explicit physical click through visible ghost did not reach independent fixture','Second scoped AX action moved physical system pointer','Second ghost input region not empty','Ghost did not reach independent second widget location','Second cursor not actually painted','No real authenticated ghost over independent actual entry after core action','No real authenticated ghost over independent actual button after core action','Original consent/pointer baseline not established','Actual native cursor click-through was not proved','Second actual ghost location was not proved','Ghost verification ended before completion'}
+        allowed={'Multiple native ghost windows','Unexpected native cursor scale in fixed Xvfb fixture','Original scoped AX action moved physical system pointer','Ghost stole native focus','Ghost native X11 input region is not empty','Native cursor not actually painted','Ghost disappeared before capture exclusion proof','Ghost appeared in exact original private capture backend output','Did not obtain target-only frame while ghost was visible','Ghost disappeared before click-through','Explicit physical click through visible ghost did not reach independent fixture','Second scoped AX action moved physical system pointer','Second ghost input region not empty','Ghost did not reach independent second widget location','Second cursor not actually painted','No real authenticated ghost over independent actual entry after core action','No real authenticated ghost over independent actual button after core action','Original consent/pointer baseline not established','Actual native cursor click-through was not proved','Second actual ghost location was not proved','Ghost verification ended before completion','First cursor does not corroborate fixed unscaled half-pixel rounding'}
         reason=str(self.failure) if isinstance(self.failure,AssertionError) and str(self.failure) in allowed else ('none' if self.failure is None else type(self.failure).__name__)
         status=None if self.probe is None else self.probe.poll()
         signatures=[]
@@ -203,6 +242,7 @@ class GhostProof:
                             print('Ghost diagnostic: first unmatched own geometry='+repr((x,y,w,h))+' expected hotspot='+repr(center),flush=True)
                         last_geometry=(x,y,w,h);time.sleep(.025);continue
                     self.mark('first-exact-hotspot')
+                    assert (x,y,w,h)==fixture_final_rect(self.button),'First cursor does not corroborate fixed unscaled half-pixel rounding'
                     print('Ghost diagnostic: exact own geometry='+repr((x,y,w,h))+' hotspot='+repr(tip),flush=True)
                     assert pointer()==self.baseline_pointer,'Original scoped AX action moved physical system pointer'
                     assert proc('xdotool','getwindowfocus')==self.baseline_focus,'Ghost stole native focus'
@@ -261,7 +301,12 @@ class GhostProof:
                                 assert input_shape_empty(current[0]),'Second ghost input region not empty'
                                 assert (gx,gy)!=(x,y),'Ghost did not reach independent second widget location'
                                 self.mark('second-native-painted-pixels')
-                                raw,_=wait_native_paint(current[0],(gx,gy,gw,gh),'Second cursor not actually painted')
+                                def verify_second(wid):
+                                    assert pointer()==self.baseline_pointer,'Second scoped AX action moved physical system pointer'
+                                    assert proc('xdotool','getwindowfocus')==self.baseline_focus,'Ghost stole native focus'
+                                    assert input_shape_empty(wid),'Second ghost input region not empty'
+                                final_rect,raw,_=wait_settled_native_paint(current[0],self.entry,verify_second)
+                                gx,gy,gw,gh=final_rect
                                 assert pointer()==self.baseline_pointer,'Second scoped AX action moved physical system pointer'
                                 assert proc('xdotool','getwindowfocus')==self.baseline_focus,'Ghost stole native focus'
                                 assert input_shape_empty(current[0]),'Second ghost input region not empty'
@@ -295,4 +340,5 @@ class GhostProof:
             except subprocess.TimeoutExpired:self.probe.kill();self.probe.wait()
         if self.capture_out:self.capture_out.close()
         if self.probe_err:self.probe_err.close()
+
 

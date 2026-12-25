@@ -5,6 +5,7 @@ from verify_owned_task import OwnedTask,explicit_core_failure
 from verify_native_accessibility import actual_controls,descendants
 from verify_direct_ui import DirectUI
 from verify_task_controls import TaskControls
+from verify_invalid_dsl import invalid_dsl_response
 
 root=pathlib.Path(os.environ['FREEFALL_VERIFY_ROOT'])
 home=pathlib.Path(os.environ['HOME'])
@@ -131,11 +132,8 @@ class Gateway(http.server.BaseHTTPRequestHandler):
                 if not cancel_release.wait(35):raise RuntimeError('Bounded synthetic cancellation hold expired')
                 return
             if mock_invalid:
-                valid,verb=deterministic_action(m)
-                assert verb=='press' and re.fullmatch(r'press #[0-9]+\n',valid),'Actual unique button ID not available for invalid DSL test'
-                assert len(calls)<8,'Original invalid DSL retry limit not reached within synthetic guard'
-                out=valid.replace('press #','click #',1);action='invalid_dsl'
-                print('Synthetic non-LLM transport: deliberately returning unsupported click DSL for actual scoped ID',flush=True)
+                out=invalid_dsl_response(m,json.loads(control_state.read_text()),len(calls));action='invalid_dsl'
+                print('Synthetic non-LLM transport: returning exclusively unknown DSL verb for current scoped ID',flush=True)
             else:out,action=deterministic_action(m) if mock_action else ('say "Synthetic GUI verified"\ndone "Synthetic test complete"\n','preview')
             calls.append({'image':image,'tools':tools,'roles':[v['role'] for v in m],'action':action})
             self.send_response(200);self.send_header('Content-Type','text/event-stream');self.end_headers()
@@ -362,8 +360,14 @@ def task_controls():
     return TaskControls(DirectUI(proof,owned_window_pid()))
 def exact_task_input(name,value):
     task_controls().input(name,value)
+def exact_task_action(name,region=(0,0,1240,810)):
+    task_controls().action(name,region)
+def exact_start_action():
+    task_controls().start_action()
 def verify_direct_start_disclosure(provider,recipient,target,seconds,mode='Background'):
     task_controls().start_disclosure(provider,recipient,target,seconds,mode)
+def verify_service_start_disclosure(reference,recipient,target,seconds,mode):
+    task_controls().text(['Start task?',mode+' mode · '+target,'Model: '+reference+' · '+recipient,'Task timeout: '+str(seconds)+' seconds'])
 def native_private_export(kind):
     return task_controls().private_export(home,kind)
 def begin_owned_task():
@@ -429,6 +433,8 @@ def terminal_after_owned(tracker,timeout=35,expected_cancel=False):
         if not task_terminal():raise RuntimeError('Actual UI inactive state not independently attested')
         idle_source='exact_inactive_transcript'
     if expected_cancel and (native_stopped or stopped_visible):status='stopped'
+    elif error_visible and status in (None,'ended_unknown'):
+        status='error'
     if raw is None:
         if idle_source=='unavailable':raise RuntimeError('No independently attested inactive state')
         if expected_cancel and status=='stopped':
@@ -692,7 +698,7 @@ try:
         print('Actual AppImage exact OpenCode reported alias selected; route='+route+'; installed='+expected_cli,flush=True)
     if qa:
         from verify_qa_batch import run_batch
-        run_batch({'root':root,'wid':wid,'click':click,'wait':wait,'clickphrase':clickphrase,'primary_button':primary_button,'screen':screen,'xdo':xdo,'geometry':geometry,'cmd':cmd,'stop':stop,'a11y_find':a11y_find,'phrase_visible':phrase_visible,'regions':regions,'wait_home':wait_home,'task_terminal':task_terminal,'await_terminal':await_terminal,'begin_owned_task':begin_owned_task,'exact_task_input':exact_task_input,'verify_direct_start_disclosure':verify_direct_start_disclosure,'terminal_after_owned':terminal_after_owned,'verify_new_task_after_terminal':verify_new_task_after_terminal,'verify_modal_timeout':verify_modal_timeout,'access_connection':access_connection,'inspect_target':inspect_target,'alias':alias,'wire':wire,'route':route,'direct':direct,'legacy':legacy,'recipient':endpoint,'app_pid':app.pid})
+        run_batch({'root':root,'wid':wid,'click':click,'wait':wait,'clickphrase':clickphrase,'primary_button':primary_button,'screen':screen,'xdo':xdo,'geometry':geometry,'cmd':cmd,'stop':stop,'a11y_find':a11y_find,'phrase_visible':phrase_visible,'regions':regions,'wait_home':wait_home,'task_terminal':task_terminal,'await_terminal':await_terminal,'begin_owned_task':begin_owned_task,'exact_task_input':exact_task_input,'exact_task_action':exact_task_action,'exact_start_action':exact_start_action,'verify_direct_start_disclosure':verify_direct_start_disclosure,'verify_service_start_disclosure':verify_service_start_disclosure,'terminal_after_owned':terminal_after_owned,'verify_new_task_after_terminal':verify_new_task_after_terminal,'verify_modal_timeout':verify_modal_timeout,'access_connection':access_connection,'inspect_target':inspect_target,'alias':alias,'wire':wire,'route':route,'direct':direct,'legacy':legacy,'recipient':endpoint,'app_pid':app.pid})
         raise SystemExit(0)
     if private:
         editor_file=root/'editor-value.txt';editor_file.write_text('')
@@ -790,7 +796,12 @@ try:
         if mock_cancel:
             assert first_request.wait(25),'No actual managed image request reached cancellation fixture'
             print('Actual synthetic recipient image request entered bounded no-output hold; requesting normal Stop control',flush=True)
-            xdo('windowraise',wid);xdo('windowfocus',wid);task_controls().action('Stop active task')
+            state=tracker.poll();assert state['live_brain'] and state['live_client'],'Actual task not live at Stop request'
+            xdo('windowraise',wid);xdo('windowfocus',wid)
+            assert int(xdo('getwindowfocus').strip())==int(wid),'Actual exact Freefall window not focused for Stop'
+            owned_window_pid()
+            xdo('key','--clearmodifiers','Escape','Escape')
+            print('Actual documented Esc x 2 stop shortcut sent to exact focused owned window during held request',flush=True)
         end=time.monotonic()+(35 if mock_cancel else 300)
         while time.monotonic()<end:
             if tracker.poll()['quiet_after_both']:break
@@ -804,7 +815,8 @@ try:
             assert all(c['action']==('hold' if mock_cancel else 'invalid_dsl') for c in calls)
             if mock_cancel:assert len(calls)==1,'Cancellation allowed more than one actual provider request'
             else:assert len(calls)<=8,'Original invalid DSL exceeded bounded retry guard'
-            accepted=re.findall(r'c_[A-Za-z0-9]+\s+ok=true',terminal_transcript)
+            assert terminal_evidence['transcript_source']!='unavailable','Actual fresh current transcript required for zero accepted command receipt proof'
+            accepted=re.findall(r'c_[A-Za-z0-9]+\s+ok=true',terminal_transcript,re.I)
             assert not accepted,'Synthetic invalid/cancel attempt produced accepted core command receipt'
             print('NON_LLM_TRANSPORT PASS phase='+phase+' actual_image_requests='+str(len(calls))+' terminal='+terminal+' independent_state_unchanged=true accepted_commands=0',flush=True)
             raise SystemExit(0)

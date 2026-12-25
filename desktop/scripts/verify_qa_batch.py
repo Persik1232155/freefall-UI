@@ -70,22 +70,22 @@ def run_batch(ctx):
             xdo('windowraise',wid);xdo('windowfocus',wid)
             xdo('key','--clearmodifiers','ctrl+n');ctx['wait_home']()
             if not direct:wait(ctx['alias'])
-            click(1150,64);wait('Interaction mode')
+            ctx['exact_task_action']('Task settings');wait('Interaction mode')
             if direct:wait(ctx['wire'])
-            clickphrase(mode)
-            if mode=='Preview':clickphrase('One app')
+            ctx['exact_task_action'](mode,(800,90,430,700))
+            if mode=='Preview':ctx['exact_task_action']('One app',(800,90,430,700))
             target='pid:'+str(fixture.pid);ctx['exact_task_input']('Application name',target)
             region[target]=[(390,270,440,120),(800,90,430,700)]
             if not visible('300 seconds',screen('timeout-current')):
                 clickphrase('60 seconds');xdo('key','Home','Down','Down','Down','Return');wait('300 seconds')
-            click(1150,64)
+            ctx['exact_task_action']('Task settings')
             ctx['exact_task_input']('Your task',case['task'])
             assert snapshot(state)['state']==case['initial'],'Harness unexpectedly changed target before task'
             case_marker.write_text(cid);case_marker.chmod(0o600)
             xdo('key','--clearmodifiers','ctrl+Return');wait('Start task');wait(target);ctx['verify_modal_timeout']()
             if direct:ctx['verify_direct_start_disclosure']('OpenAI compatible',ctx['recipient'],target,300,mode)
-            else:wait(ctx['alias'])
-            primary('Start task',(620,380,235,320),(390,160,450,180))
+            else:ctx['verify_service_start_disclosure'](ctx['alias'],ctx['recipient'],target,300,mode)
+            ctx['exact_start_action']()
             if not direct:
                 wait('OpenCode service remote consent');wait('Runtime: OpenCode 2.6.7');wait('app-managed private compatible OpenCode runtime' if legacy else 'installed OpenCode runtime')
                 provider,model_alias=ctx['alias'].split('/',1);wait('Provider: '+provider);wait('OpenCode model: '+model_alias);wait('Resolved model: '+ctx['wire']);wait('Declared recipient: '+ctx['recipient'])

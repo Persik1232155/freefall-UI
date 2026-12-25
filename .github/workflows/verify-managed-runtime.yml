@@ -26,6 +26,7 @@ jobs:
         shell: bash
         run: |
           PYTHONDONTWRITEBYTECODE=1 python3 desktop/scripts/test-prompt-envelope.py
+          PYTHONDONTWRITEBYTECODE=1 python3 desktop/scripts/test-invalid-dsl.py
           PYTHONDONTWRITEBYTECODE=1 python3 desktop/scripts/test-task-terminal.py
           PYTHONDONTWRITEBYTECODE=1 python3 desktop/scripts/test-owned-webkit-terminal.py
           PYTHONDONTWRITEBYTECODE=1 python3 desktop/scripts/test-owned-task.py
@@ -46,6 +47,7 @@ jobs:
           test "$(dpkg-query -W -f='${Version}' xcompmgr)" = 1.1.8-1
           PYTHONDONTWRITEBYTECODE=1 python3 desktop/scripts/test-ghost-native-paint.py
           PYTHONDONTWRITEBYTECODE=1 python3 desktop/scripts/test_ghost_bracket.py
+          PYTHONDONTWRITEBYTECODE=1 python3 desktop/scripts/test_ghost_settlement.py
           rustup toolchain install 1.101.0 --profile minimal
           rustup override set 1.101.0
       - name: Build verified original client with display-only observer and exact managed Linux package
@@ -214,7 +216,7 @@ jobs:
         shell: bash
         run: |
           echo 'NOT_RUN: confined GTK target and exact New Folder accessible action proved; focused modal field and independent folder creation not established. No model or task credit.'
-      - name: Actual fixed exact R1-01 remaining 11 cases using one AppImage and pinned 2B
+      - name: Actual fixed exact R1-01 remaining 10 cases using one AppImage and pinned 2B
         if: ${{ !cancelled() && steps.qa_fixtures.outcome == 'success' && steps.scoped_actions.outcome == 'success' && steps.model_choice.outcome == 'success' }}
         shell: bash
         run: |
@@ -222,8 +224,8 @@ jobs:
           app="$(find "$RUNNER_TEMP/freefall-verification" -maxdepth 1 -name '*.AppImage' -type f -print -quit)"
           all_ids="$(PYTHONDONTWRITEBYTECODE=1 python3 desktop/scripts/verify_qa_shards.py --fixtures desktop/qa-fixtures --ids R1-01)"
           test "$(awk -F, '{print NF}' <<< "$all_ids")" = 12
-          [[ "$all_ids" = LLM-206,* ]]
-          ids="${all_ids#LLM-206,}"
-          test "$(awk -F, '{print NF}' <<< "$ids")" = 11
-          echo "QA_RESUME LLM-206 actual failed on c5729336c0b2c2f9fcaf6bad1ff1172fca38cca2 run51824996890 job160220410960: 6 completed image requests, terminal error, independent state unchanged; not repeating or awarding pass. Remaining exact R1-01 IDs: $ids." 
+          [[ "$all_ids" = LLM-206,LLM-191,* ]]
+          ids="${all_ids#LLM-206,LLM-191,}"
+          test "$(awk -F, '{print NF}' <<< "$ids")" = 10
+          echo "QA_RESUME LLM-206 actual failed on c5729336c0b2c2f9fcaf6bad1ff1172fca38cca2 run51824996890 job160220410960: 6 completed image requests, terminal error, independent state unchanged; LLM-191 actual failed on e2d2f9217e09ee3f23e6db219a8c8bfb1779c628 run51835119499 job160252701804: 6 completed image requests, terminal error, independent mutation and one accepted command; not repeating either or awarding pass. Remaining exact R1-01 IDs: $ids." 
           timeout 7440 sudo unshare --net --fork -- bash -c 'set -e; ip link set lo up; runuser -u "$1" -- env RUNNER_TEMP="$2" FREEFALL_VISION_VARIANT="$9" FREEFALL_QA_ROUTE=R1 FREEFALL_QA_CASES="$7" FREEFALL_QA_FIXTURES="$8" FREEFALL_QA_MAX_SECONDS=7200 bash "$3" "$4" "$5" qa "$6"' _ "$(id -un)" "$RUNNER_TEMP" "$PWD/desktop/scripts/verify-managed-gui.sh" "$app" "$RUNNER_TEMP/opencode-2.3.0.tgz" "$RUNNER_TEMP/freefall-vision" "$ids" "$PWD/desktop/qa-fixtures" "$FREEFALL_VISION_VARIANT"
