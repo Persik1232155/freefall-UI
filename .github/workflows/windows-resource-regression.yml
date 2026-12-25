@@ -40,13 +40,13 @@ jobs:
           $env:TEMP=$priorTemp; $env:TMP=$priorTmp
           if($code -ne 0){throw 'Protected synthetic fixture allocation failed'}
           $fixture=$fixtureRaw|ConvertFrom-Json
-          $root=$fixture.root; $home=$fixture.home
-          foreach($dir in @('appdata','localappdata','temp','config','data','cache','state')) {New-Item -ItemType Directory -Path (Join-Path $home $dir) |Out-Null}
+          $root=$fixture.root; $fixtureHome=$fixture.home
+          foreach($dir in @('appdata','localappdata','temp','config','data','cache','state')) {New-Item -ItemType Directory -Path (Join-Path $fixtureHome $dir) |Out-Null}
           $unsafe=Join-Path $root 'unsafe-temp'; $link=Join-Path $root 'reparse-temp'
           New-Item -ItemType Directory -Path $unsafe |Out-Null
           icacls.exe $unsafe /grant '*S-1-1-0:(OI)(CI)M' |Out-Null
           if($LASTEXITCODE -ne 0){throw 'Synthetic broad-write ACL fixture failed'}
-          New-Item -ItemType Junction -Path $link -Target (Join-Path $home 'temp') |Out-Null
+          New-Item -ItemType Junction -Path $link -Target (Join-Path $fixtureHome 'temp') |Out-Null
           try{
             function Run-Proof([string]$mode,[string]$arg,[string]$temp){
               $info=[Diagnostics.ProcessStartInfo]::new($exe);$info.UseShellExecute=$false
@@ -56,16 +56,16 @@ jobs:
                 $info.Environment.Clear()
                 $info.Environment['SystemRoot']=$env:SystemRoot
                 $info.Environment['WINDIR']=$env:SystemRoot
-                $info.Environment['HOME']=$home
-                $info.Environment['USERPROFILE']=$home
-                $info.Environment['APPDATA']=Join-Path $home 'appdata'
-                $info.Environment['LOCALAPPDATA']=Join-Path $home 'localappdata'
+                $info.Environment['HOME']=$fixtureHome
+                $info.Environment['USERPROFILE']=$fixtureHome
+                $info.Environment['APPDATA']=Join-Path $fixtureHome 'appdata'
+                $info.Environment['LOCALAPPDATA']=Join-Path $fixtureHome 'localappdata'
                 $info.Environment['TEMP']=$temp
                 $info.Environment['TMP']=$temp
-                $info.Environment['XDG_CONFIG_HOME']=Join-Path $home 'config'
-                $info.Environment['XDG_DATA_HOME']=Join-Path $home 'data'
-                $info.Environment['XDG_CACHE_HOME']=Join-Path $home 'cache'
-                $info.Environment['XDG_STATE_HOME']=Join-Path $home 'state'
+                $info.Environment['XDG_CONFIG_HOME']=Join-Path $fixtureHome 'config'
+                $info.Environment['XDG_DATA_HOME']=Join-Path $fixtureHome 'data'
+                $info.Environment['XDG_CACHE_HOME']=Join-Path $fixtureHome 'cache'
+                $info.Environment['XDG_STATE_HOME']=Join-Path $fixtureHome 'state'
                 $info.Environment['PATH']="$env:SystemRoot/System32"
               }
               $proc=[Diagnostics.Process]::Start($info)
@@ -81,7 +81,7 @@ jobs:
               } finally{if(!$proc.HasExited){$proc.Kill($true)};$proc.Dispose()}
             }
             Run-Proof 'normal' '--session-config-proof' $hostTemp
-            Run-Proof 'isolated' '--session-config-proof' (Join-Path $home 'temp')
+            Run-Proof 'isolated' '--session-config-proof' (Join-Path $fixtureHome 'temp')
             Run-Proof 'broad-write' '--session-config-rejection' $unsafe
             Run-Proof 'reparse' '--session-config-rejection' $link
           } finally {
