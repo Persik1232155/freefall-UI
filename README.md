@@ -1,6 +1,7 @@
 <div align="center">
   <h1>Freefall Desktop</h1>
   <p>A desktop interface for Freefall, built with Tauri 2 and Rust.</p>
+  <p><a href="LICENSE"><img alt="MIT + NO CLAUDE 1.0" src="https://img.shields.io/badge/license-MITNC--1.0-red"></a></p>
   <p><a href="https://github.com/Persik1232155/freefall-UI/releases">Download</a> · <a href="desktop/README-RU.md">Русский</a> · <a href="desktop/README.md">Build from source</a> · <a href="README.upstream.md">Original README</a> · <a href="https://github.com/walidboulanouar/freefall">Upstream</a></p>
   <img src="desktop/screenshots/assistant.png" width="960" alt="Freefall Desktop in the default Ice blue theme">
 </div>
@@ -11,7 +12,7 @@ Freefall Desktop adds a native graphical shell to the original Freefall engine. 
 
 | Platform | Status |
 | --- | --- |
-| Linux x86-64 | Desktop 0.5.0: Arch/CachyOS package and AppImage (see Releases for published assets) |
+| Linux x86-64 | Desktop 0.5.1: Arch/CachyOS package and AppImage (see Releases for published assets) |
 | Windows x64 | Desktop port pending; [original upstream Windows installer](https://github.com/walidboulanouar/freefall/releases/tag/v0.3.1) is separate |
 | macOS Apple Silicon | Desktop port pending; [original upstream macOS installer](https://github.com/walidboulanouar/freefall/releases/tag/v0.3.1) is separate |
 
@@ -38,6 +39,11 @@ The Linux release passed 16 native tests and six Chromium interface scenarios. N
 
 ## License
 
-The upstream project and desktop shell are MIT-licensed. Third-party components retain their own licenses, including GSAP/Flip under the GSAP Standard No Charge license, fonts under their included licenses, and provider marks used only for identification. See [third-party notices](desktop/THIRD_PARTY_NOTICES.md).
+The original desktop fork additions are released under [MIT + NO CLAUDE (MITNC-1.0)](LICENSE). This is a source-available license, not an OSI-approved open-source license. The upstream project and bundled original Freefall engine retain the [MIT license](LICENSE-UPSTREAM); third-party components keep their own licenses. Previous MIT grants are not revoked. See [third-party notices](desktop/THIRD_PARTY_NOTICES.md).
+
+## Contributors
+
+- [Persik1232155](https://github.com/Persik1232155) — fork maintainer.
+- [Original Freefall contributors](https://github.com/walidboulanouar/freefall/graphs/contributors) — upstream engine and native clients.
 
 This is an independent community fork, not an official release of the upstream project.

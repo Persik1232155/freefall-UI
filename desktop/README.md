@@ -1,4 +1,4 @@
-# Freefall Desktop 0.5.0
+# Freefall Desktop 0.5.1
 
 A Tauri 2 shell for the original Freefall v0.3.1 engine on Linux x86-64.
 

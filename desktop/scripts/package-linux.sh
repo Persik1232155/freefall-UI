@@ -174,6 +174,7 @@ builddate = $(date +%s)
 packager = Freefall Desktop release build
 size = $size
 arch = x86_64
+license = custom:MITNC-1.0
 license = MIT
 license = custom:GSAP
 license = OFL-1.1

@@ -116,7 +116,7 @@ jobs:
 
   release:
     needs: build
-    if: github.repository == 'Persik1232155/freefall-UI' && (startsWith(github.ref, 'refs/tags/desktop-v') || (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Build and publish Freefall Desktop v0.5.0 on Linux' && needs.build.outputs.version == '0.5.0') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish_release))
+    if: github.repository == 'Persik1232155/freefall-UI' && (startsWith(github.ref, 'refs/tags/desktop-v') || (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Build and publish Freefall Desktop v0.5.1 on Linux' && needs.build.outputs.version == '0.5.1') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish_release))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -178,7 +178,7 @@ jobs:
           cat > "$RUNNER_TEMP/desktop-release-notes.md" <<NOTES
           # Freefall Desktop $VERSION
 
-          Linux x86-64 desktop shell for the unchanged Freefall v0.3.1 engine.
+          Linux x86-64 desktop shell for the unchanged Freefall v0.3.1 engine. Original shell additions are licensed under MITNC-1.0; upstream and third-party terms are preserved.
 
           - Arch/CachyOS: open the .pkg.tar.zst using your graphical package manager when available.
           - Thin AppImage: mark executable in your file manager. Requires glibc 2.39 or newer, GTK 3, WebKitGTK 4.1, PipeWire and a FUSE-capable Linux desktop.
