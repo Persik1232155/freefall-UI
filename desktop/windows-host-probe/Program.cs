@@ -20,14 +20,16 @@ internal static class Program
             string profile=Path.GetFullPath(args[1]), status=Path.GetFullPath(args[2]);
             Application.SetHighDpiMode(HighDpiMode.SystemAware);
             Application.EnableVisualStyles();
-            var form=new Form{Text="FreefallSyntheticWebViewProbe",WindowState=FormWindowState.Normal,ClientSize=new Size(650,350),StartPosition=FormStartPosition.CenterScreen,TopMost=true};
+            var form=new Form{Text=Path.GetFileName(profile).StartsWith("isolated",StringComparison.Ordinal)?"Freefall Desktop":"Freefall",WindowState=FormWindowState.Normal,ClientSize=new Size(650,350),StartPosition=FormStartPosition.CenterScreen,TopMost=true};
+            using var hidden=new Form{Text=form.Text,ClientSize=new Size(650,350)};_ = hidden.Handle;
+            using var decoy=new Form{Text="Freefall virtual cursor",ShowInTaskbar=false,FormBorderStyle=FormBorderStyle.None,ClientSize=new Size(48,48),StartPosition=FormStartPosition.Manual,Location=new Point(8,8)};
             var panel=new Panel{Dock=DockStyle.Top,Height=50,BackColor=Color.FromArgb(220,0,180)};
             var web=new WebView2{Dock=DockStyle.Fill};
             form.Controls.Add(web);form.Controls.Add(panel);
             form.Shown+=async (_,_)=>{
                 string? version=null, marker=null, error=null;bool pixel=false;
                 try{
-                    form.Activate();await Task.Delay(350);
+                    decoy.Show();form.Activate();await Task.Delay(350);
                     using(var bitmap=new Bitmap(4,4)){
                         using var graphics=Graphics.FromImage(bitmap);
                         var origin=panel.PointToScreen(new Point(18,18));
@@ -38,11 +40,11 @@ internal static class Program
                     version=CoreWebView2Environment.GetAvailableBrowserVersionString();
                     var environment=await CoreWebView2Environment.CreateAsync(null,profile);
                     await web.EnsureCoreWebView2Async(environment);
-                    bool clicked=false;string typed="";
-                    web.CoreWebView2.WebMessageReceived+=(_,eventArgs)=>{try{var value=JsonSerializer.Deserialize<Dictionary<string,string>>(eventArgs.TryGetWebMessageAsString());if(value==null)return;if(value.TryGetValue("kind",out var kind)&&kind=="click")clicked=true;else if(kind=="input"&&value.TryGetValue("value",out var v)&&v.Length<=128)typed=v;File.WriteAllText(status+".action",JsonSerializer.Serialize(new{clicked,typed}));}catch{}};
+                    bool clicked=false;string typed="",choice="";
+                    web.CoreWebView2.WebMessageReceived+=(_,eventArgs)=>{try{var value=JsonSerializer.Deserialize<Dictionary<string,string>>(eventArgs.TryGetWebMessageAsString());if(value==null)return;if(value.TryGetValue("kind",out var kind)&&kind=="click")clicked=true;else if(kind=="input"&&value.TryGetValue("value",out var v)&&v.Length<=128)typed=v;else if(kind=="choice"&&value.TryGetValue("value",out var c)&&c.Length<=32)choice=c;File.WriteAllText(status+".action",JsonSerializer.Serialize(new{clicked,typed,choice}));}catch{}};
                     var completion=new TaskCompletionSource<bool>();
                     web.NavigationCompleted+=(_,e)=>completion.TrySetResult(e.IsSuccess);
-                    web.NavigateToString("<html><title>Freefall synthetic local marker</title><body><p id='proof'>FREEFALL HOST PROBE</p><button aria-label='Synthetic host action' onclick=\"chrome.webview.postMessage(JSON.stringify({kind:\'click\'}))\">Synthetic host action</button><input aria-label='Synthetic text input' oninput=\"chrome.webview.postMessage(JSON.stringify({kind:\'input\',value:this.value}))\"></body></html>");
+                    web.NavigateToString("<html><title>Freefall synthetic local marker</title><body><p id='proof'>FREEFALL HOST PROBE</p><button aria-label='Synthetic host action' onclick=\"chrome.webview.postMessage(JSON.stringify({kind:\'click\'}))\">Synthetic host action</button><input aria-label='Synthetic text input' oninput=\"chrome.webview.postMessage(JSON.stringify({kind:\'input\',value:this.value}))\"><select aria-label='Task timeout' onchange=\"chrome.webview.postMessage(JSON.stringify({kind:'choice',value:this.value}))\"><option>60 seconds</option><option>120 seconds</option><option>180 seconds</option><option>300 seconds</option></select></body></html>");
                     if(!await completion.Task.WaitAsync(TimeSpan.FromSeconds(20)))throw new InvalidOperationException("Local navigation failed.");
                     marker=await web.CoreWebView2.ExecuteScriptAsync("document.querySelector('#proof').textContent");
                 }catch(Exception e){error=e.GetType().Name+" HRESULT "+e.HResult.ToString("X8");}
