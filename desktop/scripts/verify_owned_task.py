@@ -44,3 +44,6 @@ class OwnedTask:
         return {'observed_both':ready,'live_brain':bool(running['brain']),'live_client':bool(running['client']),'quiet_after_both':self.quiet_since is not None and time.monotonic()-self.quiet_since>=3}
 def explicit_core_failure(transcript):
     return any(line.strip()=='error: task stopped' or line.strip().startswith('log: brain error stopped:') for line in transcript.splitlines())
+
+def explicit_core_user_stop(transcript):
+    return any(line.strip()=='stopped: Esc pressed twice' for line in transcript.splitlines())

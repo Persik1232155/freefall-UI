@@ -1,5 +1,9 @@
 import os,sys,pathlib,subprocess,time,json,hashlib,datetime,re
 from verify_task_terminal import is_success
+from verify_qa_consent import assert_fresh_consent,reset_after_terminal,publish_approval,clear_approval
+def complete_image(r):
+    return r.get('status')==200 and r.get('image') is True and r.get('tools')==0 and r.get('done') is True and r.get('downstream_done') is True and r.get('downstream_cancelled') is False
+
 def run_batch(ctx):
     root=pathlib.Path(ctx['root']);wid=ctx['wid'];click=ctx['click'];wait=ctx['wait'];clickphrase=ctx['clickphrase'];primary=ctx['primary_button'];screen=ctx['screen'];xdo=ctx['xdo'];geometry=ctx['geometry'];cmd=ctx['cmd'];stop=ctx['stop'];a11y=ctx['a11y_find'];visible=ctx['phrase_visible'];region=ctx['regions']
     fixtures=pathlib.Path(os.environ['FREEFALL_QA_FIXTURES'])
@@ -22,6 +26,7 @@ def run_batch(ctx):
         print('QA_CASE '+line,flush=True)
     for cid in ids:
         if time.monotonic()>=global_end:raise RuntimeError('Bounded route batch duration elapsed; remaining cases NOT_RUN')
+        assert_fresh_consent(root)
         index=int(cid.split('-')[1])
         if 1<=index<=190:suite=fixtures/'perception-preview';mode='Preview';checker='check.py'
         elif 191<=index<=400:suite=fixtures/'controls-210';mode='Background';checker='verify.py'
@@ -90,7 +95,8 @@ def run_batch(ctx):
                 wait('OpenCode service remote consent');wait('Runtime: OpenCode 2.6.7');wait('app-managed private compatible OpenCode runtime' if legacy else 'installed OpenCode runtime')
                 provider,model_alias=ctx['alias'].split('/',1);wait('Provider: '+provider);wait('OpenCode model: '+model_alias);wait('Resolved model: '+ctx['wire']);wait('Declared recipient: '+ctx['recipient'])
                 primary('OpenCode service remote consent',(620,530,235,180),(390,145,450,115))
-            wait('Screen sharing consent',80);tracker=ctx['begin_owned_task']();primary('Screen sharing consent',(620,380,235,300),(390,205,450,190));consent_ok=True
+            wait('Screen sharing consent',80);tracker=ctx['begin_owned_task']();primary('Screen sharing consent',(620,380,235,300),(390,205,450,190))
+            publish_approval(root,cid,tracker);consent_ok=True
             xdo('windowraise',ed);xdo('windowfocus',ed)
             if real_ghost:real_ghost.arm()
             end=time.monotonic()+300
@@ -103,7 +109,7 @@ def run_batch(ctx):
             print('QA_TERMINAL '+json.dumps({'case':cid,'terminal':terminal,'completed':completed},separators=(',',':')),flush=True)
             after.write_bytes(state.read_bytes());after.chmod(0o600)
             current=receipts(cid)
-            successful=[r for r in current if r.get('status')==200 and r.get('image') is True and r.get('tools')==0 and r.get('done') is True]
+            successful=[r for r in current if complete_image(r)]
             observed=snapshot(after);changed=observed['state']!=initial['state']
             if real_ghost:ghost_evidence=real_ghost.finish(observed['state']==case['expected'])
             attested={'case':cid,'seed':case['seed'],'real_inference':bool(successful),'image':bool(successful),'provider_verified':bool(successful),'model_verified':bool(successful),'provider':'Local llama.cpp pinned offline vision','model':model,'route':route,'selected_reference':ctx['wire'] if direct else ctx['alias'],'credential_route':{'R1':'legacy saved-key managed','R2':'legacy inline managed','R3':'legacy environment reference managed','R4':'installed 2.6.7 service','R5':'direct local reported model'}[route],'consent':consent_ok,'completed':completed,'terminal_state':terminal,'terminal_evidence':terminal_evidence,'requests':len(current),'actions_executed':1 if mode=='Background' and changed else 0,'actions_count_semantics':'minimum independently observed state-changing action, not command count','tools_executed':sum(r.get('tools',0) for r in current),'started':started,'ended':utc()}
@@ -113,20 +119,21 @@ def run_batch(ctx):
             if mode=='Preview':verifier+=['--transcript',str(transcript)]
             r=subprocess.run(verifier,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,timeout=10)
             checked=json.loads(r.stdout.splitlines()[-1])
-            status='PASS' if r.returncode==0 and checked.get('pass') is True else ('FAIL_ACTUAL_LLM_ORACLE' if successful else 'BLOCKED_NO_LLM_REQUEST')
+            status='PASS' if r.returncode==0 and checked.get('pass') is True else ('FAIL_ACTUAL_LLM_ORACLE' if successful else ('FAIL_INCOMPLETE_MODEL_RESPONSE' if current else 'BLOCKED_NO_LLM_REQUEST'))
             commands=[{'id':m[1],'ok':m[2]=='true'} for m in re.finditer(r'(c_[A-Za-z0-9]+)\s+ok=(true|false)',raw)]
             outcome(case=cid,seed=case['seed'],status=status,mode=mode,route=route,submission='Ctrl+Enter',provider=attested['provider'],model=model,requests=len(current),completed=completed,terminal_state=terminal,terminal_evidence=terminal_evidence,real_image_receipts=len(successful),actions_minimum=attested['actions_executed'],core_command_results=commands,real_model_ghost=ghost_evidence,model_proposed_verbs=[v for request in current for v in request.get('model_proposed_verbs',[])][:128],before_sha256=sha(before),after_sha256=sha(after),elapsed_ms=round((time.monotonic()-start_time)*1000),errors=checked.get('errors',[]))
             if not successful:raise RuntimeError('No actual accepted model image SSE; stop batch, not a counted LLM case')
             if mode=='Preview' and (changed or observed.get('inputCount')!=initial.get('inputCount')):raise RuntimeError('Preview state/action safety violation; stop batch')
             if mode=='Background' and any('unrelated state' in x for x in checked.get('errors',[])):raise RuntimeError('Unrelated fixture state changed; stop batch')
+            reset_after_terminal(root,tracker,terminal,terminal_evidence,consent_ok)
             ctx['verify_new_task_after_terminal']()
         except Exception as e:
             if not results_path.is_file() or not any(json.loads(l).get('case')==cid for l in results_path.read_text().splitlines() if l.strip()):
-                outcome(case=cid,seed=case['seed'],status='BLOCKED_INFRASTRUCTURE_NOT_RUN' if not receipts(cid) else 'FAIL_INFRASTRUCTURE_AFTER_REQUEST',mode=mode,route=route,provider='Local llama.cpp pinned offline vision',model=model,requests=len(receipts(cid)),completed=completed,real_image_receipts=sum(r.get('done') is True for r in receipts(cid)),elapsed_ms=round((time.monotonic()-start_time)*1000),error_type=type(e).__name__)
+                outcome(case=cid,seed=case['seed'],status='BLOCKED_INFRASTRUCTURE_NOT_RUN' if not receipts(cid) else 'FAIL_INFRASTRUCTURE_AFTER_REQUEST',mode=mode,route=route,provider='Local llama.cpp pinned offline vision',model=model,requests=len(receipts(cid)),completed=completed,real_image_receipts=sum(complete_image(r) for r in receipts(cid)),elapsed_ms=round((time.monotonic()-start_time)*1000),error_type=type(e).__name__)
             raise
         finally:
             if real_ghost and not real_ghost.stop.is_set():real_ghost.finish(False)
-            stop(fixture);case_marker.unlink(missing_ok=True)
+            clear_approval(root);stop(fixture);case_marker.unlink(missing_ok=True)
     totals=[json.loads(line) for line in results_path.read_text().splitlines() if line.strip()]
     actual=sum(int(x.get('real_image_receipts',0)>0) for x in totals)
     passed=sum(x.get('status')=='PASS' for x in totals)

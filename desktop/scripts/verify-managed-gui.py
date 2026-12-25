@@ -1,7 +1,7 @@
 import os,sys,pathlib,subprocess,time,socket,urllib.request,json,base64,secrets,threading,http.server,re
 from urllib.parse import quote
 from verify_task_terminal import classify_terminal,is_success
-from verify_owned_task import OwnedTask,explicit_core_failure
+from verify_owned_task import OwnedTask,explicit_core_failure,explicit_core_user_stop
 from verify_native_accessibility import actual_controls,descendants
 from verify_direct_ui import DirectUI
 from verify_task_controls import TaskControls
@@ -17,7 +17,7 @@ assert all(l.split()[0]=='lo' for l in pathlib.Path('/proc/net/route').read_text
 proof=root/'proof'; proof.mkdir(exist_ok=True)
 cli=home/'.local/bin/opencode'
 phase=sys.argv[1]
-qa=phase=='qa';direct_smoke=phase=='direct-click-guided';route=os.environ.get('FREEFALL_QA_ROUTE','R1') if qa else ('R5' if direct_smoke else 'R1')
+qa=phase=='qa';direct_mock=phase=='direct-mock-action';direct_smoke=phase=='direct-click-guided' or direct_mock;route=os.environ.get('FREEFALL_QA_ROUTE','R1') if qa else ('R5' if direct_smoke else 'R1')
 assert route in ('R1','R2','R3','R4','R5')
 direct=route=='R5';legacy=route in ('R1','R2','R3')
 expected_cli='2.3.0' if legacy else '2.6.7'
@@ -26,7 +26,7 @@ else:assert not cli.exists(),'Direct route must not use a synthetic installed Op
 real=phase in ('real','real-click','real-click-guided','real-type-guided','direct-click-guided','real-folder','qa')
 folder=phase=='real-folder'
 folder_path=root/'folder-fixture';folder_ready=root/'folder-ready.json'
-mock_action=phase=='mock-action'
+mock_action=phase in ('mock-action','direct-mock-action')
 mock_invalid=phase=='mock-invalid';mock_cancel=phase=='mock-cancel';mock_transport=mock_invalid or mock_cancel
 ghost_mode=os.environ.get('FREEFALL_VERIFY_GHOST')=='1'
 assert not ghost_mode or mock_action, 'Ghost proof only runs deterministic synthetic Background phase'
@@ -34,14 +34,14 @@ ghost=None
 if ghost_mode:
     from verify_ghost_overlay import GhostProof
 private=real or mock_action or mock_transport
-controls=phase in ('mock-action','mock-invalid','mock-cancel','real-click','real-click-guided','direct-click-guided')
+controls=phase in ('mock-action','direct-mock-action','mock-invalid','mock-cancel','real-click','real-click-guided','direct-click-guided')
 control_state=root/'control-state.json'
 alias='migration-fixture/claude-fable-5-1@default'
 wire=os.environ['FREEFALL_VISION_MODEL'] if real else 'synthetic-migrated-vision'
 key=pathlib.Path(os.environ['FREEFALL_VISION_KEY_FILE']).read_text().strip() if real else 'synthetic-fixture-key'
 endpoint=os.environ['FREEFALL_VISION_BASE_URL'] if real else 'http://127.0.0.1:18085/v1'
 assert endpoint.startswith('http://127.0.0.1:') and endpoint.endswith('/v1')
-if direct:
+if direct and not direct_mock:
     req=urllib.request.Request(endpoint+'/models',headers={'Authorization':'Bearer '+key});opener=urllib.request.build_opener(urllib.request.ProxyHandler({}));ids=[x['id'] for x in json.load(opener.open(req,timeout=4))['data']];assert ids==[wire],'Direct model must be actually reported by exact local authenticated recipient'
 calls=[];gateway_errors=[];first_request=threading.Event();cancel_release=threading.Event()
 def access_connection():
@@ -88,9 +88,9 @@ def deterministic_action(messages):
         elif isinstance(content,list):parts=[str(part.get('type','unknown')) for part in content if isinstance(part,dict)];value='\n'.join(str(part.get('text','')) for part in content if isinstance(part,dict) and part.get('type')=='text')
         else:parts=[type(content).__name__];value=''
         meta.append({'role':message.get('role'),'parts':parts,'text_chars':len(value),'outer_element_header':'Elements (accessibility' in value})
-    decoded=decode_user(messages[-1],require_managed=True);text=decoded.pop('text');rows=fixture_rows(text)
+    decoded=decode_user(messages[-1],require_managed=not direct);text=decoded.pop('text');rows=fixture_rows(text)
     known=[row for row in rows if row['name'] in ('Add one','QA entry','Unrelated reference','Unrelated flag')]
-    print('Actual managed provider request schema (no text/image bytes): '+json.dumps({'outer':meta,'decoded':{**decoded,'element_header':'Elements (accessibility' in text,'row_count':len(rows),'known_fixture_rows':known}},separators=(',',':')),flush=True)
+    print('Actual '+('direct' if direct else 'managed')+' provider request schema (no text/image bytes): '+json.dumps({'outer':meta,'decoded':{**decoded,'element_header':'Elements (accessibility' in text,'row_count':len(rows),'known_fixture_rows':known}},separators=(',',':')),flush=True)
     if not control_state.is_file():raise ValueError('Synthetic target state unavailable')
     observed=json.loads(control_state.read_text())
     if observed['reference']!='UNCHANGED' or observed['flag'] or observed['count']>(2 if ghost_mode else 1):raise ValueError('Unexpected independent fixture state')
@@ -111,13 +111,14 @@ class Gateway(http.server.BaseHTTPRequestHandler):
     def log_message(self,*a):pass
     def do_GET(self):
         if self.path!='/v1/models':return self.send_error(404)
+        if direct_mock and self.headers.get('Authorization')!='Bearer '+key:return self.send_error(401)
         self.send_response(200);self.send_header('Content-Type','application/json');self.end_headers();self.wfile.write(json.dumps({'data':[{'id':wire}]}).encode())
     def do_POST(self):
         try:
             n=int(self.headers.get('Content-Length','0'));assert 0<n<16*1024*1024
             x=json.loads(self.rfile.read(n)); m=x.get('messages',[])
             image=any('data:image/' in json.dumps(v) for v in m); tools=len(x.get('tools') or [])
-            assert self.path=='/v1/chat/completions' and self.headers.get('Authorization')=='Bearer '+key and x['model']==wire and image and tools==0
+            assert self.path=='/v1/chat/completions' and self.headers.get('Authorization')=='Bearer '+key and x['model']==wire and image and tools==0 and (not direct_mock or x.get('stream') is True)
             if ghost_mode:
                 assert ghost is not None, 'No synthetic ghost target prepared before request'
                 ghost.wait_first_request()
@@ -135,11 +136,11 @@ class Gateway(http.server.BaseHTTPRequestHandler):
                 out=invalid_dsl_response(m,json.loads(control_state.read_text()),len(calls));action='invalid_dsl'
                 print('Synthetic non-LLM transport: returning exclusively unknown DSL verb for current scoped ID',flush=True)
             else:out,action=deterministic_action(m) if mock_action else ('say "Synthetic GUI verified"\ndone "Synthetic test complete"\n','preview')
-            calls.append({'image':image,'tools':tools,'roles':[v['role'] for v in m],'action':action})
+            sent={'image':image,'tools':tools,'roles':[v['role'] for v in m],'action':action,'sse_done_sent':False};calls.append(sent)
             self.send_response(200);self.send_header('Content-Type','text/event-stream');self.end_headers()
             for delta,reason in [({'role':'assistant','content':out},None),({},'stop')]:
                 self.wfile.write(('data: '+json.dumps({'id':'synthetic','object':'chat.completion.chunk','created':0,'model':wire,'choices':[{'index':0,'delta':delta,'finish_reason':reason}]})+'\n\n').encode());self.wfile.flush()
-            self.wfile.write(b'data: [DONE]\n\n');self.wfile.flush()
+            self.wfile.write(b'data: [DONE]\n\n');self.wfile.flush();sent['sse_done_sent']=True
         except Exception as e:
             gateway_errors.append(type(e).__name__)
             if ghost_mode and ghost is not None:ghost.report_failure()
@@ -148,6 +149,8 @@ gateway=None
 if not real:
     gateway=http.server.ThreadingHTTPServer(('127.0.0.1',18085),Gateway)
     threading.Thread(target=gateway.serve_forever,daemon=True).start()
+if direct_mock:
+    req=urllib.request.Request(endpoint+'/models',headers={'Authorization':'Bearer '+key});opener=urllib.request.build_opener(urllib.request.ProxyHandler({}));ids=[x['id'] for x in json.load(opener.open(req,timeout=4))['data']];assert ids==[wire],'Direct synthetic model must be actually reported by exact local recipient'
 def stop(p):
     if p and p.poll() is None:
         p.terminate()
@@ -432,7 +435,11 @@ def terminal_after_owned(tracker,timeout=35,expected_cancel=False):
     except Exception:
         if not task_terminal():raise RuntimeError('Actual UI inactive state not independently attested')
         idle_source='exact_inactive_transcript'
-    if expected_cancel and (native_stopped or stopped_visible):status='stopped'
+    stop_source=None
+    if expected_cancel and raw is not None and explicit_core_user_stop(raw):
+        stop_source='exact_original_core_escape_marker';status='stopped'
+    elif expected_cancel and (native_stopped or stopped_visible):
+        stop_source='exact_owned_native_stopped_ui';status='stopped'
     elif error_visible and status in (None,'ended_unknown'):
         status='error'
     if raw is None:
@@ -445,6 +452,9 @@ def terminal_after_owned(tracker,timeout=35,expected_cancel=False):
         else:raise RuntimeError('No fresh current transcript and no explicit actual terminal error')
         raw=''
     evidence={'owned_brain_client_exited':True,'transcript_source':transcript_source,'idle_source':idle_source,'explicit_error_without_transcript':transcript_source=='unavailable' and status=='error'}
+    if expected_cancel:
+        evidence['stop_source']=stop_source
+        print('Actual explicit Stop evidence source='+str(stop_source)+'; wrapper_stopped='+str(native_stopped or stopped_visible),flush=True)
     print('Actual scoped terminal evidence state='+str(status or 'inactive_unknown')+'; transcript_source='+transcript_source+'; owned core quiet',flush=True)
     return status or 'inactive_unknown',raw,evidence
 def verify_new_task_after_terminal():
@@ -778,7 +788,8 @@ try:
             clickphrase('Cancel');wait_home();click(1150,64);wait('Interaction mode')
             clickphrase('60 seconds');xdo('key','End','Up','Return');wait('300 seconds')
             click(1150,64);click(1036,414);wait('Start task');wait(target);verify_modal_timeout()
-    primary_button('Start task',(620,380,235,320),(390,160,450,180))
+    if direct:exact_start_action()
+    else:primary_button('Start task',(620,380,235,320),(390,160,450,180))
     if not direct:
         wait('OpenCode service remote consent');wait('Runtime: OpenCode 2.6.7');screen('remote-consent');primary_button('OpenCode service remote consent',(620,530,235,180),(390,145,450,115))
     wait('Screen sharing consent',80);screen('core-consent');consent_at=time.monotonic();tracker=begin_owned_task() if private else None;primary_button('Screen sharing consent',(620,380,235,300),(390,205,450,190))
@@ -813,7 +824,9 @@ try:
             assert terminal==('stopped' if mock_cancel else 'error'),'Unexpected actual terminal status for synthetic transport stress'
             assert not gateway_errors and calls and all(c['image'] and c['tools']==0 for c in calls)
             assert all(c['action']==('hold' if mock_cancel else 'invalid_dsl') for c in calls)
-            if mock_cancel:assert len(calls)==1,'Cancellation allowed more than one actual provider request'
+            if mock_cancel:
+                assert len(calls)==1,'Cancellation allowed more than one actual provider request'
+                assert terminal_evidence.get('stop_source') in ('exact_original_core_escape_marker','exact_owned_native_stopped_ui'),'No actual explicit Stop receipt'
             else:assert len(calls)<=8,'Original invalid DSL exceeded bounded retry guard'
             assert terminal_evidence['transcript_source']!='unavailable','Actual fresh current transcript required for zero accepted command receipt proof'
             accepted=re.findall(r'c_[A-Za-z0-9]+\s+ok=true',terminal_transcript,re.I)
@@ -837,7 +850,10 @@ try:
         if real_ghost_probe:print('Actual supplemental model ghost evidence: '+json.dumps(real_ghost_probe.finish(True),separators=(',',':')),flush=True)
         if mock_action:
             assert [x['action'] for x in calls if x['action']!='wait']==['press','type','done'] and all(x['image'] and x['tools']==0 for x in calls)
-            print('PASS: deterministic mock Background actual scoped accessible click and type; no LLM inference counted',flush=True)
+            if direct_mock:
+                assert not gateway_errors and all(x['sse_done_sent'] for x in calls),'Actual direct mock SSE did not finish cleanly'
+                print('NON_LLM_DIRECT PASS: actual direct R5 exact local provider, original screen approval, scoped actual press/type/done SSE, exact independent oracle, terminal finished; no LLM inference counted',flush=True)
+            else:print('PASS: deterministic mock Background actual scoped accessible click and type; no LLM inference counted',flush=True)
         else:print('PASS: actual offline model and unchanged core action exact independent oracle; phase='+phase+'; task_elapsed_ms='+str(round((time.monotonic()-task_started)*1000))+'; consent_to_action_ms='+str(round((action_at-consent_at)*1000)),flush=True)
     else:
         wait('Session finished',90);screen('session-finished')

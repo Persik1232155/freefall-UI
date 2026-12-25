@@ -1,7 +1,10 @@
 import os,sys,subprocess,socket,urllib.request,urllib.error,json,time,secrets,pathlib,http.server,threading,re,select,base64,binascii
+from verify_qa_consent import ordinary_cases,requires_ordinary_approval,await_approval
 root=pathlib.Path(os.environ['FREEFALL_VISION_ASSETS'])
 verify_root=pathlib.Path(os.environ['FREEFALL_VERIFY_ROOT'])
 marker=verify_root/'qa-case-id.txt';receipt_path=verify_root/'actual-model-receipts.jsonl'
+ordinary=ordinary_cases(os.environ.get('FREEFALL_QA_CASES',''))
+ordinary_requested=requires_ordinary_approval(os.environ.get('FREEFALL_QA_CASES',''))
 receipt_lock=threading.Lock();events_path=verify_root/'actual-model-events.jsonl';temporal_control=verify_root/'qa-temporal-control.json';request_counts={};event_seq=0
 def case_id():
     try:value=marker.read_text().strip()
@@ -118,6 +121,15 @@ class AuditProxy(http.server.BaseHTTPRequestHandler):
         wire_model=payload['model'] if is_model else None
         receipt=None;started=time.monotonic();started_ns=time.monotonic_ns();case=case_id();generated='';request_id=next_request(case) if is_model else 0
         policy=temporal_policy(case) if is_model else None
+        if is_model and ordinary_requested:
+            try:
+                if case not in ordinary:raise RuntimeError('Wrong ordinary planned case')
+                await_approval(verify_root,case)
+                event('ordinary_fresh_screen_approval',case,request_id,verified=True)
+                print('Independent ordinary QA gate authorized current case provider forward: '+case,flush=True)
+            except (OSError,ValueError,RuntimeError,TypeError):
+                print('Independent ordinary QA gate refused provider forward: fresh case screen approval absent or invalid',flush=True)
+                self.send_error(403,'Fresh ordinary QA screen approval not established');return
         if is_model:
             is_temporal=bool(re.fullmatch(r'LLM-(?:40[1-9]|4[1-7][0-9]|48[0-7]|487L)',case))
             managed_envelope=None

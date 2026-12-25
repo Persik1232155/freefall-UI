@@ -2,7 +2,7 @@
 set -euo pipefail
 umask 077
 app="$(realpath "${1:?actual AppImage}")"; archive_arg="${2:?verified OpenCode archive or - for direct route}"; legacy=""; phase="${3:?mock or real}"; assets="${4:-}"
-case "$phase" in mock|mock-action|mock-invalid|mock-cancel|real|real-click|real-click-guided|real-type-guided|direct-click-guided|real-folder|qa) ;; *) exit 2 ;; esac
+case "$phase" in mock|mock-action|direct-mock-action|mock-invalid|mock-cancel|real|real-click|real-click-guided|real-type-guided|direct-click-guided|real-folder|qa) ;; *) exit 2 ;; esac
 ghost="${FREEFALL_VERIFY_GHOST:-0}"; ghost_probe=""
 if [[ "$ghost" = 1 ]]; then
     [[ "$phase" = mock-action ]]
@@ -13,7 +13,7 @@ test "$(id -u)" != 0
 test "$(ip -o link show | wc -l)" = 1
 test -z "$(ip -4 route show default)" && test -z "$(ip -6 route show default)"
 route=R1; qa_cases=""; qa_fixtures=""
-if [[ "$phase" = direct-click-guided ]]; then route=R5; fi
+if [[ "$phase" = direct-click-guided || "$phase" = direct-mock-action ]]; then route=R5; fi
 if [[ "$phase" = qa ]]; then
     route="${FREEFALL_QA_ROUTE:?exact route slot}"; qa_cases="${FREEFALL_QA_CASES:?explicit exact case IDs}"; qa_fixtures="$(realpath "${FREEFALL_QA_FIXTURES:?verified fixture source}")"
     case "$route" in R1|R2|R3|R4|R5) ;; *) exit 2 ;; esac

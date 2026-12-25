@@ -1,5 +1,5 @@
 import os,sys,time,subprocess
-from verify_owned_task import OwnedTask,task_role,explicit_core_failure
+from verify_owned_task import OwnedTask,task_role,explicit_core_failure,explicit_core_user_stop
 def role_child(role,flag,arg):
     return subprocess.Popen([sys.executable,'-c','import time;time.sleep(20)',role,flag,arg])
 tracker=OwnedTask(os.getpid());brain=role_child('brain','--port','12345');client=role_child('client','--brain','ws://127.0.0.1:12345/v1/session')
@@ -20,3 +20,7 @@ try:
 finally:
     for p in (brain,client):
         if p.poll() is None:p.terminate();p.wait()
+
+assert explicit_core_user_stop('log: task active\nstopped: Esc pressed twice\n')
+assert not any(explicit_core_user_stop(x) for x in ('Session finished.','Stopped.','error: task stopped','say: stopped: Esc pressed twice','log: stopped: Esc pressed twice','stopped: Esc pressed twice, maybe'))
+print('PASS: exact original core user-stop line; finished/inactive/error/prose cannot prove Stop')

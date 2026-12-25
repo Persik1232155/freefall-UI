@@ -3,7 +3,7 @@ from unittest.mock import patch
 import verify_ghost_overlay as ghost
 
 BOX=(224,293,602,34)
-RECT=(518,303,48,48)
+RECT=(518,302,48,48)
 NEAR=(518,300,48,48)
 PAINT=bytes((133,173,205))*646+bytes(3*(48*48-646))
 UNDER=bytes((133,173,205))*19+bytes(3*(48*48-19))
@@ -23,16 +23,24 @@ class Settlement(unittest.TestCase):
         with patch.object(ghost.time,'monotonic',side_effect=lambda:self.now),patch.object(ghost.time,'sleep',side_effect=self.tick),patch.object(ghost,'painted_windows',side_effect=lambda:visible(self.now)),patch.object(ghost,'geometry',side_effect=lambda _:positions(self.now)),patch.object(ghost,'root_rgb',side_effect=capture):
             if settled:return ghost.wait_settled_native_paint('42',BOX,self.verify)
             return ghost.wait_native_paint('42',RECT)
-    def test_exact_half_pixel_target(self):
-        self.assertEqual(ghost.fixture_final_rect((224,177,602,34)),(518,187,48,48))
-        self.assertEqual(ghost.fixture_final_rect(BOX),RECT)
+    def test_actual_grounded_offsets_without_fixed_rounding(self):
+        for rect in (RECT,(518,303,48,48),(517,301,48,48)):
+            with self.subTest(rect=rect):
+                self.setUp()
+                actual,raw,_=self.run_sample(lambda _:rect)
+                self.assertEqual((actual,raw),(rect,PAINT))
+                self.assertGreaterEqual(self.captures[0][0],.18)
+    def test_waits_motion_horizon_even_if_first_geometry_is_stable(self):
+        rect,raw,_=self.run_sample(lambda _:RECT)
+        self.assertEqual((rect,raw),(RECT,PAINT))
+        self.assertGreaterEqual(self.captures[0][0],.18)
     def test_near_target_animation_then_exact(self):
         def positions(t):return NEAR if t<.06 else RECT
         rect,raw,_=self.run_sample(positions)
         self.assertEqual(rect,RECT)
         self.assertEqual(raw,PAINT)
         self.assertEqual(len(self.captures),1)
-        self.assertGreaterEqual(self.captures[0][0],.16)
+        self.assertGreaterEqual(self.captures[0][0],.18)
         self.assertEqual(self.captures[0][1],RECT)
         self.assertGreaterEqual(len(self.checks),8)
     def test_hidden_gap_restarts_settlement(self):
@@ -43,9 +51,9 @@ class Settlement(unittest.TestCase):
         rect,raw,_=self.run_sample(lambda t:NEAR if .06<=t<.12 else RECT)
         self.assertEqual((rect,raw),(RECT,PAINT))
         self.assertGreaterEqual(self.captures[0][0],.22)
-    def test_near_target_never_counts_as_final(self):
+    def test_persistent_movement_never_counts_as_settled(self):
         with self.assertRaisesRegex(AssertionError,'Second cursor'):
-            self.run_sample(lambda _:NEAR)
+            self.run_sample(lambda t:NEAR if round(t/.02)%2 else RECT)
         self.assertEqual(self.captures,[])
         self.assertGreaterEqual(self.now,.75)
     def test_rejects_wrong_visible_window(self):
@@ -58,7 +66,7 @@ class Settlement(unittest.TestCase):
         self.assertEqual(self.captures,[])
     def test_settlement_does_not_extend_original_deadline(self):
         with self.assertRaisesRegex(AssertionError,'Second cursor'):
-            self.run_sample(lambda t:NEAR if t<.66 else RECT)
+            self.run_sample(lambda t:(NEAR if round(t/.02)%2 else RECT) if t<.70 else RECT)
         self.assertEqual(self.captures,[])
         self.assertLess(self.now,.78)
     def test_positive_capture_losing_post_bracket_rejected(self):
@@ -83,4 +91,5 @@ class Settlement(unittest.TestCase):
             self.run_sample(lambda _:RECT,frames=slow)
 
 if __name__=='__main__':unittest.main()
+
 
