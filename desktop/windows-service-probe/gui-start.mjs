@@ -128,16 +128,28 @@ try{
  const waitText=(phrase,timeout=40000)=>eventually(()=>hasText(phrase),'Visible native text: '+phrase,timeout);
  const click=async(name,type='Button',match='exact',id='')=>{await eventually(()=>found(name,type,match,id).length===1,'Unique native control '+name+(id?' #'+id:''));const result=uia('click',name,type,match,'',id);assert(result.ok&&(!id||result.id===id));console.log('PASS native UIA action',name,id||'(unique label)',result.method||'native');};
  const type=async(name,value,id='')=>{await eventually(()=>found(name,'Edit','exact',id).length===1,'Unique native edit '+name+(id?' #'+id:''));const result=uia('type',name,'Edit','exact',value,id);assert(result.ok&&(!id||result.id===id));};
- const dialog=async(title)=>{await waitText(title);};
+ const modalTitle=items=>{const titles=items.filter(x=>x.Id==='dialog-title'&&x.Type==='Text');assert(titles.length<=1,'Ambiguous native dialog title');return titles[0]?.Name||'';};
+ const dialog=async(title,confirm=null,fragments=[])=>eventually(()=>{const items=controls(),actual=modalTitle(items);if(actual!==title)return false;const text=norm(items.map(x=>x.Name).join(' '));if(confirm&&!items.some(x=>x.Id==='dialog-confirm'&&x.Type==='Button'&&x.Enabled&&x.Name===confirm))return false;if(!fragments.every(x=>text.includes(norm(x))))return false;return text;},'Exact native dialog '+title,90000);
+ const assertNoModelCalls=()=>assert.equal(calls,0,'Unexpected model request before both real task consents');
+ const reference=providerID+'/'+modelAlias;
+ const safeState=items=>items.filter(x=>/open.?code|model|connection|runtime|error|failed|cannot|not found|available|permission|consent|configured/i.test(x.Name)).map(x=>({name:x.Name.slice(0,400),id:x.Id,type:x.Type,enabled:x.Enabled})).slice(0,30);
+ const modelState=()=>{const items=controls(),title=modalTitle(items),text=norm(items.map(x=>x.Name).join(' '));if(title)return {kind:'modal',title};const picker=items.find(x=>x.Id==='model-picker-toggle'&&x.Type==='Button'&&x.Enabled);const configured=items.some(x=>x.Type==='Button'&&norm(x.Name).includes(norm(reference))&&norm(x.Name).includes('configured'));const prompt=items.some(x=>x.Id==='prompt'&&x.Type==='Edit'&&x.Enabled);if(picker&&norm(picker.Name)===norm(reference)&&configured&&prompt)return {kind:'selected'};const retry=items.some(x=>x.Id==='picker-service'&&x.Type==='Button'&&x.Enabled);if(retry)return {kind:'failed',labels:safeState(items)};return false;};
  await waitText('Assistant',90000);
  const first=snapshot();assert(/^Freefall(?: Desktop)?$/.test(first.window)&&first.bounds[2]>=500&&first.bounds[3]>=300);
  await click('Select model','Button','exact','model-picker-toggle');
- await click('Connect OpenCode','Button','exact','picker-service');await dialog('Connect OpenCode?');
- assert(hasText('OpenCode')&&(hasText('temporary')||hasText('compatible')));
- await click('Connect OpenCode','Button','exact','dialog-confirm');
- await waitText('Synthetic Fable',90000);await click(providerID+'/'+modelAlias,'Button','contains');
- if(hasText('Prepare a compatible OpenCode runtime')){assert(hasText('selected model'));await click('Use OpenCode','Button','exact','dialog-confirm');}
- await waitText(providerID+'/'+modelAlias,90000);await waitText('configured',90000);assert.equal(calls,0);
+ await waitText('Synthetic Fable',90000);await click(reference,'Button','contains');
+ await dialog('Connect OpenCode?','Connect OpenCode',[reference,'Freefall connects to OpenCode on this computer','separate compatible runtime','private temporary copy','chosen saved key','does not upgrade or rewrite','No chat history is copied','No task starts until separate approval']);
+ assertNoModelCalls();await click('Connect OpenCode','Button','exact','dialog-confirm');
+ await eventually(()=>modalTitle(controls())!=='Connect OpenCode?','Model-scoped connection consent closed',30000);
+ let state=await eventually(modelState,'Exact selected model or terminal connection state',90000);
+ if(state.kind==='modal'&&state.title==='Prepare a compatible OpenCode runtime?'){
+   await dialog(state.title,'Use OpenCode',[reference,'Your installed OpenCode 2.3.0 cannot safely send screenshots','private temporary profile','chosen saved key','no chat history is copied','Nothing runs yet']);
+   assertNoModelCalls();await click('Use OpenCode','Button','exact','dialog-confirm');
+   await eventually(()=>modalTitle(controls())!==state.title,'Exact portable profile consent closed',30000);
+   state=await eventually(modelState,'Exact selected model or terminal portable connection state',90000);
+ }
+ if(state.kind!=='selected')throw Error('Actual model-scoped connection not configured: '+JSON.stringify(state));
+ assertNoModelCalls();console.log('PASS actual exact model row, model-scoped consent, configured reference and no pending modal',reference);
  if(phase!=='decline'){
    editor=spawn(path.join(systemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe'),['-NoProfile','-STA','-File',editorScript,editorFile],{cwd:root,env:{...env,GITHUB_ACTIONS:'true',FREEFALL_CI_LOOPBACK_GUARD:'1'},windowsHide:false,stdio:'ignore'});
    await eventually(async()=>{try{return (await readFile(editorFile,'utf8'))==='';}catch{return false;}},'Synthetic WinForms editor');
@@ -148,8 +160,8 @@ try{
    await waitText('300 seconds');
  }
  await type('Your task',phase!=='decline'?'Type exactly FREEFALL TEST OK into the open editor. Do not send it anywhere. Then stop.':'Synthetic task; no capture allowed','prompt');
- await click('Start','Button','exact','start-task');await dialog('Start task?');assert(hasText(providerID+'/'+modelAlias)&&hasText(recipient));assert.equal(calls,0);await click('Start task','Button','exact','dialog-confirm');
- await dialog('OpenCode service remote consent');const disclosure=visibleText();assert(disclosure.includes(norm(modelAlias))&&disclosure.includes(norm(wireID))&&disclosure.includes(norm(recipient))&&disclosure.includes('2.6.7')&&disclosure.includes('compatible opencode runtime'));assert.equal(calls,0);
+ await click('Start','Button','exact','start-task');await dialog('Start task?','Start task',[reference,recipient,'Task timeout','separate native screen-sharing consent']);assertNoModelCalls();await click('Start task','Button','exact','dialog-confirm');
+ await dialog('OpenCode service remote consent','Allow this recipient',[providerID,modelAlias,wireID,recipient,'2.6.7','compatible OpenCode runtime','No screen capture or model inference starts before you accept','Original Freefall consent and stop controls still apply']);const disclosure=visibleText();assert(disclosure.includes(norm(modelAlias))&&disclosure.includes(norm(wireID))&&disclosure.includes(norm(recipient))&&disclosure.includes('2.6.7')&&disclosure.includes('compatible opencode runtime'));assert.equal(calls,0);
  if(phase==='decline'){
     await click('Cancel');
     await eventually(()=>!hasText('OpenCode service remote consent')&&found('Stop','Button','exact','stop-task').length===0,'Native task refusal');
@@ -157,7 +169,7 @@ try{
     const clientProcesses=spawnSync(path.join(systemRoot,'System32','tasklist.exe'),['/FI','IMAGENAME eq freefall-windows.exe','/FO','CSV','/NH'],{encoding:'utf8',windowsHide:true});assert.equal(clientProcesses.status,0);assert(!clientProcesses.stdout.toLowerCase().includes('freefall-windows.exe'),'Core capture/client process started before native consent');
     console.log('PASS actual installed Windows WebView2 app using genuine native UIA controls: legacy saved connection, managed 2.6.7 selection, Start, exact native remote sharing consent, refusal, no capture or model call');
  }else{
-    await click('Allow this recipient','Button','exact','dialog-confirm');await dialog('Screen sharing consent');assert.equal(calls,0);assert.equal(await readFile(editorFile,'utf8'),'');
+    await click('Allow this recipient','Button','exact','dialog-confirm');await dialog('Screen sharing consent','Allow this recipient',['Freefall sends your screen, the text you type and the text of the app you use to','Press Enter to accept, or type n and Enter to stop']);assertNoModelCalls();assert.equal(await readFile(editorFile,'utf8'),'');
     if(!real){ghostProbe=spawn(powershell,['-NoProfile','-STA','-File',path.resolve('desktop/windows-service-probe/ghost-proof.ps1'),'-TargetPid',String(app.pid),'-Root',root],{cwd:root,env:{...env,GITHUB_ACTIONS:'true',FREEFALL_CI_LOOPBACK_GUARD:'1'},windowsHide:true,stdio:'ignore'});await eventually(async()=>{if(ghostProbe.exitCode!==null)throw Error('Native ghost proof could not initialize');try{return (await readFile(path.join(root,'ghost-ready'),'utf8'))==='ready';}catch{return false;}},'Native ghost observer ready',15000);await writeFile(path.join(root,'ghost-armed'),'consent');}
     coreApproved=true;await click('Allow this recipient','Button','exact','dialog-confirm');
     await eventually(async()=>{if(issues.length)throw Error('Synthetic gateway rejected actual screen');return (await readFile(editorFile,'utf8'))===expected;},'Independent native editor action',real?420000:120000);
