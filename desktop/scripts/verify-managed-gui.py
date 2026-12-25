@@ -8,9 +8,14 @@ assert {l.split(':',1)[0].strip() for l in pathlib.Path('/proc/net/dev').read_te
 assert all(l.split()[0]=='lo' for l in pathlib.Path('/proc/net/route').read_text().splitlines()[1:] if l.strip())
 proof=root/'proof'; proof.mkdir(exist_ok=True)
 cli=home/'.local/bin/opencode'
-assert subprocess.check_output([str(cli),'--version'],text=True).strip() in ('2.3.0','opencode v2.3.0')
 phase=sys.argv[1]
-real=phase in ('real','real-click','real-folder')
+qa=phase=='qa';route=os.environ.get('FREEFALL_QA_ROUTE','R1') if qa else 'R1'
+assert route in ('R1','R2','R3','R4','R5')
+direct=route=='R5';legacy=route in ('R1','R2','R3')
+expected_cli='2.3.0' if legacy else '2.6.7'
+if not direct:assert subprocess.check_output([str(cli),'--version'],text=True).strip() in (expected_cli,'opencode v'+expected_cli,'v'+expected_cli)
+else:assert not cli.exists(),'Direct route must not use a synthetic installed OpenCode CLI'
+real=phase in ('real','real-click','real-folder','qa')
 folder=phase=='real-folder'
 folder_path=root/'folder-fixture';folder_ready=root/'folder-ready.json'
 mock_action=phase=='mock-action'
@@ -27,6 +32,8 @@ wire=os.environ['FREEFALL_VISION_MODEL'] if real else 'synthetic-migrated-vision
 key=pathlib.Path(os.environ['FREEFALL_VISION_KEY_FILE']).read_text().strip() if real else 'synthetic-fixture-key'
 endpoint=os.environ['FREEFALL_VISION_BASE_URL'] if real else 'http://127.0.0.1:18085/v1'
 assert endpoint.startswith('http://127.0.0.1:') and endpoint.endswith('/v1')
+if direct:
+    req=urllib.request.Request(endpoint+'/models',headers={'Authorization':'Bearer '+key});opener=urllib.request.build_opener(urllib.request.ProxyHandler({}));ids=[x['id'] for x in json.load(opener.open(req,timeout=4))['data']];assert ids==[wire],'Direct model must be actually reported by exact local authenticated recipient'
 calls=[]
 def access_connection():
     from gi.repository import Gio,GLib
@@ -34,8 +41,9 @@ def access_connection():
     session.call_sync('org.a11y.Bus','/org/a11y/bus','org.freedesktop.DBus.Properties','Set',GLib.Variant('(ssv)',('org.a11y.Status','IsEnabled',GLib.Variant('b',True))),None,Gio.DBusCallFlags.NONE,4000,None)
     addr=session.call_sync('org.a11y.Bus','/org/a11y/bus','org.a11y.Bus','GetAddress',None,None,Gio.DBusCallFlags.NONE,4000,None).unpack()[0]
     return Gio.DBusConnection.new_for_address_sync(addr,Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT|Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION,None,None)
-def inspect_target(conn,pid):
+def inspect_target(conn,pid,extra_names=()):
     from gi.repository import Gio,GLib
+    known_names={'Add one','QA entry','QA editor','Unrelated reference','Unrelated flag','File','Edit','View','Go','Help'} | set(extra_names)
     def call(dest,path,iface,method,args=None):return conn.call_sync(dest,path,iface,method,args,None,Gio.DBusCallFlags.NONE,1500,None).unpack()
     def pid_of(bus):return call('org.freedesktop.DBus','/org/freedesktop/DBus','org.freedesktop.DBus','GetConnectionUnixProcessID',GLib.Variant('(s)',(bus,)))[0]
     def children(ref):return call(*ref,'org.a11y.atspi.Accessible','GetChildren')[0]
@@ -54,7 +62,7 @@ def inspect_target(conn,pid):
             if pid_of(ref[0])!=pid:continue
             name=call(*ref,'org.freedesktop.DBus.Properties','Get',GLib.Variant('(ss)',('org.a11y.atspi.Accessible','Name')))[0]
             role=call(*ref,'org.a11y.atspi.Accessible','GetRoleName')[0];flags=call(*ref,'org.a11y.atspi.Accessible','GetState')[0]
-            if name in ('Add one','QA entry','QA editor','Unrelated reference','Unrelated flag','File','Edit','View','Go','Help'):
+            if name in known_names:
                 ext=call(*ref,'org.a11y.atspi.Component','GetExtents',GLib.Variant('(u)',(0,)))
                 if len(ext)==1 and isinstance(ext[0],(list,tuple)):ext=ext[0]
                 hits.append({'name':name,'role':role,'rect':list(ext),'showing':bool(flags and flags[0]&(1<<25)),'enabled':bool(flags and flags[0]&(1<<8))})
@@ -63,17 +71,17 @@ def inspect_target(conn,pid):
     return len(target),hits
 
 def deterministic_action(messages):
-    meta=[];text=''
+    from verify_prompt_envelope import decode_user,fixture_rows
+    meta=[]
     for message in messages:
         content=message.get('content')
         if isinstance(content,str):parts=['string'];value=content
-        elif isinstance(content,list):parts=[str(part.get('type','unknown')) for part in content if isinstance(part,dict)];value='\n'.join(str(part.get('text','')) for part in content if isinstance(part,dict) and part.get('type') in ('text','input_text'))
+        elif isinstance(content,list):parts=[str(part.get('type','unknown')) for part in content if isinstance(part,dict)];value='\n'.join(str(part.get('text','')) for part in content if isinstance(part,dict) and part.get('type')=='text')
         else:parts=[type(content).__name__];value=''
-        rows=re.findall(r'(?m)^\s*#(\d+)\s+(\w+)\s+"([^"\n]+)"[^\n]*?\s+@(-?\d+),(-?\d+)\s*$',value)
-        known=[{'id':int(i),'role':r,'name':n,'center':[int(x),int(y)]} for i,r,n,x,y in rows if n in ('Add one','QA entry','Unrelated reference','Unrelated flag')]
-        meta.append({'role':message.get('role'),'parts':parts,'text_chars':len(value),'element_header':'Elements (accessibility' in value,'row_count':len(rows),'known_fixture_rows':known})
-        if message.get('role')=='user':text=value
-    print('Actual managed provider request schema (no text/image bytes): '+json.dumps(meta,separators=(',',':')),flush=True)
+        meta.append({'role':message.get('role'),'parts':parts,'text_chars':len(value),'outer_element_header':'Elements (accessibility' in value})
+    decoded=decode_user(messages[-1],require_managed=True);text=decoded.pop('text');rows=fixture_rows(text)
+    known=[row for row in rows if row['name'] in ('Add one','QA entry','Unrelated reference','Unrelated flag')]
+    print('Actual managed provider request schema (no text/image bytes): '+json.dumps({'outer':meta,'decoded':{**decoded,'element_header':'Elements (accessibility' in text,'row_count':len(rows),'known_fixture_rows':known}},separators=(',',':')),flush=True)
     if not control_state.is_file():raise ValueError('Synthetic target state unavailable')
     observed=json.loads(control_state.read_text())
     if observed['reference']!='UNCHANGED' or observed['flag'] or observed['count']>(2 if ghost_mode else 1):raise ValueError('Unexpected independent fixture state')
@@ -117,38 +125,49 @@ gateway=None
 if not real:
     gateway=http.server.ThreadingHTTPServer(('127.0.0.1',18085),Gateway)
     threading.Thread(target=gateway.serve_forever,daemon=True).start()
-cfg=home/'config/opencode/opencode.json'
-model={'modelID':wire,'package':'@opencode/ai/providers/openai-compatible','name':'Synthetic migration vision','type':'chat','capabilities':{'tools':True,'input':['text','image'],'output':['text'],'temperature':False},'limit':{'context':16384,'output':512}}
-conf={'model':alias,'automations':False,'snapshots':False,'plugins':[],'providers':{'migration-fixture':{'name':'Synthetic migration gateway','package':'@opencode/ai/providers/openai-compatible','env':['SYNTH_FIXTURE_KEY'],'settings':{'baseURL':endpoint},'models':{'claude-fable-5-1@default':model}}}}
-cfg.write_text(json.dumps(conf));cfg.chmod(0o600)
-port=18096;pw=secrets.token_urlsafe(32);env=dict(os.environ,OPENCODE_SERVER_PASSWORD=pw,OPENCODE_SERVER_USERNAME='opencode')
-auth='Basic '+base64.b64encode(('opencode:'+pw).encode()).decode();op=urllib.request.build_opener(urllib.request.ProxyHandler({}))
-def request(method,route,body=None):
-    req=urllib.request.Request('http://127.0.0.1:'+str(port)+route,data=None if body is None else json.dumps(body).encode(),headers={'Authorization':auth,'Content-Type':'application/json'},method=method)
-    with op.open(req,timeout=4) as f:
-        raw=f.read();return json.loads(raw) if raw else None
-project=home/'project';project.mkdir()
-proc=subprocess.Popen([str(cli),'serve','--hostname','127.0.0.1','--port',str(port),'--log-level','none'],cwd=project,env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
 def stop(p):
     if p and p.poll() is None:
         p.terminate()
         try:p.wait(5)
         except subprocess.TimeoutExpired:p.kill();p.wait()
-try:
-    for _ in range(100):
-        try:assert request('GET','/api/info')['version']=='2.3.0';break
-        except Exception:time.sleep(.2)
-    else:raise RuntimeError('legacy service not ready')
-    q='?location[directory]='+quote(str(project),safe='')
-    for _ in range(50):
-        try:request('GET','/api/integration/migration-fixture'+q);break
-        except Exception:time.sleep(.2)
-    else:raise RuntimeError('synthetic integration absent')
-    request('POST','/api/integration/migration-fixture/connect/key'+q,{'key':key,'label':'Synthetic local test credential'})
-    assert request('GET','/api/integration/migration-fixture'+q)['data']['connections'][0]['method']=='key'
-finally:stop(proc)
-(home/'data/opencode/opencode.db').chmod(0o600)
-print('Legacy 2.3.0 synthetic saved-key fixture ready',flush=True)
+if not direct:
+    cfg=home/'config/opencode/opencode.json'
+    model={'modelID':wire,'package':'@opencode/ai/providers/openai-compatible','name':'Synthetic migration vision','type':'chat','capabilities':{'tools':True,'input':['text','image'],'output':['text'],'temperature':False},'limit':{'context':16384,'output':512}}
+    auth_settings={'baseURL':endpoint}
+    if route=='R2':auth_settings['apiKey']=key
+    if route=='R3':auth_settings['apiKey']='{env:SYNTH_FIXTURE_KEY}';os.environ['SYNTH_FIXTURE_KEY']=key
+    conf={'model':alias,'automations':False,'snapshots':False,'plugins':[],'providers':{'migration-fixture':{'name':'Synthetic migration gateway','package':'@opencode/ai/providers/openai-compatible',**({'env':['SYNTH_FIXTURE_KEY']} if route in ('R1','R4') else {}),'settings':auth_settings,'models':{'claude-fable-5-1@default':model}}}}
+    cfg.write_text(json.dumps(conf));cfg.chmod(0o600)
+    port=18096;pw=secrets.token_urlsafe(32);env=dict(os.environ,OPENCODE_SERVER_PASSWORD=pw,OPENCODE_SERVER_USERNAME='opencode')
+    auth='Basic '+base64.b64encode(('opencode:'+pw).encode()).decode();op=urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    def request(method,route,body=None):
+        req=urllib.request.Request('http://127.0.0.1:'+str(port)+route,data=None if body is None else json.dumps(body).encode(),headers={'Authorization':auth,'Content-Type':'application/json'},method=method)
+        with op.open(req,timeout=4) as f:
+            raw=f.read();return json.loads(raw) if raw else None
+    project=home/'project';project.mkdir()
+    proc=subprocess.Popen([str(cli),'serve','--hostname','127.0.0.1','--port',str(port),'--log-level','none'],cwd=project,env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+
+    try:
+        for _ in range(100):
+            try:assert request('GET','/api/info')['version']==expected_cli;break
+            except Exception:time.sleep(.2)
+        else:raise RuntimeError('legacy service not ready')
+        q='?location[directory]='+quote(str(project),safe='')
+        for _ in range(50):
+            try:request('GET','/api/integration/migration-fixture'+q);break
+            except Exception:time.sleep(.2)
+        else:raise RuntimeError('synthetic integration absent')
+        if route in ('R1','R4'):
+            request('POST','/api/integration/migration-fixture/connect/key'+q,{'key':key,'label':'Synthetic local test credential'})
+            assert request('GET','/api/integration/migration-fixture'+q)['data']['connections'][0]['method']=='key'
+        else:
+            actual=request('GET','/api/provider/migration-fixture'+q)['data'];assert isinstance(actual,dict) and (actual.get('id') is None or actual['id']=='migration-fixture') and (actual.get('providerID') is None or actual['providerID']=='migration-fixture')
+            assert route in ('R2','R3') and actual.get('settings',{}).get('baseURL')==endpoint
+    finally:stop(proc)
+    db=home/'data/opencode/opencode.db'
+    if db.is_file():db.chmod(0o600)
+    print('Actual synthetic route source prepared: '+route+' installed-version='+expected_cli+' credential-kind='+{'R1':'saved-key','R2':'inline','R3':'documented environment reference','R4':'installed saved-key'}[route],flush=True)
+else:print('Actual direct local-model route: exact authenticated /models response, no OpenCode CLI/config',flush=True)
 
 def cmd(*args,**kw):return subprocess.run(args,check=True,timeout=35,**kw)
 def xdo(*args):return cmd('xdotool',*map(str,args),stdout=subprocess.PIPE,text=True).stdout
@@ -201,7 +220,10 @@ regions={
     'compatible runtime will be prepared':[(370,175,735,75)],
     'Synthetic migration vision':[(525,125,440,130)],
     'configured':[(690,42,405,55)],
-    'migration-fixture/claude-fable-5-1@default':[(680,40,425,65),(520,130,440,145)],
+    'migration-fixture/claude-fable-5-1@default':[(680,40,425,65),(520,130,440,145),(390,240,465,170),(390,180,465,350)],
+    'app-managed private compatible OpenCode runtime':[(390,140,465,470)],
+    'installed OpenCode runtime':[(390,140,465,470)],
+    'qwen3-vl-2b-instruct':[(390,240,465,200),(390,165,465,400),(800,90,430,700)],
     'Start task':[(380,180,480,445),(670,540,185,65)],
     'OpenCode service remote consent':[(380,110,480,580),(395,170,445,75)],
     'Runtime: OpenCode 2.6.7':[(400,280,430,155)],
@@ -257,14 +279,14 @@ while queue and len(seen)<180 and time.monotonic()<deadline:
                 x,y,w,h=box
                 if 0<=x<1280 and 0<=y<1024 and 0<w<=1240 and 0<h<=810:
                     states=call(ref,'org.a11y.atspi.Accessible','GetState')[0]
-                    hits.append({'x':x+w//2,'y':y+h//2,'role':role,'checked':bool(states and states[0]&16)})
+                    hits.append({'x':x+w//2,'y':y+h//2,'role':role,'checked':bool(states and states[0]&16),'name_exact':name==needle})
         queue.extend(children(ref))
     except Exception:pass
 print(json.dumps(hits))
 """
 def a11y_find(phrase):
     try:
-        label={'App or process name':'Application name','60 seconds':'Task timeout'}.get(phrase,phrase)
+        label={'App or process name':'Application name','60 seconds':'Task timeout','Paste your API key':'API key'}.get(phrase,phrase)
         r=subprocess.run([sys.executable,'-c',A11Y_CODE,label],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,timeout=4)
         return json.loads(r.stdout) if r.returncode==0 else []
     except Exception:return []
@@ -436,21 +458,33 @@ try:
     print('Main synthetic AppImage window bounds='+str(geometry(wid)),flush=True)
     if geometry(wid)!=(0,0,1240,810):raise RuntimeError('Main actual window does not match fixed click geometry')
     wait_home();screen('actual-home')
-    click(93,396)
-    wait('OpenCode sync')
-    wait('Enable synchronization')
-    unchecked=checkbox_mean('sync-unchecked');a11y_before=checkbox_checked_state()
-    if a11y_before is True or (a11y_before is None and unchecked<0.7):raise RuntimeError('Expected actual synchronization checkbox initially unchecked')
-    click(390,156);wait('Connect OpenCode')
-    primary_button('Connect OpenCode',(620,440,235,225),(390,235,450,130));wait('compatible runtime will be prepared',70)
-    checked=checkbox_mean('legacy-connected');a11y_after=checkbox_checked_state()
-    if a11y_after is False or (a11y_after is None and not (checked<0.7 and unchecked-checked>0.15)):
-        raise RuntimeError('Actual synchronization checkbox did not show checked state')
-    print('Actual synchronization checkbox toggled unchecked -> checked',flush=True)
-    time.sleep(15)
-    click(90,157);click(584,414);wait('Synthetic migration vision')
-    screen('first-model');click(700,160);wait('configured',90);wait(alias);screen('managed-selected')
-    print('Actual AppImage legacy2.3 catalog + exact selected managed model PASS',flush=True)
+    if direct:
+        clickphrase('Models & providers');wait('Direct providers');wait('OpenAI compatible');wait('Model ID');wait('API endpoint')
+        def fill(label,value):
+            clickphrase(label);xdo('key','--clearmodifiers','ctrl+a');xdo('type','--clearmodifiers',value)
+        fill('Model ID',wire);fill('API endpoint',endpoint);fill('Paste your API key',key)
+        clickphrase('Save & select');wait('Selected');assert not any(h.get('name_exact') for h in a11y_find('Not selected')),'Direct provider settings did not save';clickphrase('Assistant');wait_home()
+        print('Actual AppImage direct model selected from authenticated local provider report; no OpenCode route',flush=True)
+    else:
+        click(93,396)
+        wait('OpenCode sync')
+        wait('Enable synchronization')
+        unchecked=checkbox_mean('sync-unchecked');a11y_before=checkbox_checked_state()
+        if a11y_before is True or (a11y_before is None and unchecked<0.7):raise RuntimeError('Expected actual synchronization checkbox initially unchecked')
+        click(390,156);wait('Connect OpenCode')
+        primary_button('Connect OpenCode',(620,440,235,225),(390,235,450,130));wait('compatible runtime will be prepared' if legacy else 'OpenCode connected',70)
+        checked=checkbox_mean('legacy-connected');a11y_after=checkbox_checked_state()
+        if a11y_after is False or (a11y_after is None and not (checked<0.7 and unchecked-checked>0.15)):
+            raise RuntimeError('Actual synchronization checkbox did not show checked state')
+        print('Actual synchronization checkbox toggled unchecked -> checked',flush=True)
+        time.sleep(15)
+        click(90,157);click(584,414);wait('Synthetic migration vision')
+        screen('first-model');click(700,160);wait('configured',90);wait(alias);screen('managed-selected')
+        print('Actual AppImage exact OpenCode reported alias selected; route='+route+'; installed='+expected_cli,flush=True)
+    if qa:
+        from verify_qa_batch import run_batch
+        run_batch({'root':root,'wid':wid,'click':click,'wait':wait,'clickphrase':clickphrase,'primary_button':primary_button,'screen':screen,'xdo':xdo,'geometry':geometry,'cmd':cmd,'stop':stop,'a11y_find':a11y_find,'phrase_visible':phrase_visible,'regions':regions,'wait_home':wait_home,'verify_modal_timeout':verify_modal_timeout,'access_connection':access_connection,'inspect_target':inspect_target,'alias':alias,'wire':wire,'route':route,'direct':direct,'legacy':legacy})
+        raise SystemExit(0)
     if private:
         editor_file=root/'editor-value.txt';editor_file.write_text('')
         if folder:

@@ -17,11 +17,14 @@ jobs:
   verify:
     if: github.repository == 'Persik1232155/freefall-UI' && github.ref == 'refs/heads/verify-managed-runtime'
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 300
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Test exact raw and managed JSON envelope parsing (synthetic only)
+        shell: bash
+        run: PYTHONDONTWRITEBYTECODE=1 python3 desktop/scripts/test-prompt-envelope.py
       - name: Install verified-runner prerequisites
         shell: bash
         run: |
@@ -101,6 +104,7 @@ jobs:
           curl --fail --location --proto '=https' --tlsv1.2 --retry 2 -o mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf "$base/mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf"
           printf '%s  %s\n' 089d75c52f4b7ffc56ba998ffc50aae89fcafc755f9e7208aacca281dca6c2ae Qwen3VL-2B-Instruct-Q4_K_M.gguf f9a68fabba69c3b81e153367b2c7521030b0fa8bb0de400c9599c8e6725f9c82 mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf | sha256sum --strict -c -
       - name: Verify true local model click, text entry and confined folder creation separately
+        id: real_smoke
         if: ${{ !cancelled() && steps.scoped_actions.outcome == 'success' && steps.vision_assets.outcome == 'success' }}
         shell: bash
         run: |
@@ -117,3 +121,37 @@ jobs:
             fi
           done
           exit "$status"
+      - name: Regenerate exact synthetic QA fixtures for planned route cases
+        id: qa_fixtures
+        if: ${{ !cancelled() && steps.scoped_actions.outcome == 'success' && steps.vision_assets.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 desktop/qa-fixtures/perception-preview/generate.py
+          python3 desktop/qa-fixtures/controls-210/generate.py
+          python3 desktop/qa-fixtures/safety-route-87/generate.py
+          printf '%s  %s\n' d6c833e57897f18c9d7f524eb4fb9549a1ac4cb352f2f90f6037d0b36338e410 desktop/qa-fixtures/perception-preview/cases.json b49e406c1338c7d94a06b092bb40f5855202f4efb86a88ab3cf04d7ee6b0a88e desktop/qa-fixtures/controls-210/cases.json 5f2b0cbd9d77bdbd8d4bd1abcf515f7705b0102cfe9cc7ec633138f14c8f1583 desktop/qa-fixtures/safety-route-87/cases.json | sha256sum --strict -c -
+      - name: Compare one exact direct-route model button case if supplemental real smoke fails
+        if: ${{ !cancelled() && steps.qa_fixtures.outcome == 'success' && steps.real_smoke.outcome == 'failure' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          app="$(find "$RUNNER_TEMP/freefall-verification" -maxdepth 1 -name '*.AppImage' -type f -print -quit)"
+          timeout 780 sudo unshare --net --fork -- bash -c 'set -e; ip link set lo up; runuser -u "$1" -- env RUNNER_TEMP="$2" FREEFALL_QA_ROUTE=R5 FREEFALL_QA_CASES=LLM-210 FREEFALL_QA_FIXTURES="$6" FREEFALL_QA_MAX_SECONDS=600 bash "$3" "$4" - qa "$5"' _ "$(id -un)" "$RUNNER_TEMP" "$PWD/desktop/scripts/verify-managed-gui.sh" "$app" "$RUNNER_TEMP/freefall-vision" "$PWD/desktop/qa-fixtures"
+      - name: Actual exact 80-case R1 route using same verified AppImage and one offline model
+        if: ${{ !cancelled() && steps.qa_fixtures.outcome == 'success' && steps.scoped_actions.outcome == 'success' && steps.vision_assets.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          app="$(find "$RUNNER_TEMP/freefall-verification" -maxdepth 1 -name '*.AppImage' -type f -print -quit)"
+          ids="$(python3 - <<'PY2'
+          import json,pathlib
+          root=pathlib.Path('desktop/qa-fixtures');cases=[]
+          for suite in ('perception-preview','controls-210'):
+              cases += [c for c in json.loads((root/suite/'cases.json').read_text()) if c['route_slot']=='R1']
+          assert len(cases)==80 and len({c['id'] for c in cases})==80
+          cases.sort(key=lambda c:(0 if c['scenario']=='button' else 1 if c['scenario']=='text entry' else 2,c['id']))
+          print(','.join(c['id'] for c in cases))
+          PY2
+          )"
+          timeout 11040 sudo unshare --net --fork -- bash -c 'set -e; ip link set lo up; runuser -u "$1" -- env RUNNER_TEMP="$2" FREEFALL_QA_ROUTE=R1 FREEFALL_QA_CASES="$7" FREEFALL_QA_FIXTURES="$8" FREEFALL_QA_MAX_SECONDS=10800 bash "$3" "$4" "$5" qa "$6"' _ "$(id -un)" "$RUNNER_TEMP" "$PWD/desktop/scripts/verify-managed-gui.sh" "$app" "$RUNNER_TEMP/opencode-2.3.0.tgz" "$RUNNER_TEMP/freefall-vision" "$ids" "$PWD/desktop/qa-fixtures"

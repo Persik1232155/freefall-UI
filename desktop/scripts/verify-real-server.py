@@ -117,7 +117,7 @@ try:
     thread=threading.Thread(target=proxy.serve_forever,daemon=True);thread.start()
     proxy_url='http://127.0.0.1:'+str(proxy.server_address[1])+'/v1'
     try:
-        subprocess.run(sys.argv[1:],env={**os.environ,'FREEFALL_VISION_BASE_URL':proxy_url,'FREEFALL_VISION_KEY_FILE':str(keyfile),'FREEFALL_VISION_MODEL':model},check=True,timeout=420 if not os.environ.get('FREEFALL_QA_CASES') else 3600)
+        subprocess.run(sys.argv[1:],env={**os.environ,'FREEFALL_VISION_BASE_URL':proxy_url,'FREEFALL_VISION_KEY_FILE':str(keyfile),'FREEFALL_VISION_MODEL':model},check=True,timeout=420 if not os.environ.get('FREEFALL_QA_CASES') else min(10800,max(300,int(os.environ.get('FREEFALL_QA_MAX_SECONDS','10800'))))+120)
     finally:
         print('Actual local model request receipts (no content): '+repr(receipts),flush=True)
     assert any(r['status']==200 and r['image'] and r['tools']==0 and r['done'] for r in receipts),'No completed actual model SSE image request observed'
