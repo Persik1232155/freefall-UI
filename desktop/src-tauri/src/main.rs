@@ -2,6 +2,8 @@
 mod providers;
 mod runner;
 mod desktop_shell;
+#[cfg(target_os = "linux")]
+mod hyprland_shortcut;
 mod local_export;
 use tauri::{Manager, menu::{Menu, MenuItem}, tray::{TrayIconBuilder, TrayIconEvent, MouseButton, MouseButtonState}};
 fn main() {
@@ -10,7 +12,7 @@ fn main() {
         .manage(desktop_shell::DesktopState::default())
         .invoke_handler(tauri::generate_handler![
             providers::provider_catalog, providers::provider_settings, providers::save_provider_settings, providers::discover_models,
-            providers::preview_opencode_import, providers::apply_opencode_profile,
+            providers::opencode_inventory::preview_opencode_import, providers::opencode_inventory::apply_opencode_profile,
             providers::codex_status, providers::codex_login, providers::cancel_codex_login,
             runner::engine_status, runner::verify_engine_integrity, runner::start_task, runner::stop_task, runner::answer_consent,
             local_export::export_local_file,
@@ -26,14 +28,14 @@ fn main() {
                 .tooltip("Freefall Desktop · no automatic screen capture")
                 .menu(&menu)
                 .on_menu_event(|app, event| match event.id.as_ref() {
-                    "show" => { if let Some(w) = app.get_webview_window("main") { let _ = w.show(); let _ = w.set_focus(); } }
+                    "show" => desktop_shell::show_main(app),
                     "stop" => runner::shutdown(&app.state::<runner::RunnerState>()),
                     "quit" => { runner::shutdown(&app.state::<runner::RunnerState>()); app.exit(0); }
                     _ => {}
                 })
                 .on_tray_icon_event(|tray,event| {
                     if let TrayIconEvent::Click{button:MouseButton::Left,button_state:MouseButtonState::Up,..}=event {
-                        if let Some(w)=tray.app_handle().get_webview_window("main"){let _=w.show();let _=w.set_focus();}
+                        desktop_shell::show_main(tray.app_handle());
                     }
                 });
             if let Some(icon) = app.default_window_icon().cloned() { tray = tray.icon(icon); }
@@ -46,7 +48,7 @@ fn main() {
                 let app=window.app_handle();
                 if window.label()=="main" {
                     if runner::is_running(&app.state::<runner::RunnerState>()) { let _=window.set_focus(); }
-                    else { app.exit(0); }
+                    else if desktop_shell::has_global_shortcut(app) { let _=window.hide(); } else { app.exit(0); }
                 }
             }
         })
@@ -55,6 +57,7 @@ fn main() {
     app.run(|app,event| {
         if let tauri::RunEvent::ExitRequested{..}=event {
             runner::shutdown(&app.state::<runner::RunnerState>());
+            desktop_shell::shutdown(app);
         }
     });
 }

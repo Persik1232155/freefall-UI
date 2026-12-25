@@ -7,4 +7,4 @@ Motion: restrained spatial continuity. GSAP core and Flip bundled locally. Navig
 
 The task input starts at one line, grows with wrapped text and scrolls inside at its height limit. The optional typing effect is off by default; each character rises into the native text baseline using cadence-aware GSAP motion with a brief vertical blur below one pixel, reduced travel for fast typing, and continuous alignment through spaces and line wraps, without moving the caret or existing text. Keep provider marks in their source colors and searchable profile lists in the same control system.
 
-OpenCode inventory is synced automatically from local explicit configuration without copying secrets, writing to OpenCode, or selecting a model without review.
+OpenCode models populate an integrated picker automatically from local metadata and a reachable local server. An installed model-list command requires one explicit opt-in. Compatible models select directly, without a separate profile application step; unsupported models remain visible with the reason. No keys, sign-in sessions, or task content are copied.

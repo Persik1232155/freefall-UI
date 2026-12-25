@@ -21,9 +21,13 @@ assert [x['version'] for x in lock if x['name'] == 'freefall-desktop'] == [v]
 print(v)
 PY
 )"
-archname="freefall-desktop-bin-$version-1-x86_64.pkg.tar.zst"
-appname="Freefall-Desktop-$version-linux-x86_64.AppImage"
-sumname="SHA256SUMS-desktop-$version.txt"
+revision="${FREEFALL_DESKTOP_PACKAGE_REVISION:-1}"
+[[ "$revision" =~ ^[1-9][0-9]{0,2}$ ]]
+suffix=""
+if [[ "$revision" != 1 ]]; then suffix="-r$revision"; fi
+archname="freefall-desktop-bin-$version-$revision-x86_64.pkg.tar.zst"
+appname="Freefall-Desktop-$version-linux-x86_64$suffix.AppImage"
+sumname="SHA256SUMS-desktop-$version$suffix.txt"
 for name in "$archname" "$appname" "$sumname"; do
   test ! -e "$out/$name" || { echo "Refusing to overwrite $out/$name" >&2; exit 1; }
 done
@@ -187,7 +191,7 @@ size="$(du -sb "$arch/usr" | awk '{print $1}')"
 cat > "$arch/.PKGINFO" <<PKGINFO
 pkgname = freefall-desktop-bin
 pkgbase = freefall-desktop-bin
-pkgver = $version-1
+pkgver = $version-$revision
 pkgdesc = Desktop workspace for the original Freefall assistant
 builddate = $(date +%s)
 packager = Freefall Desktop release build
@@ -214,7 +218,7 @@ PKGINFO
 zstd -tq "$tmp/$archname"
 mkdir "$tmp/arch-check"
 tar --zstd --no-same-owner -xf "$tmp/$archname" -C "$tmp/arch-check"
-grep -Fx "pkgver = $version-1" "$tmp/arch-check/.PKGINFO"
+grep -Fx "pkgver = $version-$revision" "$tmp/arch-check/.PKGINFO"
 gzip -t "$tmp/arch-check/.MTREE"
 verify_tree "$tmp/arch-check"
 grep -Fx 'Name=Freefall Desktop' "$tmp/arch-check/usr/share/applications/freefall-desktop.desktop"

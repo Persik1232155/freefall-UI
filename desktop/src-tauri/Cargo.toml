@@ -21,3 +21,10 @@ sha2 = "0.10"
 libc = "0.2"
 rand = "0.8"
 
+
+[target.'cfg(target_os = "linux")'.dependencies]
+wayland-client = "=0.31.15"
+wayland-scanner = "=0.31.11"
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+wayland-server = "=0.31.14"
