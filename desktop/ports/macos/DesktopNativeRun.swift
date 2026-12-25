@@ -192,9 +192,10 @@ final class DesktopNativeRun: NSObject, NSApplicationDelegate {
         menu.addItem(stop)
         item.menu = menu
         statusItem = item
-        let shortcut = s.companion.stop
-        hotkey = Hotkey(id: 2, keyCode: UInt32(shortcut.keyCode), modifiers: shortcut.carbonModifiers,
-                        down: { [weak self] in self?.finish(130) }, up: {})
+        if let shortcut = s.companion.stop {
+            hotkey = Hotkey(id: 2, keyCode: UInt32(shortcut.keyCode), modifiers: shortcut.carbonModifiers,
+                            down: { [weak self] in self?.finish(130) }, up: {})
+        }
         timer = Timer.scheduledTimer(withTimeInterval: 0.10, repeats: true) { [weak self] _ in self?.poll() }
         status("starting")
         s.ask(request.text)
