@@ -628,5 +628,8 @@
   "Installed OpenCode could not list models. OpenCode may need its own sign-in or setup.": "OpenCode konnte die Modelle nicht auflisten. Möglicherweise ist eine Anmeldung oder Einrichtung nötig.",
   "No OpenCode models found. Enable the installed OpenCode model list or check your OpenCode configuration.": "Keine OpenCode-Modelle gefunden. Aktiviere die installierte Modellliste oder prüfe deine Konfiguration.",
   "Only saved configuration or public catalog metadata is available. Enable the installed OpenCode model list to see connected models.": "Nur gespeicherte Einstellungen oder öffentliche Katalogdaten verfügbar. Aktiviere die installierte Modellliste für verbundene Modelle.",
-  "The selected OpenCode model changed. Refresh the model catalog.": "Das ausgewählte OpenCode-Modell hat sich geändert. Aktualisiere den Katalog."
+  "The selected OpenCode model changed. Refresh the model catalog.": "Das ausgewählte OpenCode-Modell hat sich geändert. Aktualisiere den Katalog.",
+  "Windows scans OpenCode configuration, cached catalogs and a running local server automatically. Installed CLI sync is unavailable.": "Unter Windows werden die OpenCode-Konfiguration, zwischengespeicherte Kataloge und ein laufender lokaler Server automatisch durchsucht. Die Synchronisierung über die installierte CLI ist nicht verfügbar.",
+  "OpenCode's local server requires sign-in.": "Der lokale OpenCode-Server erfordert eine Anmeldung.",
+  "Only saved configuration or public catalog metadata is available.": "Nur die gespeicherte Konfiguration oder Metadaten des öffentlichen Katalogs sind verfügbar."
 }

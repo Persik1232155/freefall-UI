@@ -56,7 +56,7 @@ const dictionaries=Object.fromEntries(languages.map(id=>[id,JSON.parse(fs.readFi
  await p.waitForFunction(()=>document.querySelector('#dialog').open);assert.equal(await value('#dialog-title'),dictionaries.ru['Screen sharing consent']);assert.equal(await value('#dialog-body'),'Assistant');
  await p.locator('#dialog-confirm').click();await p.evaluate(()=>window.__mock.emit('freefall:output',{runId:1,text:'Preferences'}));assert.equal(await value('#run-output'),'Preferences');
  await p.evaluate(()=>window.__mock.emit('freefall:state',{runId:1,status:'error',message:'Assistant'}));assert.equal(await value('.run-message'),'Assistant');
- await p.reload();assert.equal(await p.locator('html').getAttribute('lang'),'ru');
+ assert.equal(await p.evaluate(()=>JSON.parse(localStorage.getItem('freefall.preferences')).language),'ru');await p.reload();await p.waitForFunction(()=>document.documentElement.lang==='ru');assert.equal(await p.locator('html').getAttribute('lang'),'ru');
  for(const id of languages){
   const overlay=await browser.newPage({locale:'en-US',reducedMotion:'reduce'});
   await overlay.addInitScript(id=>{localStorage.setItem('freefall.preferences',JSON.stringify({language:id}));const handlers={};window.__mock={emit:(event,payload)=>(handlers[event]||[]).forEach(fn=>fn({payload}))};window.__TAURI__={core:{invoke:async()=>({running:true,phase:'awaiting-consent'})},event:{listen:async(name,fn)=>{(handlers[name]??=[]).push(fn);return ()=>{}}}}},id);
@@ -65,7 +65,7 @@ const dictionaries=Object.fromEntries(languages.map(id=>[id,JSON.parse(fs.readFi
   await overlay.evaluate(()=>window.__mock.emit('freefall:language','es'));assert.equal(await overlay.locator('html').getAttribute('lang'),'es');assert.equal(await overlay.locator('#session-status').textContent(),dictionaries.es['Waiting for your consent']);await overlay.close();
  }
  for(const [locale,expected] of [['es-MX','es'],['pt-PT','pt-BR'],['ja-JP','en']]){
-  const page=await browser.newPage({locale});await page.goto('file://'+path.resolve('ui/index.html'));assert.equal(await page.locator('html').getAttribute('lang'),expected);await page.close();
+  const page=await browser.newPage({locale});await page.goto('file://'+path.resolve('ui/index.html'));await page.waitForFunction(id=>document.documentElement.lang===id,expected);assert.equal(await page.locator('html').getAttribute('lang'),expected);await page.close();
  }
  assert.deepEqual(errors,[]);await browser.close();console.log('10 locales: dynamic routes, static rail, language preference, overlay sync, local browser defaults, localized command search, exact prompt/model/output/consent/raw error preserved.');
 })().catch(error=>{console.error(error);process.exit(1)});

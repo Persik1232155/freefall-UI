@@ -179,7 +179,7 @@ fn v2_catalog(data:&Value)->Result<Catalog,String>{
 async fn local_json(client:&reqwest::Client,port:u16,path:&str)->Result<Value,String>{
     let url=format!("http://127.0.0.1:{port}{path}");
     let mut response=client.get(url).header("Accept","application/json").send().await.map_err(|_|"No local OpenCode server answered.")?;
-    if response.status().as_u16()==401||response.status().as_u16()==403{return Err("OpenCode's local server requires sign-in; use the installed OpenCode model list.".into());}
+    if response.status().as_u16()==401||response.status().as_u16()==403{return Err(if cfg!(windows) { "OpenCode's local server requires sign-in." } else { "OpenCode's local server requires sign-in; use the installed OpenCode model list." }.into());}
     if !response.status().is_success(){return Err("The local OpenCode server did not expose a compatible catalog.".into());}
     if response.content_length().is_some_and(|n|n>MAX_CATALOG_BYTES){return Err("OpenCode model catalog exceeds the scan size limit.".into());}
     let mut bytes=Vec::new();while let Some(chunk)=response.chunk().await.map_err(|_|"Could not read the OpenCode model catalog.")?{
@@ -248,8 +248,8 @@ fn inventory(data:Value,labels:Vec<String>,mut warnings:Vec<String>,found:bool,p
         for c in [public,server,cli].into_iter().flatten(){if c.refs.contains(&reference){profile.sources.push(c.source.clone());}if c.live.contains(&reference){profile.listed_live=true;}}
         profile.catalog_only=!explicit&&!profile.listed_live;
     }
-    if profiles.is_empty(){warnings.push("No OpenCode models found. Enable the installed OpenCode model list or check your OpenCode configuration.".into());}
-    else if !profiles.iter().any(|p|p.listed_live){warnings.push("Only saved configuration or public catalog metadata is available. Enable the installed OpenCode model list to see connected models.".into());}
+    if profiles.is_empty(){warnings.push(if cfg!(windows) { "No OpenCode models found." } else { "No OpenCode models found. Enable the installed OpenCode model list or check your OpenCode configuration." }.into());}
+    else if !profiles.iter().any(|p|p.listed_live){warnings.push(if cfg!(windows) { "Only saved configuration or public catalog metadata is available." } else { "Only saved configuration or public catalog metadata is available. Enable the installed OpenCode model list to see connected models." }.into());}
     OpenCodeImport{found:found||!profiles.is_empty(),source:"OpenCode model inventory".into(),profiles,warnings,live_status}
 }
 #[cfg(test)]
@@ -272,7 +272,7 @@ pub async fn preview_opencode_import(app:AppHandle,live:Option<bool>,force:Optio
         let mut cache=state().lock().map_err(|_|"OpenCode inventory is busy.")?;
         match server_result{Ok(c)=>{server_status="Running OpenCode model catalog read.".into();cache.server=Some(c);},Err(e)=>{server_status=e;cache.server=None;}}
     }
-    let try_cli=if live==Some(true){
+    let try_cli=if !cfg!(windows)&&live==Some(true){
         let mut cache=state().lock().map_err(|_|"OpenCode inventory is busy.")?;
         if !cache.cli_busy&&(force==Some(true)||cache.last_cli.is_none_or(|t|t.elapsed()>=LIVE_RETRY)){
             cache.cli_busy=true;cache.last_cli=Some(Instant::now());true

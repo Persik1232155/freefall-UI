@@ -628,5 +628,8 @@
   "Installed OpenCode could not list models. OpenCode may need its own sign-in or setup.": "OpenCode n’a pas pu lister les modèles. Une connexion ou une configuration peut être nécessaire.",
   "No OpenCode models found. Enable the installed OpenCode model list or check your OpenCode configuration.": "Aucun modèle OpenCode trouvé. Activez la liste de l’application installée ou vérifiez votre configuration.",
   "Only saved configuration or public catalog metadata is available. Enable the installed OpenCode model list to see connected models.": "Seules les configurations enregistrées ou les métadonnées publiques sont disponibles. Activez la liste de l’application installée pour voir les modèles connectés.",
-  "The selected OpenCode model changed. Refresh the model catalog.": "Le modèle OpenCode sélectionné a changé. Actualisez le catalogue."
+  "The selected OpenCode model changed. Refresh the model catalog.": "Le modèle OpenCode sélectionné a changé. Actualisez le catalogue.",
+  "Windows scans OpenCode configuration, cached catalogs and a running local server automatically. Installed CLI sync is unavailable.": "Sous Windows, Freefall analyse automatiquement la configuration d’OpenCode, les catalogues en cache et un serveur local actif. La synchronisation via la CLI installée est indisponible.",
+  "OpenCode's local server requires sign-in.": "Le serveur local OpenCode nécessite une connexion.",
+  "Only saved configuration or public catalog metadata is available.": "Seules la configuration enregistrée ou les métadonnées du catalogue public sont disponibles."
 }
