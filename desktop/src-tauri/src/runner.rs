@@ -15,7 +15,9 @@ use std::{
 use tauri::{AppHandle, Emitter, Manager, State};
 
 const VERSION: &str = "0.3.1+desktop-timer.1";
+#[cfg(not(windows))]
 const ENGINE: &str = "resources/core/Freefall-linux-x86_64.AppImage";
+#[cfg(not(windows))]
 const CORE_SUMS: &str = include_str!("../resources/core/SHA256SUMS");
 const CONSENT_START: &str = "Freefall sends your screen, the text you type and the text of the app you use to ";
 const CONSENT_END: &str = "Press Enter to accept, or type n and Enter to stop: ";
@@ -37,6 +39,8 @@ struct Active {
     phase: &'static str,
     stop: bool,
     awaiting_consent: bool,
+    #[cfg(windows)]
+    disclosure_seen: bool,
     remote_challenge: Option<&'static str>,
     remote_consent: RemoteConsent,
     writer: Option<PtyWriter>,
@@ -107,6 +111,7 @@ pub struct StartResult {
     run_id: u64,
 }
 
+#[cfg(not(windows))]
 fn engine_path(app: &AppHandle) -> Result<PathBuf, String> {
     if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
         return Err("This build needs the upstream Linux x86-64 engine.".into());
@@ -116,6 +121,19 @@ fn engine_path(app: &AppHandle) -> Result<PathBuf, String> {
         .map_err(|_| "The bundled Freefall engine could not be located.".into())
 }
 
+#[cfg(windows)]
+fn engine_path(app: &AppHandle) -> Result<PathBuf, String> {
+    if !cfg!(target_arch = "x86_64") { return Err("This build needs the Windows x64 runtime.".into()); }
+    app.path().resolve(crate::windows_core::RESOURCE, tauri::path::BaseDirectory::Resource)
+        .map_err(|_| "The bundled Windows runtime could not be located.".into())
+}
+
+#[cfg(windows)]
+fn verify_engine(path: &Path) -> Result<(), String> {
+    crate::windows_core::verify(path)
+}
+
+#[cfg(not(windows))]
 fn verify_engine(path: &Path) -> Result<(), String> {
     let file = File::open(path).map_err(|_| "The bundled Freefall engine is missing.")?;
     if !file.metadata().map_err(|_| "Cannot inspect Freefall engine.")?.is_file() {
@@ -160,7 +178,7 @@ pub async fn verify_engine_integrity(app: AppHandle) -> IntegrityResult {
 
 #[tauri::command]
 pub fn engine_status(app: AppHandle, state: State<'_, RunnerState>) -> EngineStatus {
-    let available = engine_path(&app).is_ok_and(|p| p.is_file());
+    let available = engine_path(&app).is_ok_and(|p| if cfg!(windows) { p.is_dir() } else { p.is_file() });
     let guard = state.0.lock().unwrap_or_else(|e| e.into_inner());
     let active = guard.active.as_ref();
     let (display_session, display_available) = display_session();
@@ -187,6 +205,7 @@ pub fn engine_status(app: AppHandle, state: State<'_, RunnerState>) -> EngineSta
     }
 }
 
+#[cfg(not(windows))]
 fn display_session() -> (&'static str, bool) {
     let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
     let x11 = std::env::var_os("DISPLAY").is_some_and(|v| !v.is_empty());
@@ -198,6 +217,11 @@ fn display_session() -> (&'static str, bool) {
         _ => "unknown",
     };
     (kind, if kind == "wayland" { wayland } else { x11 })
+}
+
+#[cfg(windows)]
+fn display_session() -> (&'static str, bool) {
+    ("windows", std::env::var_os("SESSIONNAME").is_some_and(|s| !s.is_empty()))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -309,6 +333,8 @@ fn update_phase(state: &RunnerState, id: u64, phase: &'static str, consent: bool
     };
     active.phase = phase;
     active.awaiting_consent = consent;
+    #[cfg(windows)]
+    if consent { active.disclosure_seen = true; }
     true
 }
 
@@ -364,11 +390,13 @@ fn valid_request(r: &TaskRequest) -> Result<(), String> {
 
 fn client_args(r: &TaskRequest, brain: &str) -> Vec<String> {
     let mut args = vec![
-        "client".into(), "--brain".into(), brain.into(),
+        "--brain".into(), brain.into(),
         "--mode".into(), r.mode.clone(),
         "--max-width".into(), r.max_width.unwrap_or(1280).to_string(),
         "--text".into(), r.text.clone(),
     ];
+    #[cfg(not(windows))]
+    args.insert(0, "client".into());
     if r.seconds == Some(0) {
         args.push("--no-time-limit".into());
     } else {
@@ -380,6 +408,7 @@ fn client_args(r: &TaskRequest, brain: &str) -> Vec<String> {
     args
 }
 
+#[cfg(not(windows))]
 fn process_env() -> Vec<(String, String)> {
     const NAMES: &[&str] = &[
         "HOME", "USER", "LOGNAME", "PATH", "SHELL", "TMPDIR", "CODEX_HOME",
@@ -391,6 +420,12 @@ fn process_env() -> Vec<(String, String)> {
     NAMES.iter().filter_map(|name| std::env::var(name).ok().map(|v| ((*name).into(), v)))
         .chain([("APPIMAGE_EXTRACT_AND_RUN".into(), "1".into()), ("TERM".into(), "dumb".into())])
         .collect()
+}
+
+#[cfg(windows)]
+fn process_env() -> Vec<(String, String)> {
+    const NAMES: &[&str] = &["USERPROFILE", "USERNAME", "USERDOMAIN", "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "LANG", "SSL_CERT_FILE", "SSL_CERT_DIR"];
+    NAMES.iter().filter_map(|name| std::env::var(name).ok().map(|v| ((*name).into(), v))).collect()
 }
 
 fn owned_brain_env(r: &TaskRequest, provider_env: Vec<(String, String)>, token: String) -> Vec<(String, String)> {
@@ -415,7 +450,7 @@ impl OwnedCompanion{fn provider_env(&self)->Vec<(String,String)>{match self{Self
 
 fn bridge_candidate(app:&AppHandle, settings:&crate::providers::ProviderSettings)->Result<(PathBuf,PathBuf,crate::providers::opencode_inventory::BridgeSnapshot),String>{
     let root=app.path().resolve("resources/opencode-companion",tauri::path::BaseDirectory::Resource).map_err(|_|"Cannot locate the OpenCode companion.")?;
-    if !opencode_bridge::packaged_available(&root){return Err("OpenCode saved-key reuse is not verified for this build.".into());}
+    if !opencode_bridge::saved_key_packaging_declared()||!opencode_bridge::packaged_available(&root){return Err("OpenCode saved-key reuse is not verified for this build.".into());}
     let snapshot=crate::providers::opencode_inventory::bridge_selection(settings)?;
     let home=app.path().home_dir().map_err(|_|"Could not locate OpenCode data.")?;
     let data=std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).filter(|p|p.is_absolute()).unwrap_or_else(||home.join(".local/share"));
@@ -438,7 +473,7 @@ pub struct BridgeStatus { available: bool, packaged:bool, message: String }
 pub fn opencode_bridge_status(app:AppHandle)->BridgeStatus{
     match crate::providers::provider_settings(app.clone()).and_then(|settings|bridge_candidate(&app,&settings)){
         Ok(_)=>BridgeStatus{available:true,packaged:true,message:"Saved API key availability is checked after approval.".into()},
-        Err(message)=>BridgeStatus{available:false,packaged:opencode_bridge::packaging_declared(),message},
+        Err(message)=>BridgeStatus{available:false,packaged:opencode_bridge::saved_key_packaging_declared(),message},
     }
 }
 
@@ -489,7 +524,7 @@ pub async fn start_task(app: AppHandle, state: State<'_, RunnerState>, request: 
     guard.next = guard.next.checked_add(1).ok_or("Session counter exhausted; restart Freefall.")?;
     let id = guard.next;
     guard.last_diagnostic = None;
-    guard.active = Some(Active { id, phase: "starting", stop: false, awaiting_consent: false, remote_challenge:bridge.as_ref().map(BackendPlan::challenge), remote_consent:RemoteConsent::default(), writer: None, brain_port: None, brain_connection: "starting" });
+    guard.active = Some(Active { id, phase: "starting", stop: false, awaiting_consent: false, #[cfg(windows)] disclosure_seen: false, remote_challenge:bridge.as_ref().map(BackendPlan::challenge), remote_consent:RemoteConsent::default(), writer: None, brain_port: None, brain_connection: "starting" });
     drop(guard);
     let shared = state.inner().clone();
     emit_state(&app, id, "starting", Some(if bridge.is_some(){"Preparing the OpenCode recipient disclosure."}else{"Starting the bundled local engine."}.into()), None);
@@ -519,7 +554,8 @@ pub fn answer_consent(state: State<'_, RunnerState>, run_id: u64, accepted: bool
     active.awaiting_consent = false;
     active.phase = "starting";
     let mut input = writer.lock().unwrap_or_else(|e| e.into_inner());
-    input.write_all(if accepted { b"y\n" } else { b"n\n" })
+    let response: &[u8] = if cfg!(windows) { if accepted { b"y\r" } else { b"n\r" } } else if accepted { b"y\n" } else { b"n\n" };
+    input.write_all(response)
         .and_then(|_| input.flush())
         .map_err(|_| "Could not send the consent response.".into())
 }
@@ -569,10 +605,19 @@ fn local_address() -> Result<SocketAddrV4, String> {
         .ok_or_else(|| "Could not reserve a local brain address.".into())
 }
 
+#[cfg(not(windows))]
 fn owner_token() -> Result<String, String> {
     let mut bytes = [0u8; 32];
     File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut bytes))
         .map_err(|_| "Could not create a private brain handshake.")?;
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+#[cfg(windows)]
+fn owner_token() -> Result<String, String> {
+    use rand::RngCore;
+    let mut bytes = [0u8; 32];
+    rand::rngs::OsRng.try_fill_bytes(&mut bytes).map_err(|_| "Could not create a private brain handshake.")?;
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
@@ -590,14 +635,17 @@ fn fresh_config(app: &AppHandle, id: u64, service_limit: Option<u32>) -> Result<
     let dir = app.path().app_cache_dir().map_err(|_| "Cannot locate desktop cache.")?;
     fs::create_dir_all(&dir).map_err(|_| "Cannot create desktop cache.")?;
     let path = dir.join(format!("session-{}-{id}.toml", std::process::id()));
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
+    #[cfg(not(windows))]
+    let mut options = { let mut o = OpenOptions::new(); o.write(true).create_new(true); o };
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
+    #[cfg(not(windows))]
     let mut file = options.open(&path).map_err(|_| "Could not create a private session config.")?;
+    #[cfg(windows)]
+    let mut file = crate::windows_platform::create_private(&path).map_err(|_| "Could not create a private Windows session config.")?;
     file.write_all(config.as_bytes())
         .map_err(|_| "Could not write private session config.")?;
     Ok(path)
@@ -610,7 +658,7 @@ impl Drop for ConfigGuard {
     }
 }
 
-struct Brain(Child);
+struct Brain(Child, #[cfg(windows)] crate::windows_platform::Job);
 impl Drop for Brain {
     fn drop(&mut self) {
         drop(self.0.stdin.take());
@@ -631,8 +679,21 @@ impl Drop for Brain {
 }
 
 fn start_brain(path: &Path, addr: SocketAddrV4, config: &Path, env: &[(String, String)]) -> Result<Brain, String> {
+    #[cfg(not(windows))]
     let mut cmd = Command::new(path);
-    cmd.arg("brain").arg("--port").arg(addr.port().to_string())
+    #[cfg(windows)]
+    let mut cmd = {
+        use std::os::windows::process::CommandExt;
+        let python = path.join(crate::windows_core::PYTHON);
+        let mut command = Command::new(&python);
+        command.current_dir(python.parent().ok_or("Invalid brain runtime path.")?)
+            .args(["-I", "-B", "-m", "freefall.cli", "serve", "--host", "127.0.0.1"])
+            .creation_flags(0x08000000);
+        command
+    };
+    #[cfg(not(windows))]
+    cmd.arg("brain");
+    cmd.arg("--port").arg(addr.port().to_string())
         .arg("--only-named-hosted").arg("--config").arg(config)
         .env_clear().envs(env.iter().map(|(k, v)| (k, v)))
         .env("FREEFALL_EXIT_WITH_APP", "1")
@@ -642,8 +703,23 @@ fn start_brain(path: &Path, addr: SocketAddrV4, config: &Path, env: &[(String, S
         use std::os::unix::process::CommandExt;
         cmd.process_group(0);
     }
-    let child = cmd.spawn().map_err(|_| "Could not launch the local Freefall brain. Check AppImage permissions and PipeWire.")?;
-    Ok(Brain(child))
+    #[cfg(not(windows))]
+    {
+        let child = cmd.spawn().map_err(|_| "Could not launch the local Freefall brain. Check AppImage permissions and PipeWire.")?;
+        Ok(Brain(child))
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        let job = crate::windows_platform::Job::new().map_err(|_| "Could not create an owned Windows brain job.")?;
+        let mut child = cmd.spawn().map_err(|_| "Could not launch the bundled Windows brain.")?;
+        if job.assign(child.as_raw_handle()).is_err() {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("Windows refused the owned brain job.".into());
+        }
+        Ok(Brain(child, job))
+    }
 }
 
 #[cfg(unix)]
@@ -667,10 +743,14 @@ struct Transcript {
     owner_verified: bool,
     gate_complete: bool,
     prompt_seen: bool,
+    #[cfg(windows)]
+    vt: crate::windows_terminal::VtFilter,
 }
 
 #[derive(Debug, PartialEq)]
 enum TranscriptEvent {
+    #[cfg(windows)]
+    StartupCursorReport,
     Line(String),
     Consent(String),
     GateReady,
@@ -690,6 +770,14 @@ fn safe_text(bytes: &[u8], credential: Option<&str>) -> String {
 impl Transcript {
     fn push(&mut self, bytes: &[u8], key: Option<&str>) -> Vec<TranscriptEvent> {
         let mut events = Vec::new();
+        #[cfg(windows)]
+        let filtered = self.vt.clean(bytes);
+        #[cfg(windows)]
+        if self.vt.take_startup_cursor_report() && !self.owner_verified && !self.gate_complete && !self.prompt_seen {
+            events.push(TranscriptEvent::StartupCursorReport);
+        }
+        #[cfg(windows)]
+        let bytes = filtered.as_slice();
         for &b in bytes {
             if self.discarding {
                 if b == b'\n' {
@@ -749,6 +837,21 @@ fn read_client(
         }
         for event in parser.push(&buf[..n], key.as_deref()) {
             match event {
+                #[cfg(windows)]
+                TranscriptEvent::StartupCursorReport => {
+                    let result = {
+                        let guard = state.0.lock().unwrap_or_else(|e| e.into_inner());
+                        guard.active.as_ref().filter(|a| a.id == id && !a.stop && a.phase == "starting" && !a.disclosure_seen && !a.awaiting_consent)
+                            .and_then(|a| a.writer.as_ref())
+                            .map(|writer| {
+                                let mut input = writer.lock().unwrap_or_else(|e| e.into_inner());
+                                crate::windows_terminal::reply_startup_cursor(&mut **input)
+                            })
+                    };
+                    if result.is_some_and(|r| r.is_err()) {
+                        note_diagnostic(&app, &state, id, Diagnostic { code: "terminal-initialization", message: "The Windows terminal could not finish initialization." });
+                    }
+                }
                 TranscriptEvent::Line(line) => {
                     if line.starts_with("error:") || line.starts_with("log:") || line.starts_with("capture:") {
                         if let Some(d) = classify_failure(&line) { note_diagnostic(&app, &state, id, d); }
@@ -781,6 +884,8 @@ fn run(
 ) -> Result<u32, String> {
     verify_engine(path)?;
     if stopped(state, id) { return Ok(130); }
+    #[cfg(windows)]
+    crate::windows_platform::ensure_parent_job()?;
     let service_limit=match bridge.as_ref(){Some(BackendPlan::Service(plan))=>Some(plan.profile.max_output_tokens),_=>None};
     let mut companion=if let Some(plan)=bridge{
         let Some(permit)=await_remote_consent(app,state,id,plan.challenge(),plan.disclosure())? else{return Ok(130)};
@@ -815,7 +920,8 @@ fn run(
         let a = app.clone(); let s = state.clone();
         thread::spawn(move || drain_brain(reader, a, s, id));
     }
-    let ready_by = Instant::now() + Duration::from_secs(45);
+    let startup_seconds = if cfg!(windows) { 60 } else { 45 };
+    let ready_by = Instant::now() + Duration::from_secs(startup_seconds);
     loop {
         if stopped(state, id) { return Ok(130); }
         if companion.as_mut().is_some_and(|c|c.exited()){return Err("The OpenCode companion exited before Freefall started.".into());}
@@ -826,20 +932,35 @@ fn run(
         }
         if TcpStream::connect_timeout(&addr.into(), Duration::from_millis(150)).is_ok() { break; }
         if Instant::now() >= ready_by {
-            return Err("The local brain did not start within 45 seconds.".into());
+            return Err(format!("The local brain did not start within {startup_seconds} seconds."));
         }
         thread::sleep(Duration::from_millis(100));
     }
     update_connection(state, id, None, "reachable");
-    let pair = native_pty_system().openpty(PtySize { rows: 28, cols: 160, pixel_width: 0, pixel_height: 0 })
+    let pair = native_pty_system().openpty(PtySize { rows: 28, cols: if cfg!(windows) { 8192 } else { 160 }, pixel_width: 0, pixel_height: 0 })
         .map_err(|_| "Could not create the GUI's private Freefall session.")?;
     let reader = pair.master.try_clone_reader().map_err(|_| "Cannot read Freefall session output.")?;
     let writer = Arc::new(Mutex::new(pair.master.take_writer().map_err(|_| "Cannot open Freefall session input.")?));
+    #[cfg(not(windows))]
     let mut command = CommandBuilder::new(path);
+    #[cfg(windows)]
+    let mut command = {
+        let client = path.join(crate::windows_core::CLIENT);
+        let mut command = CommandBuilder::new(&client);
+        command.cwd(client.parent().ok_or("Invalid Windows client path.")?);
+        command
+    };
     command.env_clear();
     for (k, v) in client_env { command.env(k, v); }
     command.args(client_args(&request, &brain_url));
+    #[cfg(windows)]
+    let client_job = crate::windows_platform::Job::new().map_err(|_| "Could not create an owned Windows client job.")?;
     let mut child = pair.slave.spawn_command(command).map_err(|_| "Could not start the bundled Freefall client.")?;
+    #[cfg(windows)]
+    if !child.as_raw_handle().is_some_and(|handle| client_job.assign(handle).is_ok()) {
+        let _ = child.kill(); let _ = child.wait();
+        return Err("Windows refused the owned client job.".into());
+    }
     drop(pair.slave);
     {
         let mut guard = state.0.lock().unwrap_or_else(|e| e.into_inner());
@@ -861,6 +982,8 @@ fn run(
     });
     let mut stopping_at = None;
     let mut brain_failed = false;
+    #[cfg(windows)]
+    let client_started = Instant::now();
     let status = loop {
         if let Some(status) = child.try_wait().map_err(|_| "Could not check Freefall client status.")? {
             break status;
@@ -880,6 +1003,16 @@ fn run(
             brain_failed=true;
             note_diagnostic(app,state,id,Diagnostic{code:"opencode-companion-exit",message:"The OpenCode companion exited. Freefall is ending this session."});
             let mut input=writer.lock().unwrap_or_else(|e|e.into_inner());let _=input.write_all(&[3]).and_then(|_|input.flush());
+        }
+        #[cfg(windows)]
+        if !brain_failed && !stopped(state, id) && client_started.elapsed() > Duration::from_secs(30) {
+            let waiting = state.0.lock().unwrap_or_else(|e| e.into_inner()).active.as_ref().is_some_and(|a| a.id == id && a.phase == "starting" && !a.disclosure_seen);
+            if waiting {
+                brain_failed = true;
+                note_diagnostic(app, state, id, Diagnostic { code: "consent-unavailable", message: "The Windows terminal did not expose a verifiable Freefall disclosure. The session was stopped." });
+                let mut input = writer.lock().unwrap_or_else(|e| e.into_inner());
+                let _ = input.write_all(&[3]).and_then(|_| input.flush());
+            }
         }
         if stopped(state, id) || brain_failed {
             if let Some(c)=companion.as_mut(){let _=c.stop();}
@@ -927,6 +1060,7 @@ mod tests {
         TaskRequest { text: "--yes; bad".into(), mode: mode.into(), private_target: None, seconds: None, max_width: None, api_key: None, use_open_code_key:false,open_code_service_selection_id:None }
     }
     #[test]
+    #[cfg(not(windows))]
     fn bundled_engine_passes_integrity_without_launch() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(ENGINE);
         assert!(verify_engine(&path).is_ok());
@@ -991,6 +1125,22 @@ mod tests {
         assert_eq!(rest, vec![TranscriptEvent::Consent(prompt.clone())]);
         assert!(parser.push(b"y\r\nconsent: accepted for Anthropic\r\n", None).contains(&TranscriptEvent::GateReady));
         assert!(parser.push(prompt.as_bytes(), None).is_empty());
+    }
+    #[cfg(windows)]
+    #[test]
+    fn startup_cursor_query_neither_verifies_nor_consents() {
+        let mut parser = Transcript::default();
+        assert!(parser.push(b"\x1b[", None).is_empty());
+        assert_eq!(parser.push(b"6n", None), vec![TranscriptEvent::StartupCursorReport]);
+        assert!(!parser.owner_verified && !parser.gate_complete && !parser.prompt_seen);
+        assert!(parser.push(b"\x1b[6n", None).is_empty());
+        let prompt = format!("{CONSENT_START}Anthropic, while this run lasts. {CONSENT_END}");
+        assert!(!parser.push(prompt.as_bytes(), None).iter().any(|e| matches!(e, TranscriptEvent::Consent(_))));
+        parser.push(b"\nbrain verified: it is the brain this launch started\r\n", None);
+        assert!(parser.owner_verified);
+        assert_eq!(parser.push(prompt.as_bytes(), None), vec![TranscriptEvent::Consent(prompt)]);
+        assert!(!parser.gate_complete);
+        assert!(parser.push(b"\x1b[6n", None).is_empty());
     }
     #[test]
     fn diagnostics_are_static_and_hide_sensitive_details() {

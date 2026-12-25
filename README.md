@@ -6,15 +6,15 @@
   <img src="desktop/screenshots/assistant.png" width="960" alt="Freefall Desktop in the default Ice blue theme">
 </div>
 
-Freefall Desktop adds a native graphical shell to the original Freefall engine. Configure providers, manage tasks, and control sessions without typing commands. The upstream engine is built from pinned v0.3.1 with a task timer-only patch; its consent gate and action policies remain unchanged.
+Freefall Desktop adds a native graphical shell to the original Freefall engine. Configure providers, manage tasks, and control sessions without typing commands. The upstream engine is built from pinned v0.3.1 with a task timer patch and display-only client telemetry; its consent gate and action policies remain unchanged.
 
 ## Download
 
 | Platform | Status |
 | --- | --- |
-| Linux x86-64 | Desktop 0.5.7: Arch/CachyOS package and AppImage (see the unified release for the latest verified revision) |
-| Windows x64 | 0.5.7 port in verification; [original upstream Windows installer](https://github.com/walidboulanouar/freefall/releases/tag/v0.3.1) is separate |
-| macOS Apple Silicon | 0.5.7 port in verification; [original upstream macOS installer](https://github.com/walidboulanouar/freefall/releases/tag/v0.3.1) is separate |
+| Linux x86-64 | Desktop 0.5.8 source; Arch/CachyOS package and AppImage are pending release verification |
+| Windows x64 | 0.5.8 port in verification; [original upstream Windows installer](https://github.com/walidboulanouar/freefall/releases/tag/v0.3.1) is separate |
+| macOS Apple Silicon | 0.5.8 port in verification; [original upstream macOS installer](https://github.com/walidboulanouar/freefall/releases/tag/v0.3.1) is separate |
 
 The installed app appears as Freefall Desktop. Startup failures produce a private diagnostic report, and compatible Wayland rendering is tried once if an early graphics error is detected. The Linux AppImage needs glibc 2.39 or newer, a graphical session, WebKitGTK 4.1, GTK 3, PipeWire and FUSE support. The launcher offers installation of missing runtime packages on supported distributions, using normal package-manager authorization and signature verification. Make it executable in your file manager and open it. On Arch/CachyOS, the package declares the system dependencies; open it in your graphical package manager if available.
 
@@ -35,10 +35,10 @@ The installed app appears as Freefall Desktop. Startup failures produce a privat
 ## Project structure
 
 - `desktop/` — desktop shell, tests, provider and runner documentation.
-- The other directories retain the upstream Freefall source. The Linux desktop release builds a timer-only derivative of pinned v0.3.1, recording the upstream commit, patch SHA-256, and built core SHA-256.
+- The other directories retain the upstream Freefall source. The Linux desktop release builds the pinned v0.3.1 derivative with timer and display-only client observer patches, recording the upstream commit, patch SHA-256, and built core SHA-256.
 - [Build from source](desktop/README.md) · [Windows portability](desktop/WINDOWS.md) · [macOS portability](desktop/MACOS.md)
 
-The Linux release pipeline runs native, packaging and Chromium interface tests. Native desktop operation with real model accounts has not been tested. No model or screen capture starts simply by opening the shell.
+The Linux release pipeline runs native, packaging and Chromium interface tests. See the release-specific verification evidence for the scope of any desktop, capture or model tests; source changes alone do not establish native operation. No model or screen capture starts simply by opening the shell.
 
 ## License
 

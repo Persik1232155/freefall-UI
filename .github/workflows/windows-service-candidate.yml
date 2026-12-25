@@ -1,0 +1,369 @@
+name: Freefall Desktop Windows consolidated verification (no release)
+
+on:
+  push:
+    branches:
+      - windows-058-final-verify
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: windows-058-final-verify-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    if: github.repository == 'Persik1232155/freefall-UI' && github.ref == 'refs/heads/windows-058-final-verify'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Extract and validate upstream MSI without installation
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends msitools
+          curl --fail --location --proto '=https' --tlsv1.2 --retry 2 -o "$RUNNER_TEMP/Freefall-windows-x64.msi" 'https://github.com/walidboulanouar/freefall/releases/download/v0.3.1/Freefall-windows-x64.msi'
+          python3 desktop/scripts/prepare-windows-core.py "$RUNNER_TEMP/Freefall-windows-x64.msi" desktop/src-tauri/resources/core/windows
+          tar -cf "$RUNNER_TEMP/windows-core.tar" -C desktop/src-tauri/resources/core windows
+          sha256sum "$RUNNER_TEMP/windows-core.tar"
+      - name: Transfer validated runtime
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: windows-core
+          path: ${{ runner.temp }}/windows-core.tar
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  windows:
+    needs: prepare
+    runs-on: windows-2025
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: windows-core
+          path: ${{ runner.temp }}/freefall-core
+      - name: Stage verified runtime on Windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force desktop/src-tauri/resources/core | Out-Null
+          tar -xf "$env:RUNNER_TEMP/freefall-core/windows-core.tar" -C desktop/src-tauri/resources/core
+          if ($LASTEXITCODE -ne 0) { throw 'Windows runtime unpack failed' }
+          node desktop/build-locales.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Localization validation failed' }
+          git diff --exit-code -- desktop/ui/locales
+          if ($LASTEXITCODE -ne 0) { throw 'Locale scripts are stale' }
+          python desktop/scripts/generate-windows-icon.py
+          if ($LASTEXITCODE -ne 0) { throw 'Windows icon generation failed' }
+          rustup toolchain install 1.101.0 --profile minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Rust setup failed' }
+          rustup override set 1.101.0
+      - name: Rebuild official upstream client and brain with exact timer and observer patches
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:RUSTUP_TOOLCHAIN = '1.101.0'
+          $source = Join-Path $env:RUNNER_TEMP 'core-src'
+          $patch = Join-Path $env:RUNNER_TEMP 'upstream-no-time-limit.patch'
+          python -c "import pathlib,subprocess,sys; pathlib.Path(sys.argv[1]).write_bytes(subprocess.check_output(['git','show','HEAD:desktop/core-patches/upstream-no-time-limit.patch']))" "$patch"
+          if ($LASTEXITCODE -ne 0) { throw 'Read reviewed timer patch failed' }
+          if ((Get-FileHash $patch -Algorithm SHA256).Hash.ToLowerInvariant() -ne '78e954c5a5ab084f900990597c459eeaf43274da5607acd8d3d4ad1dabe197d6') { throw 'Timer patch SHA mismatch' }
+          git -c advice.detachedHead=false -c core.autocrlf=false clone --depth=1 --branch v0.3.1 https://github.com/walidboulanouar/freefall.git "$source"
+          if ($LASTEXITCODE -ne 0) { throw 'Upstream checkout failed' }
+          if ((git -C "$source" rev-parse HEAD).Trim() -ne '88520b21c6afdb85ad616d3486ca6cf988a40eeb') { throw 'Upstream commit mismatch' }
+          git -C "$source" apply --check "$patch"
+          if ($LASTEXITCODE -ne 0) { throw 'Timer patch check failed' }
+          git -C "$source" apply "$patch"
+          if ($LASTEXITCODE -ne 0) { throw 'Timer patch failed' }
+          $observer = Join-Path $env:RUNNER_TEMP 'upstream-ghost-observer.patch'
+          python -c "import hashlib,pathlib,subprocess,sys; path='desktop/core-patches/upstream-ghost-client.patch'; content=subprocess.check_output(['git','show','HEAD:'+path]); assert hashlib.sha256(content).hexdigest()=='2603c509aa9976cc85dbe51ad4b0a7d631ebd11d6ac6a43132012ba0bb05f597'; pathlib.Path(sys.argv[1]).write_bytes(content); print('Reviewed observer source:',path)" "$observer"
+          if ($LASTEXITCODE -ne 0) { throw 'Read reviewed observer patch failed' }
+          if ((Get-FileHash $observer -Algorithm SHA256).Hash.ToLowerInvariant() -ne '2603c509aa9976cc85dbe51ad4b0a7d631ebd11d6ac6a43132012ba0bb05f597') { throw 'Observer patch SHA mismatch' }
+          git -C "$source" apply --check "$observer"
+          if ($LASTEXITCODE -ne 0) { throw 'Observer patch check failed' }
+          git -C "$source" apply "$observer"
+          if ($LASTEXITCODE -ne 0) { throw 'Observer patch failed' }
+          git -C "$source" diff --exit-code -- clients/Cargo.lock
+          if ($LASTEXITCODE -ne 0) { throw 'Unexpected upstream Cargo.lock change' }
+          python -c "import subprocess,sys; root,*patches=sys.argv[1:]; allowed={line.split(chr(9),2)[2] for p in patches for line in subprocess.check_output(['git','-C',root,'apply','--numstat',p],text=True).splitlines()}; changed=set(subprocess.check_output(['git','-C',root,'diff','--name-only','HEAD'],text=True).splitlines())|set(subprocess.check_output(['git','-C',root,'ls-files','--others','--exclude-standard'],text=True).splitlines()); assert changed==allowed and changed; print('Exact reviewed changed paths:',sorted(changed))" "$source" "$patch" "$observer"
+          if ($LASTEXITCODE -ne 0) { throw 'Upstream reviewed patch path verification failed' }
+          git -C "$source" diff --check
+          if ($LASTEXITCODE -ne 0) { throw 'Reviewed patch diff failed' }
+          cargo test --manifest-path "$source/clients/Cargo.toml" --locked -p freefall-client-core --lib
+          if ($LASTEXITCODE -ne 0) { throw 'Core runner tests failed' }
+          $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $HOME '.cargo' }
+          $oldFlags = $env:RUSTFLAGS
+          $env:RUSTFLAGS = "-C target-feature=+crt-static --remap-path-prefix=$source=freefall --remap-path-prefix=$cargoHome=cargo"
+          cargo build --locked --release --manifest-path "$source/clients/Cargo.toml" -p freefall-windows --bin freefall-windows
+          if ($LASTEXITCODE -ne 0) { throw 'Patched Windows client build failed' }
+          $env:RUSTFLAGS = $oldFlags
+          $client = Join-Path $source 'clients/target/release/freefall-windows.exe'
+          python -I "$source/scripts/ci/check_msi.py" imports "$client"
+          if ($LASTEXITCODE -ne 0) { throw 'Windows client DLL dependency check failed' }
+          python desktop/scripts/finish-windows-core.py "$source" desktop/src-tauri/resources/core/windows "$client" "$patch" "$observer"
+          if ($LASTEXITCODE -ne 0) { throw 'Patched Windows runtime verification failed' }
+          $testDeps = Join-Path $env:RUNNER_TEMP 'core-test-deps'
+          python -m pip install --disable-pip-version-check --no-cache-dir --no-compile --only-binary=:all: --target "$testDeps" pytest==9.2.0 iniconfig==2.3.1 packaging==26.4 pluggy==1.7.0 pygments==2.21.0
+          if ($LASTEXITCODE -ne 0) { throw 'Offline test dependencies could not be staged' }
+          $py = (Resolve-Path 'desktop/src-tauri/resources/core/windows/runtime/brain/python/python.exe').Path
+          $env:PYTEST_DISABLE_PLUGIN_AUTOLOAD = '1'
+          & $py -I -B -c "import sys, importlib, pathlib; sys.path.insert(0,sys.argv[1]); bundled=pathlib.Path(sys.executable).parent/'Lib'/'site-packages'/'freefall'; modules=[importlib.import_module(n) for n in ('freefall.config','freefall.server.session','freefall.brain.loop','freefall.cli')]; assert all(pathlib.Path(m.__file__).resolve().is_relative_to(bundled.resolve()) for m in modules); assert all(not pathlib.Path(m.__file__).with_suffix('.pyc').exists() and not list(pathlib.Path(m.__file__).parent.joinpath('__pycache__').glob(pathlib.Path(m.__file__).stem+'.*.pyc')) for m in modules); import pytest; raise SystemExit(pytest.main(['-q', '-p', 'no:cacheprovider', sys.argv[2]+'/tests/test_session_timeout.py', sys.argv[2]+'/tests/test_config_validation.py', sys.argv[2]+'/tests/test_takeover_recovery.py', sys.argv[2]+'/tests/test_gate_always_ask.py::test_a_no_is_a_no_with_confirmations_off', sys.argv[2]+'/tests/test_gate_always_ask.py::test_server_asks_with_confirmations_off', sys.argv[2]+'/tests/test_safety_decider_fallback.py']))" "$testDeps" "$source"
+          if ($LASTEXITCODE -ne 0) { throw 'Offline brain timer and cancellation tests failed' }
+      - name: Prepare hash-pinned Windows OpenCode resource
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $manifest = "$env:RUNNER_TEMP/opencode-companion.manifest"
+          python desktop/scripts/prepare-opencode-companion-windows.py $manifest
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $resource = (Resolve-Path 'desktop/src-tauri/resources/opencode-companion').Path
+          python desktop/scripts/verify-opencode-companion-windows.py $resource $manifest
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:FREEFALL_SERVICE_COMPANION_TEST_PATH = "$resource/service-companion.mjs"
+          & "$resource/runtime/node.exe" desktop/opencode-companion-source/service-companion-test.mjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "FREEFALL_OPENCODE_MANIFEST=$manifest" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Compile native process containment and ACL fixtures
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          rustup toolchain install 1.101.0 --profile minimal --no-self-update
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:CARGO_TARGET_DIR = "$env:RUNNER_TEMP/windows-service-target"
+          rustup run 1.101.0 cargo metadata --locked --format-version 1 --manifest-path desktop/windows-service-probe/Cargo.toml | Out-Null
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -c "import tomllib; a=tomllib.load(open('desktop/src-tauri/Cargo.lock','rb')); b=tomllib.load(open('desktop/windows-service-probe/Cargo.lock','rb')); pins={(p['name'],p['version'],p.get('checksum')) for p in a['package'] if p.get('source')}; actual={(p['name'],p['version'],p.get('checksum')) for p in b['package'] if p.get('source')}; assert actual and actual <= pins, actual-pins; print('Probe registry dependency identities match shared lock')"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -c "import tomllib,subprocess; a=tomllib.loads(subprocess.check_output(['git','show','HEAD:desktop/windows-service-probe/Cargo.lock']).decode()); b=tomllib.load(open('desktop/windows-service-probe/Cargo.lock','rb')); identities=lambda x:{(p['name'],p['version'],p.get('checksum')) for p in x['package']}; assert identities(b)<=identities(a),identities(b)-identities(a); print('Exact fixture registry versions and digests retained; Cargo pruned unreachable WASM packages only')"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          rustup run 1.101.0 cargo test --locked --manifest-path desktop/windows-service-probe/Cargo.toml
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          rustup run 1.101.0 cargo build --locked --manifest-path desktop/windows-service-probe/Cargo.toml
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Verify official Node and OpenCode CLI archives
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $work = "$env:RUNNER_TEMP/windows-service-fixture"
+          New-Item -ItemType Directory -Force $work | Out-Null
+          curl.exe --fail --location --proto '=https' --tlsv1.2 --retry 2 -o "$work/node.zip" https://nodejs.org/dist/v24.24.0/node-v24.24.0-win-x64.zip
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ((Get-FileHash "$work/node.zip" -Algorithm SHA256).Hash.ToLowerInvariant() -ne '97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc') { throw 'Node archive hash mismatch' }
+          Expand-Archive -LiteralPath "$work/node.zip" -DestinationPath $work
+          $node = (Resolve-Path 'desktop/src-tauri/resources/opencode-companion/runtime/node.exe').Path
+          if ((& $node --version) -ne 'v24.24.0') { throw 'Wrong Node version' }
+          curl.exe --fail --location --proto '=https' --tlsv1.2 --retry 2 -o "$work/cli245.tgz" https://registry.npmjs.org/@opencode/cli-windows-x64/-/cli-windows-x64-2.4.5.tgz
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          curl.exe --fail --location --proto '=https' --tlsv1.2 --retry 2 -o "$work/cli267.tgz" https://registry.npmjs.org/@opencode/cli-windows-x64/-/cli-windows-x64-2.6.7.tgz
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -c "import sys,hashlib,base64; from pathlib import Path; w=Path(sys.argv[1]); pins={'cli245.tgz':'2VexgYpRpziCmTIV984Cl7i5oQWwdtnRnLzP1FwkbUcR9wiGHGmgCoa5KATgzxCHlHZA5ZnIdlouyNW+g1a5hg==','cli267.tgz':'GcyU7j+4Q8SWX3unm+/15bhkp2e82zMCCzvdGmG5zKze8OoqFB4UDuElAtQDwLVEPezRTOd1kTsw5kGzkyQsFg=='}; assert all(base64.b64encode(hashlib.file_digest((w/n).open('rb'),'sha512').digest()).decode()==h for n,h in pins.items()); print('Both official CLI archive SHA512 values verified')" $work
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          curl.exe --fail --location --proto '=https' --tlsv1.2 --retry 2 -o "$work/cli230.tgz" https://registry.npmjs.org/@opencode/cli-windows-x64/-/cli-windows-x64-2.3.0.tgz
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ((Get-FileHash "$work/cli230.tgz" -Algorithm SHA256).Hash.ToLowerInvariant() -ne '65e61f579ad62fa5e03579619a0b90b6cfc43504b7c5f20e8b9684bfdf98a978') { throw 'Official 2.3.0 archive identity mismatch' }
+          foreach ($version in @('230','245','267')) {
+            New-Item -ItemType Directory -Force "$work/cli$version" | Out-Null
+            tar -xzf "$work/cli$version.tgz" -C "$work/cli$version" package/bin/opencode.exe package/package.json
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            if (!(Test-Path "$work/cli$version/package/bin/opencode.exe" -PathType Leaf)) { throw 'Official CLI executable missing' }
+          }
+          if ((Get-FileHash "$work/cli230/package/bin/opencode.exe" -Algorithm SHA256).Hash.ToLowerInvariant() -ne '38153a142354634c82b5cfe6c00b19df15a71e6cf8c17ef5f5c1a4cc684a6917') { throw 'Official 2.3.0 PE identity mismatch' }
+          if ((Get-FileHash "$work/cli267/package/bin/opencode.exe" -Algorithm SHA256).Hash.ToLowerInvariant() -ne '0cdf1fac4df2697fee155a193063796b4c5fa95ab52afa68599c948c88f3482e') { throw 'Official 2.6.7 PE identity mismatch' }
+      - name: Real isolated OpenCode 2.6.7 service and cleanup
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $work = "$env:RUNNER_TEMP/windows-service-fixture"
+          $env:FREEFALL_WIN_PROBE = "$env:RUNNER_TEMP/windows-service-target/debug/freefall-windows-service-probe.exe"
+          $env:FREEFALL_OPENCODE_245 = "$work/cli245/package/bin/opencode.exe"
+          $env:FREEFALL_OPENCODE_267 = (Resolve-Path 'desktop/src-tauri/resources/opencode-companion/runtime/opencode.exe').Path
+          $env:FREEFALL_SERVICE_COMPANION = (Resolve-Path 'desktop/src-tauri/resources/opencode-companion/service-companion.mjs').Path
+          $env:FREEFALL_CI_LOOPBACK_GUARD = '1'
+          $node = (Resolve-Path 'desktop/src-tauri/resources/opencode-companion/runtime/node.exe').Path
+          & $node desktop/windows-service-probe/fixture.mjs google-vertex
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $node desktop/windows-service-probe/fixture.mjs custom-gateway
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Actual Windows legacy selected connection in private owned 2.6.7 profile
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $work = "$env:RUNNER_TEMP/windows-service-fixture"
+          $env:FREEFALL_WIN_PROBE = "$env:RUNNER_TEMP/windows-service-target/debug/freefall-windows-service-probe.exe"
+          $env:FREEFALL_OPENCODE_230 = "$work/cli230/package/bin/opencode.exe"
+          $env:FREEFALL_OPENCODE_267 = (Resolve-Path 'desktop/src-tauri/resources/opencode-companion/runtime/opencode.exe').Path
+          $env:FREEFALL_PORTABLE_HELPER = (Resolve-Path 'desktop/src-tauri/resources/opencode-companion/portable-profile.mjs').Path
+          $env:FREEFALL_CI_LOOPBACK_GUARD = '1'
+          $node = (Resolve-Path 'desktop/src-tauri/resources/opencode-companion/runtime/node.exe').Path
+          foreach ($mode in @('saved','inline','env')) {
+            & $node desktop/windows-service-probe/portable-fixture.mjs $mode
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+      - name: Native Windows tests (offline fixtures)
+        shell: pwsh
+        working-directory: desktop/src-tauri
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cargo test --release --locked --features tauri/custom-protocol
+          if ($LASTEXITCODE -ne 0) { throw 'Native Windows tests failed' }
+          cargo build --release --locked --features tauri/custom-protocol
+          if ($LASTEXITCODE -ne 0) { throw 'Windows build failed' }
+      - name: Package actual Tauri app
+        shell: pwsh
+        working-directory: desktop
+        run: |
+          $ErrorActionPreference = 'Stop'
+          npm install --prefix "$env:RUNNER_TEMP/freefall-tauri" --ignore-scripts --no-audit --no-fund --save-exact @tauri-apps/cli@2.13.1
+          if ($LASTEXITCODE -ne 0) { throw 'Tauri CLI install failed' }
+          & "$env:RUNNER_TEMP/freefall-tauri/node_modules/.bin/tauri.cmd" build --ci --bundles nsis,msi -- --locked
+          if ($LASTEXITCODE -ne 0) { throw 'Windows packaging failed' }
+          $bootstrapperPaths = @(
+            'src-tauri/target/.tauri/MicrosoftEdgeWebview2Setup.exe',
+            'src-tauri/target/release/wix/x64/MicrosoftEdgeWebview2Setup.exe'
+          )
+          foreach ($bootstrapper in $bootstrapperPaths) {
+            if (!(Test-Path -LiteralPath $bootstrapper -PathType Leaf)) { throw "Missing embedded WebView2 bootstrapper: $bootstrapper" }
+            $signature = Get-AuthenticodeSignature -LiteralPath $bootstrapper
+            if ($signature.Status -ne 'Valid' -or !$signature.SignerCertificate -or $signature.SignerCertificate.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false) -ne 'Microsoft Corporation') { throw "Microsoft WebView2 bootstrapper signature verification failed: $bootstrapper" }
+          }
+          $artifacts = @(Get-ChildItem src-tauri/target/release/bundle -Recurse -File | Where-Object { $_.Extension -in '.msi','.exe' })
+          if ($artifacts.Count -ne 2) { throw 'Expected exactly MSI and NSIS installer' }
+          $dest = "$env:RUNNER_TEMP/freefall-windows-candidate"
+          New-Item -ItemType Directory -Force $dest | Out-Null
+          foreach ($artifact in $artifacts) {
+            $name = if ($artifact.Extension -eq '.msi') { 'Freefall-Desktop-0.5.8-windows-x86_64.msi' } else { 'Freefall-Desktop-0.5.8-windows-x86_64-setup.exe' }
+            Copy-Item $artifact.FullName (Join-Path $dest $name)
+            ((Get-FileHash $artifact.FullName -Algorithm SHA256).Hash.ToLowerInvariant() + "  " + $name) | Add-Content "$dest/SHA256SUMS-windows-0.5.8.txt"
+          }
+          Copy-Item src-tauri/resources/core/CORE-BUILD.txt "$dest/CORE-BUILD-windows.txt"
+          Copy-Item $env:FREEFALL_OPENCODE_MANIFEST "$dest/opencode-companion.manifest"
+      - name: Verify both candidate installers locally without publication
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $candidate = "$env:RUNNER_TEMP/freefall-windows-candidate"
+          $extract = Join-Path $env:LOCALAPPDATA ("Temp/FreefallVerifiedCandidate-"+[guid]::NewGuid().ToString("N"))
+          New-Item -ItemType Directory -Path $extract | Out-Null
+          $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          icacls.exe $extract /inheritance:r /grant:r "*${sid}:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          try {
+            $msi = (Resolve-Path -LiteralPath (Join-Path $candidate 'Freefall-Desktop-0.5.8-windows-x86_64.msi')).Path
+            $setup = (Resolve-Path -LiteralPath (Join-Path $candidate 'Freefall-Desktop-0.5.8-windows-x86_64-setup.exe')).Path
+            $msiDest = Join-Path $extract 'msi'
+            $setupDest = Join-Path $extract 'nsis'
+            New-Item -ItemType Directory -Path $msiDest,$setupDest | Out-Null
+            $seven = (Get-Command 7z.exe -ErrorAction SilentlyContinue).Source
+            if (!$seven) { $seven = Join-Path $env:ProgramFiles '7-Zip/7z.exe' }
+            & $seven x -y "-o$setupDest" $setup
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            python desktop/scripts/verify-windows-candidate.py $extract $candidate $env:FREEFALL_OPENCODE_MANIFEST nsis
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            Get-Content "$candidate/SHA256SUMS-windows-0.5.8.txt"
+            $msiFailure = $null
+            try {
+              $localMsi = Join-Path $extract 'verified-input.msi'
+              Copy-Item -LiteralPath $msi -Destination $localMsi
+              $localMsi = (Resolve-Path -LiteralPath $localMsi).Path
+              if ((Get-FileHash -LiteralPath $localMsi -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $msi -Algorithm SHA256).Hash) { throw 'MSI staging byte mismatch' }
+              foreach ($n in @('msi.dll','expand.exe','makecab.exe')) {
+                $sig = Get-AuthenticodeSignature -LiteralPath (Join-Path $env:SystemRoot "System32/$n")
+                if ($sig.Status -ne 'Valid' -or !$sig.SignerCertificate -or $sig.SignerCertificate.Subject -notmatch 'Microsoft') { throw "Windows system tool signature invalid: $n" }
+              }
+              $packages = "$env:RUNNER_TEMP/host-probe-nuget"
+              dotnet restore desktop/windows-host-probe/HostProbe.csproj --packages $packages --source https://api.nuget.org/v3/index.json
+              if ($LASTEXITCODE) { throw 'Native MSI proof tool dependency restore failed' }
+              $nupkg = Join-Path $packages 'microsoft.web.webview2/1.0.4402.50/microsoft.web.webview2.1.0.4402.50.nupkg'
+              if ((Get-FileHash $nupkg -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'ce932a5fc2e49a050839434eec3d31f8ff0b7cb8e2ffcc79cb541b256f4b1f2b') { throw 'Signed SDK identity mismatch' }
+              dotnet nuget verify --all $nupkg
+              if ($LASTEXITCODE) { throw 'Signed SDK verification failed' }
+              dotnet build desktop/windows-host-probe/HostProbe.csproj -c Release --no-restore
+              if ($LASTEXITCODE) { throw 'Native MSI proof tool build failed' }
+              $extractor = (Resolve-Path 'desktop/windows-host-probe/bin/Release/net8.0-windows/HostProbe.exe').Path
+              $env:FREEFALL_HOST_PROBE = '1'
+              $fixture = Join-Path $extract 'msi-proof-fixture'
+              New-Item -ItemType Directory -Path $fixture | Out-Null
+              $fixtureProc = Start-Process -FilePath $extractor -ArgumentList @('fixture',('"' + $fixture + '"')) -Wait -PassThru
+              if (Test-Path (Join-Path $fixture 'fixture-error.txt')) { Get-Content (Join-Path $fixture 'fixture-error.txt') }
+              if ($fixtureProc.ExitCode -ne 0 -or !(Test-Path (Join-Path $fixture 'fixture-pass.txt'))) { throw 'Read-only MSI extraction fixture failed' }
+              Get-Content (Join-Path $fixture 'fixture-pass.txt')
+              $msiArgs = @('extract',('"' + $localMsi + '"'),('"' + $msiDest + '"'),'freefall-desktop.exe')
+              $proc = Start-Process -FilePath $extractor -ArgumentList $msiArgs -Wait -PassThru
+              if ($proc.ExitCode -ne 0) { if (Test-Path (Join-Path $msiDest 'extract-error.txt')) { Get-Content (Join-Path $msiDest 'extract-error.txt') }; throw "Read-only MSI payload extraction failed: $($proc.ExitCode)" }
+              python desktop/scripts/verify-windows-candidate.py $extract $candidate $env:FREEFALL_OPENCODE_MANIFEST msi
+              if ($LASTEXITCODE) { throw "MSI payload verification failed: $LASTEXITCODE" }
+            } catch {
+              $msiFailure = $_.Exception.Message
+              Write-Warning "MSI verification gate failed (NSIS GUI verification continues): $msiFailure"
+            }
+            $apps = @(Get-ChildItem $setupDest -Recurse -File -Filter 'freefall-desktop.exe')
+            if ($apps.Count -ne 1) { throw 'Expected one extracted desktop executable' }
+            $env:FREEFALL_WIN_DESKTOP = $apps[0].FullName
+            $env:FREEFALL_WIN_PROBE = "$env:RUNNER_TEMP/windows-service-target/debug/freefall-windows-service-probe.exe"
+            $env:FREEFALL_OPENCODE_230 = "$env:RUNNER_TEMP/windows-service-fixture/cli230/package/bin/opencode.exe"
+            $env:FREEFALL_CI_LOOPBACK_GUARD = '1'
+            $nodes = @(Get-ChildItem $setupDest -Recurse -File -Filter 'node.exe' | Where-Object { $_.Directory.Name -eq 'runtime' -and $_.Directory.Parent.Name -eq 'opencode-companion' })
+            if ($nodes.Count -ne 1) { throw 'Expected one extracted companion Node runtime' }
+            $appRoot = $apps[0].Directory.FullName
+            $env:FREEFALL_WIN_MANAGED_CLI = (Join-Path $appRoot 'resources/opencode-companion/runtime/opencode.exe')
+            $env:FREEFALL_WIN_CORE_PYTHON = (Join-Path $appRoot 'resources/core/windows/runtime/brain/python/python.exe')
+            $env:FREEFALL_WIN_CORE_CLIENT = (Join-Path $appRoot 'resources/core/windows/client/bin/freefall-windows.exe')
+            foreach ($path in @($env:FREEFALL_WIN_MANAGED_CLI,$env:FREEFALL_WIN_CORE_PYTHON,$env:FREEFALL_WIN_CORE_CLIENT)) { if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw "Verified extracted runtime missing: $path" } }
+            foreach ($phase in @('decline','action')) {
+              & $nodes[0].FullName desktop/windows-service-probe/gui-start.mjs $phase
+              if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            }
+            if (!$msiFailure) {
+              $msiApps = @(Get-ChildItem $msiDest -Recurse -File -Filter 'freefall-desktop.exe')
+              if ($msiApps.Count -ne 1) { throw 'Expected one extracted MSI desktop executable' }
+              $msiAppRoot = $msiApps[0].Directory.FullName
+              $env:FREEFALL_WIN_DESKTOP = $msiApps[0].FullName
+              $env:FREEFALL_WIN_MANAGED_CLI = (Join-Path $msiAppRoot 'resources/opencode-companion/runtime/opencode.exe')
+              $env:FREEFALL_WIN_CORE_PYTHON = (Join-Path $msiAppRoot 'resources/core/windows/runtime/brain/python/python.exe')
+              $env:FREEFALL_WIN_CORE_CLIENT = (Join-Path $msiAppRoot 'resources/core/windows/client/bin/freefall-windows.exe')
+              $msiNode = Join-Path $msiAppRoot 'resources/opencode-companion/runtime/node.exe'
+              & $msiNode desktop/windows-service-probe/gui-start.mjs decline
+              if ($LASTEXITCODE) { exit $LASTEXITCODE }
+              $env:FREEFALL_WIN_DESKTOP = $apps[0].FullName
+              $env:FREEFALL_WIN_MANAGED_CLI = (Join-Path $appRoot 'resources/opencode-companion/runtime/opencode.exe')
+              $env:FREEFALL_WIN_CORE_PYTHON = (Join-Path $appRoot 'resources/core/windows/runtime/brain/python/python.exe')
+              $env:FREEFALL_WIN_CORE_CLIENT = (Join-Path $appRoot 'resources/core/windows/client/bin/freefall-windows.exe')
+            }
+            $vision = Join-Path $env:RUNNER_TEMP 'freefall-windows-vision'
+            New-Item -ItemType Directory -Force $vision | Out-Null
+            $archive = Join-Path $vision 'llama.zip'
+            curl.exe --fail --location --proto '=https' --tlsv1.2 --retry 2 -o $archive https://github.com/ggml-org/llama.cpp/releases/download/b10688/llama-b10688-bin-win-cpu-x64.zip
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            if ((Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne '890f607c09bb8b9a5464d94c6007064d1d1a00489d48633345851a68c7120ccd') { throw 'Official Windows llama runtime hash mismatch' }
+            Expand-Archive -LiteralPath $archive -DestinationPath $vision
+            $servers = @(Get-ChildItem $vision -Recurse -File -Filter 'llama-server.exe')
+            if ($servers.Count -ne 1) { throw 'Expected one verified Windows local vision executable' }
+            $base = 'https://huggingface.co/Qwen/Qwen3-VL-2B-Instruct-GGUF/resolve/52d6c8ffea26cc873ac5ad116f8631268d7eb503'
+            $pins = @{'Qwen3VL-2B-Instruct-Q4_K_M.gguf'='089d75c52f4b7ffc56ba998ffc50aae89fcafc755f9e7208aacca281dca6c2ae';'mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf'='f9a68fabba69c3b81e153367b2c7521030b0fa8bb0de400c9599c8e6725f9c82'}
+            foreach ($name in $pins.Keys) {
+              $target = Join-Path $vision $name
+              curl.exe --fail --location --proto '=https' --tlsv1.2 --retry 2 -o $target "$base/$name"
+              if ($LASTEXITCODE) { exit $LASTEXITCODE }
+              if ((Get-FileHash $target -Algorithm SHA256).Hash.ToLowerInvariant() -ne $pins[$name]) { throw "Local vision model hash mismatch: $name" }
+            }
+            $env:FREEFALL_VISION_ASSETS = $vision
+            $env:FREEFALL_VISION_SERVER = $servers[0].FullName
+            & $nodes[0].FullName desktop/windows-service-probe/gui-start.mjs real
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            if ($msiFailure) { throw "MSI verification remained incomplete: $msiFailure" }
+          } finally {
+            Remove-Item -LiteralPath $extract -Recurse -Force -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath $candidate -Recurse -Force -ErrorAction SilentlyContinue
+          }

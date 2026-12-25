@@ -1,3 +1,17 @@
+# Freefall Desktop 0.5.8 — release preparation
+
+This source revision updates the desktop shell version to 0.5.8. The original Freefall engine remains pinned to v0.3.1. The timer and display-only client observer patches, original consent and action gates, and existing licenses are unchanged by this version bump.
+
+The intended release will use the revision-1 package names for each platform only after verification. Linux AppImage, Arch/CachyOS, Windows and macOS package availability and test results remain subject to the final verification and release checks. No new release or test result is asserted by this source-only preparation.
+
+Expected Linux asset names, if packages pass verification:
+
+- Freefall-Desktop-0.5.8-linux-x86_64.AppImage
+- freefall-desktop-bin-0.5.8-1-x86_64.pkg.tar.zst
+- SHA256SUMS-desktop-0.5.8.txt
+
+---
+
 # Freefall Desktop 0.5.7 — Linux x86-64
 
 A compact, auto-growing task composer with optional typing motion (off by default), searchable OpenCode profiles, recognizable provider logos, color-matched light workspaces, ten offline interface languages and adaptive controls. Startup checks run before the webview and offer safe installation of missing runtime packages on supported distributions. Existing startup diagnostics and the eligible Wayland renderer retry remain available. MITNC-1.0 for original desktop additions; upstream and third-party licenses preserved. Based on pinned Freefall v0.3.1, with a timer-only source patch and recorded source and artifact hashes. Consent, stop and action safety policies remain intact.

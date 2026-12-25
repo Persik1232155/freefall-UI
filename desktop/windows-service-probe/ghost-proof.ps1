@@ -1,0 +1,62 @@
+param([Parameter(Mandatory=$true)][int]$TargetPid,[Parameter(Mandatory=$true)][string]$Root)
+$ErrorActionPreference='Stop'
+if ($env:GITHUB_ACTIONS -ne 'true' -or $env:FREEFALL_CI_LOOPBACK_GUARD -ne '1') { throw 'Synthetic Windows CI fixture only' }
+Add-Type -AssemblyName System.Drawing
+Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Drawing;
+using System.Collections.Generic;
+public static class GhostFixture {
+ [StructLayout(LayoutKind.Sequential)] public struct Point {public int X,Y;}
+ [StructLayout(LayoutKind.Sequential)] public struct Rect {public int L,T,R,B;}
+ public delegate bool EnumProc(IntPtr h,IntPtr data);
+ [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb,IntPtr p);
+ [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h,out uint id);
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr h,StringBuilder text,int n);
+ [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+ [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h,out Rect r);
+ [DllImport("user32.dll")] public static extern bool GetCursorPos(out Point p);
+ [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+ [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(Point p);
+ [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr h,uint flags);
+ [DllImport("user32.dll",EntryPoint="GetWindowLongW")] public static extern int GetWindowLong(IntPtr h,int index);
+ public static IntPtr[] Find(int pid) {
+  var found=new List<IntPtr>(); EnumWindows((h,p)=>{uint id;GetWindowThreadProcessId(h,out id);if(id==pid&&IsWindowVisible(h)){var t=new StringBuilder(128);GetWindowText(h,t,t.Capacity);if(t.ToString()=="Freefall virtual cursor")found.Add(h);}return true;},IntPtr.Zero);return found.ToArray();
+ }
+ public static int Paint(Rect r) {
+  int w=r.R-r.L,h=r.B-r.T;if(w<24||h<24||w>128||h>128)return 0;
+  using(var b=new Bitmap(w,h))using(var g=Graphics.FromImage(b)){
+   g.CopyFromScreen(r.L,r.T,0,0,new Size(w,h),CopyPixelOperation.SourceCopy|CopyPixelOperation.CaptureBlt);
+   int n=0;for(int y=0;y<h;y++)for(int x=0;x<w;x++){var c=b.GetPixel(x,y);if((Math.Abs(c.R-133)<=8&&Math.Abs(c.G-173)<=8&&Math.Abs(c.B-205)<=8)||(Math.Abs(c.R-181)<=8&&Math.Abs(c.G-213)<=8&&Math.Abs(c.B-234)<=8))n++;}return n;
+  }
+ }
+}
+'@ -ReferencedAssemblies System.Drawing
+$baseline=New-Object GhostFixture+Point
+if (![GhostFixture]::GetCursorPos([ref]$baseline)) { throw 'Cannot get native pointer' }
+$ready=Join-Path $Root 'ghost-ready';$stop=Join-Path $Root 'ghost-stop';$out=Join-Path $Root 'ghost-result.json'
+if (@([GhostFixture]::Find($TargetPid)).Count -ne 0) { throw 'Native ghost visible before core consent' }
+[IO.File]::WriteAllText($ready,'ready')
+$visible=0;$painted=0;$clickThrough=0;$pointerStable=$true;$notFocused=$true;$multiple=$false;$preConsent=$false
+$arm=Join-Path $Root 'ghost-armed';$deadline=[DateTime]::UtcNow.AddSeconds(150)
+while (![IO.File]::Exists($stop) -and [DateTime]::UtcNow -lt $deadline) {
+ $windows=@([GhostFixture]::Find($TargetPid))
+ if ($windows.Count -gt 1) {$multiple=$true}
+ if ($windows.Count -eq 1) {
+  if (![IO.File]::Exists($arm)) {$preConsent=$true}
+  $h=$windows[0];$r=New-Object GhostFixture+Rect;$p=New-Object GhostFixture+Point
+  if ([GhostFixture]::GetWindowRect($h,[ref]$r) -and [GhostFixture]::GetCursorPos([ref]$p)) {
+   $visible++
+   if ($p.X -ne $baseline.X -or $p.Y -ne $baseline.Y) {$pointerStable=$false}
+   if ([GhostFixture]::GetForegroundWindow() -eq $h) {$notFocused=$false}
+   try {if ([GhostFixture]::Paint($r) -ge 20) {$painted++}} catch {}
+   $point=New-Object GhostFixture+Point;$point.X=$r.L+12;$point.Y=$r.T+12
+   $under=[GhostFixture]::GetAncestor([GhostFixture]::WindowFromPoint($point),2)
+   if ($under -ne [IntPtr]::Zero -and $under -ne $h -and (([GhostFixture]::GetWindowLong($h,-20) -band 0x20) -ne 0)) {$clickThrough++}
+  }
+ }
+ Start-Sleep -Milliseconds 25
+}
+[IO.File]::WriteAllText($out,([pscustomobject]@{visible=$visible;painted=$painted;clickThrough=$clickThrough;pointerStable=$pointerStable;notFocused=$notFocused;multiple=$multiple;preConsent=$preConsent} | ConvertTo-Json -Compress))

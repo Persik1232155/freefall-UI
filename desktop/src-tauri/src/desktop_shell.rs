@@ -18,6 +18,9 @@ fn shortcut(binding: &str) -> Option<Shortcut> {
         _ => None,
     }
 }
+#[cfg(not(target_os="linux"))]
+fn wayland() -> bool { false }
+#[cfg(target_os="linux")]
 fn wayland() -> bool { std::env::var_os("WAYLAND_DISPLAY").is_some() && std::env::var("XDG_SESSION_TYPE").map_or(true, |v|v=="wayland") }
 pub(crate) fn show_main(app: &AppHandle) {
     if let Some(w)=app.get_webview_window("main") { let _=w.unminimize();let _=w.show();let _=w.set_focus();let _=app.emit_to("main","freefall:focus-composer",()); }

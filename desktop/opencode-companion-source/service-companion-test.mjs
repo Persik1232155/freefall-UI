@@ -5,8 +5,9 @@ import {spawn} from 'node:child_process';
 import {mkdtemp,chmod,rm,realpath} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import {fileURLToPath} from 'node:url';
 import readline from 'node:readline';
-const target=new URL('./service-companion.mjs',import.meta.url);
+const target=process.env.FREEFALL_SERVICE_COMPANION_TEST_PATH||fileURLToPath(new URL('./service-companion.mjs',import.meta.url));
 const root=await mkdtemp(path.join(os.tmpdir(),'freefall-service-fixture-'));await chmod(root,0o700);const directory=await realpath(root);
 const png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aA6QAAAAASUVORK5CYII=';
 const jpeg='/9j/2Q==';
@@ -37,7 +38,7 @@ service.listen(0,'127.0.0.1');await once(service,'listening');serviceURL='http:/
 const config={type:'start',consent:true,serviceURL,serviceAuth,serviceVersion:'2.6.7',servicePID:process.pid,directory,providerID,modelAlias,modelID,declaredRecipient:recipient,package:packageName,capabilities:caps,maxOutputTokens:512};
 const children=new Set();
 const timeout=(promise,ms=5500)=>Promise.race([promise,new Promise((_,reject)=>setTimeout(()=>reject(Error('fixture timeout')),ms).unref())]);
-async function launch(overrides={}){const child=spawn(process.execPath,[target.pathname],{cwd:directory,env:{PATH:process.env.PATH},stdio:['pipe','pipe','pipe']});children.add(child);const lines=[],waiters=[];let stderr='',stdout='';child.stdout.on('data',d=>stdout+=d);child.stderr.on('data',d=>stderr+=d);const rl=readline.createInterface({input:child.stdout});rl.on('line',line=>{lines.push(JSON.parse(line));for(const wake of waiters.splice(0))wake();});const exited=once(child,'exit').then(([code])=>{children.delete(child);return code;});child.stdin.write(JSON.stringify({...config,...overrides})+'\n');const next=async index=>{while(lines.length<=index)await timeout(new Promise(r=>waiters.push(r)));return lines[index];};return {child,next,exited,logs:()=>({stdout,stderr})};}
+async function launch(overrides={}){const child=spawn(process.execPath,[target],{cwd:directory,env:{PATH:process.env.PATH,...(process.platform==='win32'?{SystemRoot:process.env.SystemRoot,WINDIR:process.env.WINDIR}: {})},stdio:['pipe','pipe','pipe']});children.add(child);const lines=[],waiters=[];let stderr='',stdout='';child.stdout.on('data',d=>stdout+=d);child.stderr.on('data',d=>stderr+=d);const rl=readline.createInterface({input:child.stdout});rl.on('line',line=>{lines.push(JSON.parse(line));for(const wake of waiters.splice(0))wake();});const exited=once(child,'exit').then(([code])=>{children.delete(child);return code;});child.stdin.write(JSON.stringify({...config,...overrides})+'\n');const next=async index=>{while(lines.length<=index)await timeout(new Promise(r=>waiters.push(r)));return lines[index];};return {child,next,exited,logs:()=>({stdout,stderr})};}
 const count=(method,url)=>calls.filter(x=>x.method===method&&x.url===url).length;
 function assertNoSecret(f){for(const value of [password,secret,serviceAuth,png,jpeg,'fixture-system-secret','first text','last text']){assert(!f.logs().stdout.includes(value));assert(!f.logs().stderr.includes(value));}}
 async function stopped(f,expected,index=1){const ack=await f.next(index);assert.deepEqual(ack,{type:'stopped',cleanup:expected});const code=await timeout(f.exited);assert.equal(code,expected==='unconfirmed'?1:0);assertNoSecret(f);}
