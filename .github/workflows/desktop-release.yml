@@ -103,7 +103,7 @@ jobs:
           mkdir -p screenshots
           node build-locales.cjs
           git diff --exit-code -- ui/locales
-          for script in integration-test.cjs workspace-test.cjs advanced-test.cjs palette-test.cjs utilities-test.cjs motion-test.cjs composer-test.cjs composer-start-test.cjs localization-test.cjs hotkey-test.cjs opencode-inventory-test.cjs opencode-bridge-ui-test.cjs service-bridge-ui-test.cjs service-bridge-sync-ui-test.cjs; do
+          for script in integration-test.cjs workspace-test.cjs advanced-test.cjs palette-test.cjs utilities-test.cjs motion-test.cjs composer-test.cjs composer-start-test.cjs localization-test.cjs hotkey-test.cjs opencode-inventory-test.cjs opencode-bridge-ui-test.cjs service-bridge-ui-test.cjs service-bridge-sync-ui-test.cjs portable-service-ui-test.cjs; do
             timeout 180 node "$script"
           done
 
@@ -166,7 +166,7 @@ jobs:
           app="$(find "$RUNNER_TEMP/freefall-release" -maxdepth 1 -name '*.AppImage' -type f -print -quit)"
           test -n "$app" && test -x "$app"
           curl --fail --location --proto '=https' --tlsv1.2 --retry 2 -o "$RUNNER_TEMP/cli267-gui.tgz" 'https://registry.npmjs.org/@opencode/cli-linux-x64/-/cli-linux-x64-2.6.7.tgz'
-          timeout 480 sudo unshare --net --fork -- bash -c 'set -e; ip link set lo up; runuser -u "$1" -- env FREEFALL_SMOKE_PREISOLATED_NET=1 FREEFALL_SMOKE_WORK_ROOT="$2" bash "$3" "$4" "$5" "$6"' _ "$(id -un)" "$PWD" "$PWD/desktop/scripts/test-packaged-opencode-gui.sh" "$app" "$RUNNER_TEMP/cli267-gui.tgz" "$RUNNER_TEMP/verified-gui-proof"
+          timeout 480 sudo unshare --net --fork -- bash -c 'set -e; ip link set lo up; runuser -u "$1" -- env GITHUB_ACTIONS=true FREEFALL_SMOKE_CI_PRIVATE=1 FREEFALL_SMOKE_PREISOLATED_NET=1 FREEFALL_SMOKE_WORK_ROOT="$2" bash "$3" "$4" "$5" "$6"' _ "$(id -un)" "$PWD" "$PWD/desktop/scripts/test-packaged-opencode-gui.sh" "$app" "$RUNNER_TEMP/cli267-gui.tgz" "$RUNNER_TEMP/verified-gui-proof"
 
       - name: Upload synthetic GUI verification proof
         if: always()

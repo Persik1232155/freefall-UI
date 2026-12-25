@@ -1,0 +1,93 @@
+name: Verify managed Freefall runtime (no release)
+on:
+  push:
+    branches:
+      - verify-managed-runtime
+    paths:
+      - '.github/workflows/verify-managed-runtime.yml'
+      - 'desktop/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: freefall-managed-verification-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.repository == 'Persik1232155/freefall-UI' && github.ref == 'refs/heads/verify-managed-runtime'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install verified-runner prerequisites
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential cmake ninja-build pkg-config curl ca-certificates unzip \
+            libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libdbus-1-dev libpipewire-0.3-dev libx11-dev libxdo-dev clang file \
+            libarchive-tools squashfs-tools desktop-file-utils zstd xvfb xdotool imagemagick tesseract-ocr tesseract-ocr-eng bubblewrap dbus-x11 xauth iproute2 python3-gi gir1.2-gtk-3.0
+          rustup toolchain install 1.101.0 --profile minimal
+          rustup override set 1.101.0
+      - name: Recover exact unchanged core from verified prior CI artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          zip="$RUNNER_TEMP/verified-r5.zip"
+          curl --fail --location --proto '=https' --tlsv1.2 --retry 2 -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' -o "$zip" https://api.github.com/repos/Persik1232155/freefall-UI/actions/artifacts/17835297398/zip
+          printf '%s  %s\n' c78a1306da324485c19932fbdff36c5407b595a54a24848fa299a1e632b68b6f "$zip" | sha256sum --strict -c -
+          mkdir -p "$RUNNER_TEMP/verified-r5"
+          archive="$RUNNER_TEMP/verified-r5/pkg.tar.zst"
+          unzip -p "$zip" freefall-desktop-bin-0.5.7-5-x86_64.pkg.tar.zst > "$archive"
+          printf '%s  %s\n' 15acea1f53ee30582720f6221db85b5794d6d51b8ca2e4cf5a190b2d7a7f6924 "$archive" | sha256sum --strict -c -
+          prefix='usr/lib/Freefall Desktop/resources/core'
+          tar --zstd -xf "$archive" -C "$RUNNER_TEMP/verified-r5" "$prefix/Freefall-linux-x86_64.AppImage" "$prefix/SHA256SUMS" "$prefix/CORE-BUILD.txt"
+          cd "$RUNNER_TEMP/verified-r5/$prefix"
+          sha256sum --strict -c SHA256SUMS
+          printf '%s  %s\n' 7f882b6d494b1deb94100d986d611565279ed40193982435092ecd261c30af0c Freefall-linux-x86_64.AppImage | sha256sum --strict -c -
+          printf 'FREEFALL_VERIFIED_CORE_DIR=%s\n' "$PWD" >> "$GITHUB_ENV"
+      - name: Build exact managed Linux candidate and verify package contents
+        env:
+          FREEFALL_DESKTOP_PACKAGE_REVISION: '6'
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash desktop/scripts/package-linux.sh "$RUNNER_TEMP/freefall-verification"
+          cd "$RUNNER_TEMP/freefall-verification"
+          sha256sum --strict -c SHA256SUMS-desktop-*.txt
+      - name: Verify actual AppImage and legacy saved-key managed Preview task
+        shell: bash
+        run: |
+          set -euo pipefail
+          app="$(find "$RUNNER_TEMP/freefall-verification" -maxdepth 1 -name '*.AppImage' -type f -print -quit)"
+          test -x "$app"
+          cli="$RUNNER_TEMP/opencode-2.3.0.tgz"
+          curl --fail --location --proto '=https' --tlsv1.2 --retry 2 -o "$cli" https://registry.npmjs.org/@opencode/cli-linux-x64/-/cli-linux-x64-2.3.0.tgz
+          printf '%s  %s\n' 408f854b5fac7857a3b4df4e783d3a8b70f5cc8c7c3187aac09c5be0576c14ae "$cli" | sha256sum --strict -c -
+          timeout 420 sudo unshare --net --fork -- bash -c 'set -e; ip link set lo up; runuser -u "$1" -- env RUNNER_TEMP="$2" bash "$3" "$4" "$5" mock' _ "$(id -un)" "$RUNNER_TEMP" "$PWD/desktop/scripts/verify-managed-gui.sh" "$app" "$cli"
+      - name: Fetch official pinned CPU vision assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          assets="$RUNNER_TEMP/freefall-vision"
+          mkdir -p "$assets"
+          cd "$assets"
+          curl --fail --location --proto '=https' --tlsv1.2 --retry 2 -o llama.tar.gz https://github.com/ggml-org/llama.cpp/releases/download/b10688/llama-b10688-bin-ubuntu-x64.tar.gz
+          printf '%s  %s\n' 138e6de69f8ef6ce8383e4f7b36911084c0d6014b0a5b9ad6a3c6b1c59b86247 llama.tar.gz | sha256sum --strict -c -
+          tar -xzf llama.tar.gz
+          test -x llama-b10688/llama-server
+          base=https://huggingface.co/Qwen/Qwen3-VL-2B-Instruct-GGUF/resolve/52d6c8ffea26cc873ac5ad116f8631268d7eb503
+          curl --fail --location --proto '=https' --tlsv1.2 --retry 2 -o Qwen3VL-2B-Instruct-Q4_K_M.gguf "$base/Qwen3VL-2B-Instruct-Q4_K_M.gguf"
+          curl --fail --location --proto '=https' --tlsv1.2 --retry 2 -o mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf "$base/mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf"
+          printf '%s  %s\n' 089d75c52f4b7ffc56ba998ffc50aae89fcafc755f9e7208aacca281dca6c2ae Qwen3VL-2B-Instruct-Q4_K_M.gguf f9a68fabba69c3b81e153367b2c7521030b0fa8bb0de400c9599c8e6725f9c82 mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf | sha256sum --strict -c -
+      - name: Verify real offline vision model controls only disposable editor
+        shell: bash
+        run: |
+          set -euo pipefail
+          app="$(find "$RUNNER_TEMP/freefall-verification" -maxdepth 1 -name '*.AppImage' -type f -print -quit)"
+          timeout 480 sudo unshare --net --fork -- bash -c 'set -e; ip link set lo up; runuser -u "$1" -- env RUNNER_TEMP="$2" bash "$3" "$4" "$5" real "$6"' _ "$(id -un)" "$RUNNER_TEMP" "$PWD/desktop/scripts/verify-managed-gui.sh" "$app" "$RUNNER_TEMP/opencode-2.3.0.tgz" "$RUNNER_TEMP/freefall-vision"

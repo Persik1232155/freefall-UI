@@ -572,7 +572,17 @@ fn owner_token() -> Result<String, String> {
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
-fn fresh_config(app: &AppHandle, id: u64) -> Result<PathBuf, String> {
+fn task_config(service_limit: Option<u32>) -> Result<String, String> {
+    let mut config = "log_sessions = false\napp_notes = false\nconfirmations = true\ndrive_allowed = false\n".to_string();
+    if let Some(limit) = service_limit {
+        if limit == 0 { return Err("The selected OpenCode model has an invalid output limit.".into()); }
+        config.push_str(&format!("max_tokens = {}\n", limit.min(600)));
+    }
+    Ok(config)
+}
+
+fn fresh_config(app: &AppHandle, id: u64, service_limit: Option<u32>) -> Result<PathBuf, String> {
+    let config = task_config(service_limit)?;
     let dir = app.path().app_cache_dir().map_err(|_| "Cannot locate desktop cache.")?;
     fs::create_dir_all(&dir).map_err(|_| "Cannot create desktop cache.")?;
     let path = dir.join(format!("session-{}-{id}.toml", std::process::id()));
@@ -584,7 +594,7 @@ fn fresh_config(app: &AppHandle, id: u64) -> Result<PathBuf, String> {
         options.mode(0o600);
     }
     let mut file = options.open(&path).map_err(|_| "Could not create a private session config.")?;
-    file.write_all(b"log_sessions = false\napp_notes = false\nconfirmations = true\ndrive_allowed = false\n")
+    file.write_all(config.as_bytes())
         .map_err(|_| "Could not write private session config.")?;
     Ok(path)
 }
@@ -762,6 +772,7 @@ fn run(
 ) -> Result<u32, String> {
     verify_engine(path)?;
     if stopped(state, id) { return Ok(130); }
+    let service_limit=match bridge.as_ref(){Some(BackendPlan::Service(plan))=>Some(plan.profile.max_output_tokens),_=>None};
     let mut companion=if let Some(plan)=bridge{
         let Some(permit)=await_remote_consent(app,state,id,plan.challenge(),plan.disclosure())? else{return Ok(130)};
         if stopped(state,id){return Ok(130);}
@@ -774,7 +785,7 @@ fn run(
     update_connection(state, id, Some(addr.port()), "starting");
     let brain_url = format!("ws://{addr}/v1/session");
     let token = owner_token()?;
-    let config = ConfigGuard(fresh_config(app, id)?);
+    let config = ConfigGuard(fresh_config(app, id, service_limit)?);
 
     let mut client_env = process_env();
     client_env.extend(provider_env.iter().filter(|(k, _)| k == "FREEFALL_PROVIDER" || k.ends_with("_BASE_URL"))
@@ -920,6 +931,14 @@ mod tests {
         let args = client_args(&background, "ws://127.0.0.1:1234/v1/session");
         assert!(!args.contains(&"--yes".into()));
         assert_eq!(args[args.iter().position(|a| a == "--text").unwrap()+1], "--yes; bad");
+    }
+    #[test]
+    fn service_task_config_respects_attested_model_output_limit() {
+        let base = task_config(None).unwrap();
+        assert_eq!(base, "log_sessions = false\napp_notes = false\nconfirmations = true\ndrive_allowed = false\n");
+        assert_eq!(task_config(Some(512)).unwrap(), format!("{base}max_tokens = 512\n"));
+        assert_eq!(task_config(Some(2048)).unwrap(), format!("{base}max_tokens = 600\n"));
+        assert!(task_config(Some(0)).is_err());
     }
     #[test]
     fn selected_duration_matches_owned_brain_and_client() {

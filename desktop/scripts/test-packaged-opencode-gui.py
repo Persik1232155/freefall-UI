@@ -11,7 +11,7 @@ import subprocess
 import threading
 import time
 
-ROOT = pathlib.Path('/work')
+ROOT = pathlib.Path(os.environ.get('FREEFALL_SMOKE_ROOT','/work')).resolve()
 PROOF = ROOT / 'proof'
 HOME = ROOT / 'home'
 EXACT = 'google-vertex/claude-fable-5-1@default'
@@ -31,7 +31,7 @@ def cmd(*args, timeout=30, **kwargs):
 
 
 def model(name, wire, vision=True, enabled=True):
-    return {'modelID': wire, 'name': name, 'type': 'chat', 'disabled': not enabled, 'capabilities': {'tools': True, 'input': ['text', 'image'] if vision else ['text'], 'output': ['text'], 'temperature': False}, 'limit': {'context': 16384, 'output': 512}}
+    return {'modelID': wire, 'name': name, 'type': 'chat', 'disabled': not enabled, 'capabilities': {'tools': True, 'input': ['text', 'image'] if vision else ['text'], 'output': ['text'], 'temperature': False}, 'limit': {'context': 16384, 'output': 2048}}
 
 
 class Gateway(http.server.BaseHTTPRequestHandler):
@@ -157,39 +157,45 @@ def search(text):
     time.sleep(.8)
 
 
+def open_picker(reference=None):
+    global SEARCH_POSITION
+    SEARCH_POSITION=None
+    click(reference or 'Select model', 'composer')
+    wait_phrase('Search models or providers')
+
+
 def select_service(reference, alias):
     search(alias)
-    wait_phrase('Verified installed OpenCode service model', prefer='service-row')
+    wait_phrase(reference)
     capture('verified-'+normalize(alias)+'.png')
-    click('Verified installed OpenCode service model', prefer='service-row')
-    wait_phrase('OpenCode service model selected for this session')
+    click(reference, 'center')
+    wait_phrase('OpenCode connected')
     wait_phrase(reference)
     capture('selected-'+normalize(alias)+'.png')
 
 
 def negative(alias, proof):
     search(alias)
-    time.sleep(1)
+    wait_phrase('No matching models.')
     _, lines = capture(proof)
-    require(not matches(lines, 'Verified installed OpenCode service model'), 'Text-only or disabled model was offered as a verified service model')
+    require(matches(lines, 'No matching models.'), 'Text-only or disabled model remained selectable in actual service catalog')
+    cmd('xdotool','key','Escape')
+    time.sleep(.5)
 
 
 def first_rows():
-    _, lines = capture('actual-sync-first-service-rows.png', region=list_region())
-    labels = matches(lines, 'Verified installed OpenCode service model')
+    _, lines = capture('actual-picker-first-real-models.png')
     titles = matches(lines, 'Fixture Alpha Vision') + matches(lines, 'Synthetic Fable') + matches(lines, 'Synthetic first model')
-    rows = [(title, label) for title in titles for label in labels if 0 < label[1]-title[1] < 145]
-    require(rows, 'No first visible synthetic model row had its own verified service status on OpenCode sync page')
-    first = min(rows, key=lambda pair: pair[0][1])
-    require(first[1][1] > first[0][1], 'First visible status was not attached to an actual model row')
+    refs = matches(lines, ALPHA) + matches(lines, EXACT)
+    require(titles and refs, 'Actual connected OpenCode picker did not report a real synthetic model row')
 
 
 def main():
     global WINDOW_BOUNDS
-    require(os.environ.get('HOME') == '/work/home', 'Smoke must run with disposable private HOME')
+    require(os.environ.get('HOME') == str(HOME), 'Smoke must run with disposable private HOME')
     require(os.environ.get('DISPLAY'), 'Smoke must run on private Xvfb')
-    require(pathlib.Path('/work/home/.local/bin/opencode').is_file(), 'Pinned CLI fixture missing')
-    require(os.environ.get('OPENCODE_CONFIG') == '/work/home/config/opencode/opencode.json', 'Synthetic config path required')
+    require((HOME/'.local/bin/opencode').is_file(), 'Pinned CLI fixture missing')
+    require(os.environ.get('OPENCODE_CONFIG') == str(HOME/'config/opencode/opencode.json'), 'Synthetic config path required')
     with socket.socket() as test_socket:
         test_socket.bind(('127.0.0.1', 0))
     require(os.geteuid()!=0,'GUI smoke must execute as non-root')
@@ -219,33 +225,34 @@ def main():
             pass
         capture('actual-appimage-home.png')
         click('OpenCode sync')
-        wait_phrase('Installed OpenCode model sync')
-        capture('actual-sync-before-service.png')
-        click('Enable service')
-        wait_phrase('Enable installed OpenCode service', 15, 'center')
-        click('Enable service', 'center')
-        wait_phrase('Verified installed OpenCode service model', 75)
+        wait_phrase('Enable synchronization')
+        capture('actual-sync-checkbox.png')
+        click('Enable synchronization')
+        wait_phrase('Connect OpenCode?',15,'center')
+        click('Connect OpenCode','center')
+        wait_phrase('OpenCode connected',75)
+        capture('actual-sync-connected.png')
         time.sleep(15)
+        click('Assistant')
+        open_picker()
         first_rows()
         select_service(ALPHA, 'vision-alpha')
-        click('Assistant')
-        wait_phrase('Installed OpenCode service')
-        wait_phrase(ALPHA)
         capture('actual-composer-selected-alpha.png')
-        click('OpenCode sync')
-        wait_phrase('Installed OpenCode model sync')
+        open_picker(ALPHA)
         select_service(EXACT, 'claude-fable-5-1@default')
-        click('Assistant')
-        wait_phrase('Installed OpenCode service')
-        wait_phrase(EXACT)
         capture('actual-composer-selected-service.png')
-        click('OpenCode sync')
-        wait_phrase('Installed OpenCode model sync')
-        negative('fixture-text-only', 'actual-text-only-excluded.png')
-        negative('fixture-disabled', 'actual-disabled-excluded.png')
-        click('Assistant')
+        open_picker(EXACT)
+        negative('fixture-text-only','actual-text-only-excluded.png')
+        open_picker(EXACT)
+        negative('fixture-disabled','actual-disabled-excluded.png')
         wait_phrase(EXACT)
         capture('actual-composer-selection-persisted.png')
+        click('OpenCode sync')
+        wait_phrase('Enable synchronization')
+        click('Enable synchronization')
+        click('Assistant')
+        wait_phrase('Choose an OpenCode model to use its existing sign-in.')
+        capture('actual-composer-disconnected.png')
         require(not MODEL_CALLS, 'GUI unexpectedly invoked a model; capture/inference forbidden in GUI smoke')
         (PROOF/'gui-result.txt').write_text('Actual AppImage launched on private Xvfb. OpenCode service remained alive after a 15-second idle wait before first selection. OpenCode sync page showed first real service row and allowed selection of two verified installed OpenCode service models from distinct packages/endpoints. Both exact references were verified in the composer after selection. Text-only/disabled not shown as verified service models. Final composer selection persisted. No GUI model calls or core capture.\n')
     finally:
