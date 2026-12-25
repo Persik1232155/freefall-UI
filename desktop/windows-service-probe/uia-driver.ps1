@@ -1,6 +1,6 @@
 param(
   [Parameter(Mandatory=$true)][int]$TargetPid,
-  [Parameter(Mandatory=$true)][ValidateSet('snapshot','click','type','select','selected')][string]$Operation,
+  [Parameter(Mandatory=$true)][ValidateSet('snapshot','click','type','select','selected','core-diagnostic')][string]$Operation,
   [string]$Name='',
   [ValidateSet('','Button','Edit','ComboBox','Text','CheckBox','Hyperlink','ListItem')][string]$Type='',
   [ValidateSet('exact','contains')][string]$Match='exact',
@@ -70,6 +70,123 @@ function Elements {
     } catch {}
   }
   return ,$list
+}
+if ($Operation -eq 'core-diagnostic') {
+  $knownJson=@'
+[
+  "A required engine runtime component could not be loaded. Check the supported Linux build and package dependencies.",
+  "Cannot create desktop cache.",
+  "Cannot create protected Windows OpenCode workspace.",
+  "Cannot inspect Freefall engine.",
+  "Cannot inspect bundled Node runtime.",
+  "Cannot locate canonical Windows companion resources.",
+  "Cannot locate desktop cache.",
+  "Cannot locate the OpenCode companion.",
+  "Cannot locate verified companion.",
+  "Cannot open Freefall session input.",
+  "Cannot read Freefall session output.",
+  "Cannot verify Freefall engine.",
+  "Could not check Freefall client status.",
+  "Could not check stopping client.",
+  "Could not check the local engine.",
+  "Could not create a private Windows session config.",
+  "Could not create a private brain handshake.",
+  "Could not create a private session config.",
+  "Could not create an owned OpenCode version job.",
+  "Could not create an owned Windows brain job.",
+  "Could not create an owned Windows client job.",
+  "Could not create owned Windows companion job.",
+  "Could not create private companion workspace.",
+  "Could not create protected Windows companion directory.",
+  "Could not create the GUI's private Freefall session.",
+  "Could not create the desktop lifetime job.",
+  "Could not display the OpenCode sharing consent.",
+  "Could not enumerate OpenCode companion file.",
+  "Could not enumerate OpenCode companion.",
+  "Could not generate private directory identity.",
+  "Could not inspect bundled OpenCode companion.",
+  "Could not launch the bundled Windows brain.",
+  "Could not launch the local Freefall brain. Check AppImage permissions and PipeWire.",
+  "Could not launch the verified OpenCode companion.",
+  "Could not launch verified OpenCode service companion.",
+  "Could not locate OpenCode data.",
+  "Could not monitor OpenCode version.",
+  "Could not open installed OpenCode version.",
+  "Could not prepare exact OpenCode service task identity.",
+  "Could not reap Freefall client.",
+  "Could not reserve a local brain address.",
+  "Could not send the consent response.",
+  "Could not start OpenCode companion.",
+  "Could not start OpenCode service companion.",
+  "Could not start the bundled Freefall client.",
+  "Could not verify bundled OpenCode companion.",
+  "Could not write private session config.",
+  "Freefall could not establish the local brain\u2019s identity. No new session should be trusted; stop and retry.",
+  "Freefall ended with an error. See session details.",
+  "Freefall reported a PipeWire capture problem. Check the system\u2019s screen-sharing services and retry in the desktop session.",
+  "Freefall reported a connection failure. Check the local brain and selected provider connection.",
+  "Freefall reported a desktop screen-sharing portal problem. Check the desktop\u2019s XDG portal backend and screen-share permission.",
+  "Freefall reported a timeout. Check provider connectivity and the configured task duration.",
+  "Freefall reported an unavailable display or target window. Open the intended app in the active graphical session and retry.",
+  "Freefall reported denied access. Review application permissions or the provider\u2019s authorization.",
+  "OpenCode companion contains a symbolic link.",
+  "OpenCode companion control channel unavailable.",
+  "OpenCode companion exited before readiness.",
+  "OpenCode companion file permissions are unsafe.",
+  "OpenCode companion identity exceeds the control-message limit.",
+  "OpenCode companion is missing.",
+  "OpenCode companion manifest unavailable.",
+  "OpenCode companion readiness channel unavailable.",
+  "OpenCode companion readiness failed.",
+  "OpenCode companion readiness timed out.",
+  "OpenCode companion readiness was invalid.",
+  "OpenCode companion resolved a different credential, model or recipient. Nothing was started.",
+  "OpenCode companion resource path is not canonical.",
+  "OpenCode companion resource permissions or reparse path are unsafe.",
+  "OpenCode could not create the verified dedicated transient session. No Freefall task started.",
+  "OpenCode dedicated transient session startup timed out.",
+  "OpenCode service companion control unavailable.",
+  "OpenCode service companion exited before readiness.",
+  "OpenCode service companion is not packaged in this build.",
+  "OpenCode service companion readiness unavailable.",
+  "OpenCode service identity exceeds private control limit.",
+  "OpenCode service stopped before task startup.",
+  "OpenCode service task did not receive matching remote sharing consent.",
+  "OpenCode service task stopped before readiness.",
+  "OpenCode transient session readiness failed.",
+  "OpenCode transient session resolved a different model or recipient. Nothing started.",
+  "The OpenCode companion exited before Freefall started.",
+  "The OpenCode companion exited. Freefall is ending this session.",
+  "The Windows terminal could not finish initialization.",
+  "The Windows terminal did not expose a verifiable Freefall disclosure. The session was stopped.",
+  "The local brain did not start within 60 seconds.",
+  "The local brain exited during startup. Check engine dependencies and provider settings.",
+  "The local brain exited unexpectedly.",
+  "The local brain exited unexpectedly. Freefall is ending this session.",
+  "The local brain reported a port collision. Stop the current session and retry.",
+  "The provider reported a credential or authentication problem. Review the selected provider\u2019s connection settings.",
+  "The provider reported a rate limit or quota problem. Check its usage limits before retrying.",
+  "Windows companion resource path is not trusted.",
+  "Windows could not verify lifetime process containment. The engine was not launched.",
+  "Windows refused lifetime process containment. The engine was not launched.",
+  "Windows refused owned OpenCode companion job.",
+  "Windows refused the OpenCode version job.",
+  "Windows refused the owned brain job.",
+  "Windows refused the owned client job.",
+  "Windows temporary folder path is too long for a private OpenCode workspace.",
+  "Windows temporary parent is not trusted."
+]
+'@
+  $known=@(ConvertFrom-Json $knownJson)
+  $all=$root.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
+  $texts=@()
+  foreach($e in $all) {
+    try {if($e.Current.Name -and $e.Current.ControlType -eq [System.Windows.Automation.ControlType]::Text) {$texts+=,$e.Current.Name}} catch {}
+  }
+  $joined=($texts -join ' ') -replace '\s+',' '
+  $reasons=@($known | Where-Object {$joined.IndexOf($_,[StringComparison]::OrdinalIgnoreCase) -ge 0})
+  [pscustomobject]@{kind='core-diagnostic';reasons=$reasons} | ConvertTo-Json -Depth 3 -Compress
+  exit 0
 }
 $elements=Elements
 if ($Operation -eq 'snapshot') {
