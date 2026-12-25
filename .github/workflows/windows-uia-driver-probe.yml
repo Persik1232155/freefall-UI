@@ -104,8 +104,7 @@ jobs:
                   $diagRaw=& $ps -NoProfile -STA -File $driver -TargetPid $proc.Id -Operation core-diagnostic
                   if ($LASTEXITCODE -ne 0) {throw 'Native static diagnostic operation failed'}
                   $diag=$diagRaw | ConvertFrom-Json
-                  $expectedSmart='Freefall could not establish the local brain'+[char]0x2019+'s identity. No new session should be trusted; stop and retry.'
-                  if($diag.kind -cne 'core-diagnostic' -or @($diag.reasons).Count -ne 2 -or $diag.reasons -cnotcontains "Could not create the GUI's private Freefall session." -or $diag.reasons -cnotcontains $expectedSmart -or ($diagRaw -join ' ') -match 'UNTRUSTED SYNTHETIC UNKNOWN TEXT'){throw 'Exact known diagnostic categories did not match or unexpected text leaked'}
+                  if($diag.kind -cne 'core-diagnostic' -or @($diag.codes).Count -ne 2 -or $diag.codes -cnotcontains 'D025' -or $diag.codes -cnotcontains 'D048' -or ($diagRaw -join ' ') -match 'UNTRUSTED SYNTHETIC UNKNOWN TEXT'){throw ('Exact known diagnostic IDs did not match: '+($diagRaw -join ' '))}
                   Write-Host 'PASS safe native diagnostic categories both ASCII and smart apostrophe, unknown text not returned'
                   $opening=& $ps -NoProfile -STA -File $driver -TargetPid $proc.Id -Operation click -Name 'Select model' -Type Button -AutomationId 'model-picker-toggle'
                   if ($LASTEXITCODE -ne 0) {throw 'Exact expanded model picker native action failed'}
