@@ -1,0 +1,73 @@
+name: Verify macOS OpenCode runtime (candidate only)
+on:
+  push:
+    branches: [verify-macos-opencode-267]
+    paths: ['.github/workflows/verify-macos-opencode-267.yml']
+permissions:
+  contents: read
+jobs:
+  native-proof:
+    runs-on: macos-15
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Require actual Apple Silicon
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -s)" = Darwin
+          test "$(uname -m)" = arm64
+          sw_vers
+      - name: Verify pinned official Node and OpenCode distributions
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/macos-provider-proof"
+          mkdir -p "$work"
+          cd "$work"
+          curl --retry 2 -fsSL https://nodejs.org/dist/v24.24.0/node-v24.24.0-darwin-arm64.tar.gz -o node.tar.gz
+          printf '%s  %s\n' a729e07b7a04780eaf657544ab0a6d6c25a64a06f835cbc4caf50d9fe4126e14 node.tar.gz | shasum -a 256 -c
+          tar -xzf node.tar.gz node-v24.24.0-darwin-arm64/bin/node node-v24.24.0-darwin-arm64/LICENSE
+          "$work/node-v24.24.0-darwin-arm64/bin/node" --version
+          test "$("$work/node-v24.24.0-darwin-arm64/bin/node" -p process.arch)" = arm64
+          npm pack @opencode/cli-darwin-arm64@2.6.7 --silent
+          npm pack @opencode/cli-darwin-arm64@2.4.5 --silent
+          verify_sri() {
+            local archive="$1" expected="$2" seen
+            seen="sha512-$(openssl dgst -sha512 -binary "$archive" | openssl base64 -A)"
+            test "$seen" = "$expected"
+          }
+          verify_sri opencode-cli-darwin-arm64-2.6.7.tgz 'sha512-mgAUxpX7mVpQRyMUaEFw2/bZI6GiVSr56aCCEShJGHRB+AYIG9bZhj/+v4VCITClBbUVKxu8PV1Q6F2tWAYtHw=='
+          verify_sri opencode-cli-darwin-arm64-2.4.5.tgz 'sha512-cmA4auFTAzS6XkN5An08OChETyUbUN9GJsPoEbWczwvMWCyykkJkWyZMxH0OAlWdMie8Ct51ZDn6Z5sn0xSNIA=='
+          mkdir cli cli245
+          tar -xzf opencode-cli-darwin-arm64-2.6.7.tgz -C cli package/bin/opencode package/package.json
+          tar -xzf opencode-cli-darwin-arm64-2.4.5.tgz -C cli245 package/bin/opencode package/package.json
+          file cli/package/bin/opencode cli245/package/bin/opencode
+          test "$(cli/package/bin/opencode --version)" = 2.6.7
+          test "$(cli245/package/bin/opencode --version)" = 2.4.5
+      - name: Actual native transient fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/macos-provider-proof"
+          cp desktop/opencode-companion-source/service-companion.mjs "$work/"
+          cp desktop/opencode-companion-source/fixtures/service/{cli-transient-attestation-test.mjs,cli-transient-245-negative-test.mjs,service-companion-actual-fixture.mjs} "$work/"
+          cd "$work"
+          python3 - <<'PY'
+          from pathlib import Path
+          for p in (Path('cli-transient-attestation-test.mjs'),Path('cli-transient-245-negative-test.mjs'),Path('service-companion-actual-fixture.mjs')):
+              s=p.read_text()
+              s=s.replace("rm,chmod,lstat}","rm,chmod,lstat,realpath}").replace("rm,chmod}","rm,chmod,realpath}")
+              s=s.replace("const root=await mkdtemp(path.join(os.tmpdir(),'freefall-opencode-transient-fixture-'));","const root=await realpath(await mkdtemp(path.join(os.tmpdir(),'freefall-opencode-transient-fixture-')));")
+              s=s.replace(",LD_PRELOAD:guard","").replace("OPENCODE_DISABLE_MODELS_DEV:'1'","OPENCODE_DISABLE_MODELS_FETCH:'1'")
+              s=s.replace("PATH:'/usr/bin:/bin'","PATH:'/usr/bin:/bin:/usr/sbin:/sbin'")
+              p.write_text(s)
+          PY
+          node="$work/node-v24.24.0-darwin-arm64/bin/node"
+          "$node" cli-transient-attestation-test.mjs google-vertex
+          "$node" cli-transient-245-negative-test.mjs google-vertex
+          "$node" service-companion-actual-fixture.mjs google-vertex
+          "$node" service-companion-actual-fixture.mjs custom-gateway
+          echo "Native Apple Silicon OpenCode verification passed"
