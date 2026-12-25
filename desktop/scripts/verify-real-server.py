@@ -91,9 +91,20 @@ key=keyfile.read_text()
 s=socket.socket();s.bind(('127.0.0.1',0));port=s.getsockname()[1];s.close()
 url=f'http://127.0.0.1:{port}'
 variant=os.environ.get('FREEFALL_VISION_VARIANT','2b')
-assert variant in ('2b','4b'),'Only exact explicitly verified local Qwen variants permitted'
-model='qwen3-vl-'+variant+'-instruct'
-label=variant.upper();model_file=root/('Qwen3VL-'+label+'-Instruct-Q4_K_M.gguf');projection=root/('mmproj-Qwen3VL-'+label+'-Instruct-Q8_0.gguf')
+assert variant in ('2b','4b','qwen35-2b'),'Only exact explicitly verified local Qwen variants permitted'
+if variant=='qwen35-2b':
+    import hashlib
+    assert os.environ.get('FREEFALL_QA_ROUTE')=='R1' and os.environ.get('FREEFALL_QA_CASES')=='LLM-021','Alternate Qwen cohort restricted to one exact previously failed R1 case'
+    model='qwen3.5-2b'
+    model_file=root/'Qwen3.5-2B-Q4_K_M.gguf';projection=root/'mmproj-F16.gguf'
+    for asset,expected in ((model_file,'aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223'),(projection,'7035e9cb8d7c6a9681d07eef9a364783e86ea4cd73faab2eabb4f43a101830c7')):
+        assert asset.is_file() and not asset.is_symlink(),'Exact approved alternate model file unavailable'
+        with asset.open('rb') as f:actual=hashlib.file_digest(f,'sha256').hexdigest()
+        assert actual==expected,'Exact pinned alternate model digest mismatch'
+    print('QA_ALTERNATE_COHORT Qwen3.5-2B Q4_K_M Unsloth conversion f6d5376be1edb4d416d56da11e5397a961aca8ae; exact two assets verified; rerun LLM-021 only, no extra unique original case',flush=True)
+else:
+    model='qwen3-vl-'+variant+'-instruct'
+    label=variant.upper();model_file=root/('Qwen3VL-'+label+'-Instruct-Q4_K_M.gguf');projection=root/('mmproj-Qwen3VL-'+label+'-Instruct-Q8_0.gguf')
 assert model_file.is_file() and projection.is_file(),'Exact approved model or projection file unavailable'
 runtime=root/'llama-b10688'
 cmd=[str(runtime/'llama-server'),'-m',str(model_file),'--mmproj',str(projection),'--alias',model,'--host','127.0.0.1','--port',str(port),'--api-key-file',str(keyfile),'--offline','--no-webui','--no-agent','--no-webui-mcp-proxy','--log-disable','-c','8192','-np','1','-t','4','-tb','4','-ngl','0','--no-mmproj-offload','--image-max-tokens','1024']

@@ -161,6 +161,33 @@ def wait_settled_native_paint(wid,box,verify):
     print('Ghost diagnostic: second grounded final pose did not settle within original paint deadline',flush=True)
     raise AssertionError(reason)
 
+def wait_owned_clear(wid,rect,baseline_pointer,baseline_focus,quiet,cancelled):
+    start=time.monotonic();clear_deadline=start+1.3;cleared=None;visible_checks=0;hidden_checks=0
+    while not cancelled.is_set():
+        assert pointer()==baseline_pointer,'Physical pointer changed before owned terminal quiet'
+        assert proc('xdotool','getwindowfocus')==baseline_focus,'Native focus changed before owned terminal quiet'
+        current=windows()
+        if current:
+            assert current==[wid],'Multiple or replaced native ghost windows before terminal quiet'
+            assert cleared is None,'Ghost reappeared after actual clear before terminal quiet'
+            assert geometry(wid)==rect,'Settled ghost moved before terminal clear'
+            assert input_shape_empty(wid),'Ghost native X11 input region is not empty'
+            visible_checks+=1
+        else:
+            assert shape_rectangles(wid,0)==(0,[]) and shape_rectangles(wid,2)==(0,[]),'Hidden ghost native bounding/input shape not empty'
+            if cleared is None:
+                cleared=time.monotonic()
+                if cleared>=clear_deadline:raise AssertionError('Ghost did not clear by original pose lifetime bound')
+                print('Ghost diagnostic: actual native unmap and empty bounding/input after second pose, elapsed_ms='+str(round((cleared-start)*1000)),flush=True)
+            hidden_checks+=1
+        now=time.monotonic()
+        if cleared is None and now>=clear_deadline:raise AssertionError('Ghost did not clear by original pose lifetime bound')
+        if quiet.is_set() and cleared is not None:
+            print('PASS native ghost at actual owned terminal quiet before fixture UI: continuous sampled pointer/focus and empty INPUT, clear/unmap, no reappearance; visible_checks='+str(visible_checks)+' hidden_checks='+str(hidden_checks),flush=True)
+            return
+        time.sleep(.025)
+    raise AssertionError('Ghost verification ended before completion')
+
 def save_native_crop(path,raw):
     assert len(raw)==48*48*3
     subprocess.run(['convert','-size','48x48','-depth','8','rgb:-',str(path)],input=raw,stderr=subprocess.DEVNULL,check=True,timeout=2)
@@ -169,7 +196,7 @@ def read_state(path):return json.loads(path.read_text())
 
 class GhostProof:
     def __init__(self,root,pid,window,state,button,entry):
-        self.root=pathlib.Path(root);self.pid=pid;self.window=window;self.state=pathlib.Path(state);self.release=threading.Event();self.clicked=threading.Event();self.second_seen=threading.Event();self.cancelled=threading.Event();self.done=threading.Event();self.failure=None;self.visible=None;self.worker=None
+        self.root=pathlib.Path(root);self.pid=pid;self.window=window;self.state=pathlib.Path(state);self.release=threading.Event();self.clicked=threading.Event();self.second_seen=threading.Event();self.owned_quiet=threading.Event();self.cancelled=threading.Event();self.done=threading.Event();self.failure=None;self.visible=None;self.worker=None
         assert os.environ.get('FREEFALL_VERIFY_ROOT')==str(self.root) and os.environ.get('DISPLAY','').startswith(':') and os.geteuid()!=0
         assert not windows(),'Ghost visible before original consent'
         self.button=tuple(button);self.entry=tuple(entry);self.probe=None;self.capture_out=None;self.probe_err=None;self.stage='prepared';self.failed_stage=None
@@ -178,7 +205,7 @@ class GhostProof:
         self.stage=stage
         print('Ghost diagnostic stage: '+stage,flush=True)
     def report_failure(self):
-        allowed={'Multiple native ghost windows','Unexpected native cursor scale in fixed Xvfb fixture','Original scoped AX action moved physical system pointer','Ghost stole native focus','Ghost native X11 input region is not empty','Native cursor not actually painted','Ghost disappeared before capture exclusion proof','Ghost appeared in exact original private capture backend output','Did not obtain target-only frame while ghost was visible','Ghost disappeared before click-through','Explicit physical click through visible ghost did not reach independent fixture','Second scoped AX action moved physical system pointer','Second ghost input region not empty','Ghost did not reach independent second widget location','Second cursor not actually painted','No real authenticated ghost over independent actual entry after core action','No real authenticated ghost over independent actual button after core action','Original consent/pointer baseline not established','Actual native cursor click-through was not proved','Second actual ghost location was not proved','Ghost verification ended before completion'}
+        allowed={'Multiple native ghost windows','Unexpected native cursor scale in fixed Xvfb fixture','Original scoped AX action moved physical system pointer','Ghost stole native focus','Ghost native X11 input region is not empty','Native cursor not actually painted','Ghost disappeared before capture exclusion proof','Ghost appeared in exact original private capture backend output','Did not obtain target-only frame while ghost was visible','Ghost disappeared before click-through','Explicit physical click through visible ghost did not reach independent fixture','Second scoped AX action moved physical system pointer','Second ghost input region not empty','Ghost did not reach independent second widget location','Second cursor not actually painted','No real authenticated ghost over independent actual entry after core action','No real authenticated ghost over independent actual button after core action','Original consent/pointer baseline not established','Actual native cursor click-through was not proved','Second actual ghost location was not proved','Ghost verification ended before completion','Physical pointer changed before owned terminal quiet','Native focus changed before owned terminal quiet','Multiple or replaced native ghost windows before terminal quiet','Ghost reappeared after actual clear before terminal quiet','Settled ghost moved before terminal clear','Hidden ghost native bounding/input shape not empty','Ghost did not clear by original pose lifetime bound'}
         reason=str(self.failure) if isinstance(self.failure,AssertionError) and str(self.failure) in allowed else ('none' if self.failure is None else type(self.failure).__name__)
         status=None if self.probe is None else self.probe.poll()
         signatures=[]
@@ -309,7 +336,9 @@ class GhostProof:
                                 print('Ghost diagnostic: second native matching pixels='+str(matching_pixels(raw))+' byte_count='+str(len(raw)),flush=True)
                                 assert len(raw)==gw*gh*3 and matching_pixels(raw)>=20,'Second cursor not actually painted'
                                 print('PASS native ghost second genuine state: exact independent entry hotspot, distinct real position, unchanged pointer, transparent input',flush=True)
-                                self.second_seen.set();self.done.set();return
+                                self.second_seen.set();self.mark('await-native-clear-and-owned-quiet')
+                                wait_owned_clear(current[0],final_rect,self.baseline_pointer,self.baseline_focus,self.owned_quiet,self.cancelled)
+                                self.done.set();return
                         time.sleep(.02)
                     raise AssertionError('No real authenticated ghost over independent actual entry after core action')
                 time.sleep(.02)
@@ -318,11 +347,12 @@ class GhostProof:
         except Exception as e:
             self.failure=e;self.failed_stage=self.stage;self.report_failure();self.clicked.set();self.second_seen.set();self.done.set()
     def finish(self):
+        self.mark('owned-quiet-before-terminal-ui')
+        self.owned_quiet.set()
         if not self.done.wait(10):raise AssertionError('Native ghost monitor did not complete')
         if self.failure:raise self.failure
-        assert pointer()==self.baseline_pointer,'Second scoped AX action moved physical pointer'
-        until=time.monotonic()+3
-        while time.monotonic()<until and windows():time.sleep(.05)
+        assert pointer()==self.baseline_pointer,'Physical pointer changed before owned terminal quiet'
+        assert proc('xdotool','getwindowfocus')==self.baseline_focus,'Native focus changed before owned terminal quiet'
         assert not windows(),'Ghost still visible after task completion/clear'
     def close(self):
         self.cancelled.set()
@@ -335,6 +365,7 @@ class GhostProof:
             except subprocess.TimeoutExpired:self.probe.kill();self.probe.wait()
         if self.capture_out:self.capture_out.close()
         if self.probe_err:self.probe_err.close()
+
 
 
 
