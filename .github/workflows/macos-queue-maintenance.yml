@@ -1,0 +1,122 @@
+name: Cancel superseded macOS build runs
+on:
+  push:
+    branches:
+      - macos-queue-maintenance-057
+    paths:
+      - .github/workflows/macos-queue-maintenance.yml
+permissions:
+  actions: write
+jobs:
+  cancel-obsolete:
+    if: github.repository == 'Persik1232155/freefall-UI' && github.ref == 'refs/heads/macos-queue-maintenance-057'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      PYTHONOPTIMIZE: "0"
+    steps:
+      - name: Verify and cancel only superseded macOS runs
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          import os
+          import time
+          import urllib.error
+          import urllib.request
+          
+          repo = "Persik1232155/freefall-UI"
+          branch = "refs/heads/macos-queue-maintenance-057"
+          assert os.environ["GITHUB_REPOSITORY"] == repo
+          assert os.environ["GITHUB_REF"] == branch
+          targets = {
+            "51742385203": [
+              "eb8b736f1444c6bd17c3b1631ed986f9121f2981",
+              "Freefall Desktop macOS native executor verification",
+              467626323
+            ],
+            "51743053950": [
+              "5228a5d1c6c61ba8811063141525ace35c5332b0",
+              "Freefall Desktop Apple silicon cross-build candidate",
+              467739629
+            ],
+            "51743053869": [
+              "5228a5d1c6c61ba8811063141525ace35c5332b0",
+              "Freefall Desktop macOS native executor verification",
+              467626323
+            ],
+            "51745374007": [
+              "10d9a13a99e65b070dedc90035a230bba1734a50",
+              "Freefall Desktop macOS native executor verification",
+              467626323
+            ],
+            "51745374015": [
+              "10d9a13a99e65b070dedc90035a230bba1734a50",
+              "Freefall Desktop Apple silicon cross-build candidate",
+              467739629
+            ]
+          }
+          protected = {51745865088, 51745864977}
+          assert not (set(map(int, targets)) & protected)
+          headers = {
+              "Authorization": "Bearer " + os.environ["GH_TOKEN"],
+              "Accept": "application/vnd.github+json",
+              "X-GitHub-Api-Version": "2022-11-28",
+              "User-Agent": "Freefall-macOS-queue-maintenance"
+          }
+          
+          def get(run_id):
+              url = f"https://api.github.com/repos/{repo}/actions/runs/{run_id}"
+              with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=20) as res:
+                  run = json.load(res)
+              sha, name, workflow_id = targets[run_id]
+              assert run["id"] == int(run_id)
+              assert run["repository"]["full_name"] == repo and run["head_repository"]["full_name"] == repo
+              assert run["head_branch"] == "desktop-macos" and run["head_sha"] == sha
+              assert run["name"] == name and run["workflow_id"] == workflow_id and run["event"] == "push"
+              return run
+          
+          active = {"queued", "in_progress"}
+          for run_id in targets:
+              run = get(run_id)
+              print(f"Verified {run_id} {run['head_sha']} {run['status']}", flush=True)
+          
+          requested = []
+          for run_id in targets:
+              run = get(run_id)
+              if run["status"] not in active:
+                  print(f"Skip {run_id}: {run['status']}", flush=True)
+                  continue
+              url = f"https://api.github.com/repos/{repo}/actions/runs/{run_id}/cancel"
+              try:
+                  req = urllib.request.Request(url, data=b"", headers=headers, method="POST")
+                  with urllib.request.urlopen(req, timeout=20) as res:
+                      assert res.status == 202
+                  requested.append(run_id)
+                  print(f"Cancellation accepted for {run_id}", flush=True)
+              except urllib.error.HTTPError as error:
+                  if error.code == 409 and get(run_id)["status"] == "completed":
+                      print(f"Skip {run_id}: completed before cancellation", flush=True)
+                      continue
+                  raise
+          
+          for _ in range(6):
+              if not requested:
+                  break
+              pending = []
+              for run_id in requested:
+                  run = get(run_id)
+                  if run["status"] == "completed":
+                      print(f"Verified {run_id}: completed, {run['conclusion']}", flush=True)
+                  else:
+                      pending.append(run_id)
+              requested = pending
+              if requested:
+                  time.sleep(5)
+          for run_id in requested:
+              run = get(run_id)
+              print(f"Cancellation requested; current {run_id}: {run['status']}", flush=True)
+          
+          PY
