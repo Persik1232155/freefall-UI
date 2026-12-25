@@ -15,6 +15,7 @@ try:
             wid=candidates[-1];break
         except (subprocess.CalledProcessError,IndexError):time.sleep(.25)
     else:raise RuntimeError('Actual Tauri window unavailable')
+    ui.pid=int(ui.xdo('getwindowpid',wid).strip());assert ui.pid==app.pid
     ui.xdo('windowmap',wid);ui.xdo('windowraise',wid);ui.xdo('windowmove',wid,0,0);ui.xdo('windowsize',wid,1240,810);ui.xdo('windowfocus',wid);time.sleep(3)
     assert not list((home/'config').rglob('provider-settings.json'))
     ui.direct_setup(wire,endpoint,key)
@@ -27,15 +28,16 @@ try:
     assert cfg=={'provider':'openai-compatible','model':wire,'baseUrl':endpoint,'openCodeSync':False},'Actual native persisted direct provider/model/recipient mismatch'
     assert key not in paths[0].read_text() and paths[0].stat().st_mode&0o077==0
     print('PASS: actual native Tauri user controls saved exact synthetic provider, model, recipient; key not persisted; no model/engine call',flush=True)
-    ui.click(*ui.locate('Diagnostics',(0,90,235,695),12))
+    ui.click(*ui.actual_hit('Diagnostics',(0,90,244,695),12))
     ui.locate('System check',(235,85,1000,695),15)
     sentinel='UNRELATED-CLIPBOARD-SENTINEL'
     subprocess.run(['xclip','-i','-selection','clipboard'],input=sentinel,text=True,check=True,timeout=5)
-    ui.click(*ui.locate('Copy report',(235,0,1000,160),12));time.sleep(.4)
+    ui.click(*ui.actual_hit('Copy report',(244,0,996,160),12));time.sleep(.4)
     report=ui.clipboard()
     assert report!=sentinel and 'Task active: no' in report.splitlines() and key not in report and wire not in report
     print('PASS: actual native Diagnostics Copy report independently states Task active: no and omits synthetic key/model ID',flush=True)
 except Exception:
+    print('Synthetic actual accessibility diagnostic='+json.dumps(ui.access(['Assistant','Models & providers','Direct providers','Find a provider','OpenAI compatible','Model ID','API key','API endpoint','Save & select','Selected','Not selected','Diagnostics','System check','Copy report']),separators=(',',':')),flush=True)
     ui.diagnostic(['Assistant','Models & providers','Direct providers','Find a provider','OpenAI compatible','Model ID','API key','API endpoint','Save & select','Selected','Not selected','Diagnostics','System check','Copy report','Error'])
     raise
 finally:

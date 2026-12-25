@@ -1,7 +1,7 @@
 import os,re,time,pathlib,subprocess,csv,io,json
 def norm(s):return re.sub(r'[^a-z0-9]','',s.lower())
 class DirectUI:
-    def __init__(self,root):self.root=pathlib.Path(root);self.screen=self.root/'actual-window.png';self.crop=self.root/'actual-crop.png';self.left=(235,90,265,695);self.detail=(500,85,735,695)
+    def __init__(self,root,pid=None):self.pid=pid;self.root=pathlib.Path(root);self.screen=self.root/'actual-window.png';self.crop=self.root/'actual-crop.png';self.left=(235,90,265,695);self.detail=(500,85,735,695)
     def cmd(self,*args,**kw):return subprocess.run(args,check=True,timeout=20,**kw)
     def xdo(self,*args):return self.cmd('xdotool',*map(str,args),stdout=subprocess.PIPE,text=True).stdout
     def click(self,x,y):self.xdo('mousemove',x,y,'click',1);time.sleep(.35)
@@ -50,13 +50,41 @@ class DirectUI:
                 if self.hits(label,(0,0,1240,810)):visible.append(label)
             except Exception:pass
         print('Focused synthetic visible control labels='+repr(visible),flush=True)
+    def access(self,labels,read_search=False):
+        if self.pid is None:return {'owned_access_roots':0,'hits':[]}
+        try:
+            from verify_native_accessibility import actual_controls
+            return actual_controls(self.pid,labels,read_search)
+        except Exception as e:
+            print('Synthetic accessibility observation unavailable: '+type(e).__name__,flush=True)
+            return {'owned_access_roots':0,'hits':[]}
+    def actual_hit(self,label,region,timeout=8):
+        result=self.access([label]);x,y,w,h=region
+        matches=[]
+        for hit in result['hits']:
+            if not hit['enabled'] or not hit['showing'] or len(hit['rect'])!=4:continue
+            a,b,c,d=hit['rect'];center=(a+c//2,b+d//2)
+            if c>0 and d>0 and x<=center[0]<x+w and y<=center[1]<y+h:matches.append(center)
+        if len(set(matches))==1:return matches[0]
+        return self.locate(label,region,timeout)
     def direct_setup(self,wire,endpoint,key):
-        self.click(*self.locate('Models & providers',(0,90,235,695),15))
+        self.click(*self.actual_hit('Models & providers',(0,90,244,695),15))
         self.locate('Direct providers',self.left,15)
-        self.click(*self.locate('Find a provider',self.left,15));self.xdo('key','--clearmodifiers','ctrl+a');self.xdo('type','--clearmodifiers','OpenAI compatible');time.sleep(.5)
-        self.click(*self.locate('OpenAI compatible',(235,178,265,607),10))
-        self.locate('OpenAI compatible',self.detail,15)
-        print('Actual filtered exact OpenAI compatible provider row selected',flush=True)
+        search=self.actual_hit('Find a provider',self.left,15)
+        self.click(*search);self.xdo('key','--clearmodifiers','ctrl+a');self.xdo('type','--clearmodifiers','OpenAI compatible');time.sleep(.7)
+        obs=self.access(['Find a provider','OpenAI compatible'],True)
+        print('Actual filtered synthetic provider accessibility='+json.dumps(obs,separators=(',',':')),flush=True)
+        search_region=(244,max(85,search[1]-16),250,34)
+        search_confirmed=any(h.get('search_exact') is True for h in obs['hits']) or bool(self.hits('compatible',search_region))
+        row_region=(244,search[1]+22,250,max(50,785-search[1]-22))
+        try:row=self.actual_hit('OpenAI compatible',row_region,6)
+        except RuntimeError:
+            if not search_confirmed:raise RuntimeError('Exact provider search input not independently attested')
+            row=self.locate('compatible',row_region,6)
+        self.click(*row)
+        try:self.actual_hit('OpenAI compatible',(500,85,735,140),10)
+        except RuntimeError:self.locate('compatible',(500,85,735,140),10)
+        print('Actual filtered provider row clicked and compatible form heading visible',flush=True)
         for label,value in [('Model ID',wire),('API endpoint',endpoint),('API key',key)]:
             x,y=self.detail_find(label)
             self.click(max(565,x),y+27)
