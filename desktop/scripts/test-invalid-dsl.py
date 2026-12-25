@@ -17,3 +17,10 @@ for args in ((request(text),dict(INITIAL,count=1),0),(request(text),dict(INITIAL
     except ValueError:pass
     else:raise AssertionError('Invalid stress fixture allowed wrong state, ambiguous ID or excess request')
 print('PASS: every bounded invalid response contains only unknown verb for actual unique current scoped ID; mutated/ambiguous state refused')
+
+raw=[{'role':'user','content':[{'type':'text','text':text},image]}]
+assert invalid_dsl_response(raw,dict(INITIAL),0,require_managed=False)=='qa_invalid_command #1\n'
+try:invalid_dsl_response(raw,dict(INITIAL),0,require_managed=True)
+except ValueError:pass
+else:raise AssertionError('Raw direct request incorrectly accepted as managed')
+print('PASS: direct actual-form raw AX table only on explicit direct fixture route, same unknown DSL')

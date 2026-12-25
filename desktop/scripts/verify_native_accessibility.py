@@ -53,7 +53,7 @@ def actual_controls(window_pid,labels,read_search=False,expected_values=None):
     return {'owned_access_roots':root_count,'visited':len(seen),'hits':hits}
 
 def normalized_text(s):return ' '.join(s.split())
-def actual_visible_text(window_pid,expected,region):
+def actual_visible_text(window_pid,expected,region,exact=False,max_height=810):
     own=descendants(window_pid);session=Gio.bus_get_sync(Gio.BusType.SESSION,None)
     address=session.call_sync('org.a11y.Bus','/org/a11y/bus','org.a11y.Bus','GetAddress',None,None,Gio.DBusCallFlags.NONE,4000,None).unpack()[0]
     conn=Gio.DBusConnection.new_for_address_sync(address,Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT|Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION,None,None)
@@ -79,7 +79,7 @@ def actual_visible_text(window_pid,expected,region):
             if len(box)==1 and isinstance(box[0],(list,tuple)):box=box[0]
             if len(box)!=4:continue
             x,y,w,h=box
-            if not (0<w<=1000 and 0<h<=810 and rx<=x+w//2<rx+rw and ry<=y+h//2<ry+rh):continue
+            if not (0<w<=1000 and 0<h<=max_height and rx<=x+w//2<rx+rw and ry<=y+h//2<ry+rh):continue
             name=call(ref,'org.freedesktop.DBus.Properties','Get',GLib.Variant('(ss)',('org.a11y.atspi.Accessible','Name')))[0]
             texts=[name]
             # Read text only from scoped modal nodes, and only compare supplied
@@ -93,7 +93,7 @@ def actual_visible_text(window_pid,expected,region):
                 if isinstance(value,str) and len(value)<=32000:
                     body=normalized_text(value)
                     for key in found:
-                        if normalized_text(key) in body:found[key]=True
+                        if (body==normalized_text(key) if exact else normalized_text(key) in body):found[key]=True
             if all(found.values()):break
         except GLib.Error:pass
     return {'owned_access_roots':count,'visited':len(seen),'matches':found}

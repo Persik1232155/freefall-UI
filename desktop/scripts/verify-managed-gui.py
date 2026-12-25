@@ -1,8 +1,8 @@
-import os,sys,pathlib,subprocess,time,socket,urllib.request,json,base64,secrets,threading,http.server,re
+import os,sys,pathlib,subprocess,time,socket,urllib.request,json,base64,secrets,threading,http.server,re,select
 from urllib.parse import quote
 from verify_task_terminal import classify_terminal,is_success
 from verify_owned_task import OwnedTask,explicit_core_failure,explicit_core_user_stop
-from verify_native_accessibility import actual_controls,descendants
+from verify_native_accessibility import actual_controls,actual_visible_text,descendants
 from verify_direct_ui import DirectUI
 from verify_task_controls import TaskControls
 from verify_invalid_dsl import invalid_dsl_response
@@ -17,7 +17,7 @@ assert all(l.split()[0]=='lo' for l in pathlib.Path('/proc/net/route').read_text
 proof=root/'proof'; proof.mkdir(exist_ok=True)
 cli=home/'.local/bin/opencode'
 phase=sys.argv[1]
-qa=phase=='qa';direct_mock=phase=='direct-mock-action';direct_smoke=phase=='direct-click-guided' or direct_mock;route=os.environ.get('FREEFALL_QA_ROUTE','R1') if qa else ('R5' if direct_smoke else 'R1')
+qa=phase=='qa';direct_mock=phase in ('direct-mock-action','direct-mock-invalid','direct-mock-cancel','direct-mock-cancel-escape');direct_smoke=phase=='direct-click-guided' or direct_mock;route=os.environ.get('FREEFALL_QA_ROUTE','R1') if qa else ('R5' if direct_smoke else 'R1')
 assert route in ('R1','R2','R3','R4','R5')
 direct=route=='R5';legacy=route in ('R1','R2','R3')
 expected_cli='2.3.0' if legacy else '2.6.7'
@@ -27,14 +27,14 @@ real=phase in ('real','real-click','real-click-guided','real-type-guided','direc
 folder=phase=='real-folder'
 folder_path=root/'folder-fixture';folder_ready=root/'folder-ready.json'
 mock_action=phase in ('mock-action','direct-mock-action')
-mock_invalid=phase=='mock-invalid';mock_cancel=phase=='mock-cancel';mock_transport=mock_invalid or mock_cancel
+mock_invalid=phase in ('mock-invalid','direct-mock-invalid');mock_cancel=phase in ('mock-cancel','direct-mock-cancel','direct-mock-cancel-escape');mock_transport=mock_invalid or mock_cancel
 ghost_mode=os.environ.get('FREEFALL_VERIFY_GHOST')=='1'
 assert not ghost_mode or mock_action, 'Ghost proof only runs deterministic synthetic Background phase'
 ghost=None
 if ghost_mode:
     from verify_ghost_overlay import GhostProof
 private=real or mock_action or mock_transport
-controls=phase in ('mock-action','direct-mock-action','mock-invalid','mock-cancel','real-click','real-click-guided','direct-click-guided')
+controls=phase in ('mock-action','direct-mock-action','mock-invalid','mock-cancel','direct-mock-invalid','direct-mock-cancel','direct-mock-cancel-escape','real-click','real-click-guided','direct-click-guided')
 control_state=root/'control-state.json'
 alias='migration-fixture/claude-fable-5-1@default'
 wire=os.environ['FREEFALL_VISION_MODEL'] if real else 'synthetic-migrated-vision'
@@ -43,7 +43,7 @@ endpoint=os.environ['FREEFALL_VISION_BASE_URL'] if real else 'http://127.0.0.1:1
 assert endpoint.startswith('http://127.0.0.1:') and endpoint.endswith('/v1')
 if direct and not direct_mock:
     req=urllib.request.Request(endpoint+'/models',headers={'Authorization':'Bearer '+key});opener=urllib.request.build_opener(urllib.request.ProxyHandler({}));ids=[x['id'] for x in json.load(opener.open(req,timeout=4))['data']];assert ids==[wire],'Direct model must be actually reported by exact local authenticated recipient'
-calls=[];gateway_errors=[];first_request=threading.Event();cancel_release=threading.Event()
+calls=[];gateway_errors=[];first_request=threading.Event();cancel_release=threading.Event();cancel_peer_closed=threading.Event()
 def access_connection():
     from gi.repository import Gio,GLib
     session=Gio.bus_get_sync(Gio.BusType.SESSION,None)
@@ -126,14 +126,23 @@ class Gateway(http.server.BaseHTTPRequestHandler):
                 if any(c['action']=='type' for c in calls):ghost.wait_second()
             if mock_cancel:
                 from verify_prompt_envelope import decode_user
-                decoded=decode_user(m[-1],require_managed=True);assert decoded['images']>=1
+                decoded=decode_user(m[-1],require_managed=not direct);assert decoded['images']>=1
                 assert not calls,'Unexpected second provider request during cancellation hold'
-                calls.append({'image':image,'tools':tools,'roles':[v['role'] for v in m],'action':'hold'})
+                held={'image':image,'tools':tools,'roles':[v['role'] for v in m],'action':'hold','closed_ns':None};calls.append(held)
                 first_request.set()
-                if not cancel_release.wait(35):raise RuntimeError('Bounded synthetic cancellation hold expired')
-                return
+                deadline=time.monotonic()+35
+                while time.monotonic()<deadline:
+                    try:
+                        readable,_,_=select.select([self.connection],[],[],.025)
+                        closed=bool(readable and self.connection.recv(1,socket.MSG_PEEK|socket.MSG_DONTWAIT)==b'')
+                    except (ConnectionResetError,BrokenPipeError,OSError):closed=True
+                    if closed:
+                        held['closed_ns']=time.monotonic_ns();cancel_peer_closed.set()
+                        print('Actual held synthetic model connection closed without output',flush=True)
+                        return
+                raise RuntimeError('Bounded held synthetic model peer close not observed')
             if mock_invalid:
-                out=invalid_dsl_response(m,json.loads(control_state.read_text()),len(calls));action='invalid_dsl'
+                out=invalid_dsl_response(m,json.loads(control_state.read_text()),len(calls),require_managed=not direct);action='invalid_dsl'
                 print('Synthetic non-LLM transport: returning exclusively unknown DSL verb for current scoped ID',flush=True)
             else:out,action=deterministic_action(m) if mock_action else ('say "Synthetic GUI verified"\ndone "Synthetic test complete"\n','preview')
             sent={'image':image,'tools':tools,'roles':[v['role'] for v in m],'action':action,'sse_done_sent':False};calls.append(sent)
@@ -395,7 +404,7 @@ def fresh_clipboard_from(label):
         if raw and raw!=sentinel:return raw[:65536]
         time.sleep(.15)
     raise RuntimeError('Actual copied current transcript/report unavailable or stale')
-def terminal_after_owned(tracker,timeout=35,expected_cancel=False):
+def terminal_after_owned(tracker,timeout=35,expected_cancel=False,before_ui=None):
     deadline=time.monotonic()+timeout
     while time.monotonic()<deadline:
         state=tracker.poll()
@@ -403,38 +412,61 @@ def terminal_after_owned(tracker,timeout=35,expected_cancel=False):
         time.sleep(.3)
     else:raise RuntimeError('Actual owned original task processes did not reach sustained quiet')
     print('Actual original brain and client exited; both exact identities gone for >=3s',flush=True)
+    if before_ui is not None:before_ui()
     xdo('windowraise',wid);xdo('windowfocus',wid)
-    status=task_terminal()
-    error_visible=any(h['showing'] for h in owned_control_query(['Error']))
-    stopped_visible=any(h['showing'] for h in owned_control_query(['Stopped.']))
-    if not status:
-        f=screen('terminal-after-owned-exit')
-        if phrase_visible('Task output',f) and phrase_visible('Export',f) and phrase_visible('Ended',f) and phrase_visible('Session finished',f):status='finished'
-    native_stopped=status=='stopped'
-    raw=None;transcript_source='unavailable';idle_source='unavailable'
-    try:
-        raw=fresh_clipboard_from('Copy');transcript_source='fresh_clipboard'
-    except Exception:
-        print('Actual task transcript clipboard unavailable; trying separate native private Export consent',flush=True)
-        try:
-            raw=native_private_export('output');transcript_source='fresh_private_export'
-        except Exception as e:
-            print('Actual private task output export unavailable: '+type(e).__name__,flush=True)
-    if raw is not None and explicit_core_failure(raw):status='error'
+    raw=None;transcript_source='unavailable';idle_source='unavailable';native_active_seen=False
     try:
         try:owned_click('Diagnostics')
         except RuntimeError:clickphrase('Diagnostics',timeout=6)
         wait('System check',15)
-        try:report=fresh_clipboard_from('Copy report');idle_source='fresh_diagnostic_clipboard'
-        except Exception:
-            report=native_private_export('report');idle_source='fresh_private_diagnostic_export'
-        if re.findall(r'^Task active:\s*(yes|no)\s*$',report,re.M)!=['no']:raise RuntimeError('Actual native UI report did not attest task inactive')
+        idle_deadline=time.monotonic()+35
+        while True:
+            try:report=fresh_clipboard_from('Copy report');source='fresh_diagnostic_clipboard'
+            except Exception:
+                report=native_private_export('report');source='fresh_private_diagnostic_export'
+            active=re.findall(r'^Task active:\s*(yes|no)\s*$',report,re.M)
+            if active==['no']:idle_source=source;break
+            if active==['yes']:native_active_seen=True
+            if active!=['yes'] or time.monotonic()>=idle_deadline:raise RuntimeError('Actual native UI report did not attest task inactive')
+            print('Actual owned core quiet; native task still active during cleanup, waiting for fresh report',flush=True)
+            time.sleep(.5)
         try:owned_click('Assistant')
         except RuntimeError:clickphrase('Assistant',timeout=6)
-        print('Actual fresh native diagnostic report independently attested Task active: no',flush=True)
+        print('Actual fresh native diagnostic report independently attested Task active: no; reading current Assistant transcript only now',flush=True)
     except Exception:
-        if not task_terminal():raise RuntimeError('Actual UI inactive state not independently attested')
+        try:owned_click('Assistant')
+        except RuntimeError:pass
+        if (native_active_seen and idle_source=='unavailable') or expected_cancel or not task_terminal():raise RuntimeError('Actual UI inactive state not independently attested')
         idle_source='exact_inactive_transcript'
+    status=task_terminal()
+    error_visible=any(h['showing'] for h in owned_control_query(['Error']))
+    stopped_visible=any(h['showing'] for h in owned_control_query(['Stopped.']))
+    labels=['Error','Ended','Stopped.','Session finished.']
+    bounds=[h['rect'] for h in owned_control_query(['Task output']) if h['showing'] and len(h['rect'])==4 and h['rect'][2]>0 and 100<h['rect'][1]<810]
+    if len(set(map(tuple,bounds)))==1:
+        output_y=bounds[0][1]
+        status_region=(244,max(85,output_y-240),996,min(240,output_y-85))
+        try:exact=actual_visible_text(owned_window_pid(),labels,status_region,exact=True,max_height=80)
+        except Exception:exact={'owned_access_roots':0}
+        if exact['owned_access_roots']>0:
+            matches=exact['matches'];error_visible=error_visible or matches['Error'];stopped_visible=stopped_visible or matches['Stopped.']
+            print('Actual owned exact pre-output terminal status text matches='+repr(matches),flush=True)
+            if matches['Ended'] and matches['Stopped.']:status='stopped'
+            elif matches['Ended'] and matches['Session finished.']:status='finished'
+            elif matches['Error'] and status in (None,'ended_unknown'):status='error'
+    native_stopped=status=='stopped'
+    if not status:
+        f=screen('terminal-after-native-idle')
+        if phrase_visible('Task output',f) and phrase_visible('Export',f) and phrase_visible('Ended',f) and phrase_visible('Session finished',f):status='finished'
+    try:
+        raw=fresh_clipboard_from('Copy');transcript_source='fresh_clipboard'
+    except Exception:
+        print('Actual task transcript clipboard unavailable after native idle; trying separate native private Export consent',flush=True)
+        try:
+            raw=native_private_export('output');transcript_source='fresh_private_export'
+        except Exception as e:
+            print('Actual private task output export unavailable after native idle: '+type(e).__name__,flush=True)
+    if raw is not None and explicit_core_failure(raw):status='error'
     stop_source=None
     if expected_cancel and raw is not None and explicit_core_user_stop(raw):
         stop_source='exact_original_core_escape_marker';status='stopped'
@@ -811,14 +843,26 @@ try:
             xdo('windowraise',wid);xdo('windowfocus',wid)
             assert int(xdo('getwindowfocus').strip())==int(wid),'Actual exact Freefall window not focused for Stop'
             owned_window_pid()
-            xdo('key','--clearmodifiers','Escape','Escape')
-            print('Actual documented Esc x 2 stop shortcut sent to exact focused owned window during held request',flush=True)
+            if phase=='direct-mock-cancel':
+                evidence=owned_control_query(['Stop','Stop active task'])
+                print('Actual synthetic Stop candidates='+repr([{k:h[k] for k in ('label','role','rect','enabled','showing','interfaces')} for h in evidence]),flush=True)
+                point=task_controls().action_target('Stop',(244,80,996,710),timeout=10)
+                stop_request_ns=time.monotonic_ns()
+                click(*point)
+                print('Actual unique visible owned composer Stop Action clicked: '+str(point),flush=True)
+            else:
+                stop_request_ns=time.monotonic_ns()
+                xdo('key','--clearmodifiers','Escape','Escape')
+                print('Actual documented Esc x 2 stop shortcut sent to exact focused owned window during held request',flush=True)
         end=time.monotonic()+(35 if mock_cancel else 300)
         while time.monotonic()<end:
             if tracker.poll()['quiet_after_both']:break
             time.sleep(.5)
-        if mock_cancel:cancel_release.set()
-        terminal,terminal_transcript,terminal_evidence=terminal_after_owned(tracker,expected_cancel=mock_cancel)
+        if mock_cancel:
+            assert cancel_peer_closed.wait(5) and calls[0]['closed_ns']>=stop_request_ns,'Held provider connection did not close after actual Stop request'
+            cancel_release.set()
+            print('Actual held model request peer closed after Stop, before fixture release; no output delivered',flush=True)
+        terminal,terminal_transcript,terminal_evidence=terminal_after_owned(tracker,expected_cancel=mock_cancel,before_ui=ghost.finish if ghost_mode else None)
         if mock_transport:
             assert actual_oracle(),'Synthetic transport stress unexpectedly mutated scoped target'
             assert terminal==('stopped' if mock_cancel else 'error'),'Unexpected actual terminal status for synthetic transport stress'
@@ -846,7 +890,6 @@ try:
         screen('actual-control-result');action_at=time.monotonic()
         assert is_success(terminal),'Task reached terminal but did not attest successful completion: '+terminal
         assert actual_oracle(),'Independent fixture changed before session completion'
-        if ghost_mode:ghost.finish()
         if real_ghost_probe:print('Actual supplemental model ghost evidence: '+json.dumps(real_ghost_probe.finish(True),separators=(',',':')),flush=True)
         if mock_action:
             assert [x['action'] for x in calls if x['action']!='wait']==['press','type','done'] and all(x['image'] and x['tools']==0 for x in calls)
