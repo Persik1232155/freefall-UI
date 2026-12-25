@@ -93,7 +93,9 @@ jobs:
           test -x "$FREEFALL_CHROME"
           "$FREEFALL_CHROME" --version
           mkdir -p screenshots
-          for script in integration-test.cjs workspace-test.cjs advanced-test.cjs palette-test.cjs utilities-test.cjs motion-test.cjs; do
+          node build-locales.cjs
+          git diff --exit-code -- ui/locales
+          for script in integration-test.cjs workspace-test.cjs advanced-test.cjs palette-test.cjs utilities-test.cjs motion-test.cjs composer-test.cjs localization-test.cjs; do
             timeout 180 node "$script"
           done
 
@@ -117,7 +119,7 @@ jobs:
 
   release:
     needs: build
-    if: github.repository == 'Persik1232155/freefall-UI' && (startsWith(github.ref, 'refs/tags/desktop-v') || (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Build and publish Freefall Desktop v0.5.2 on Linux' && needs.build.outputs.version == '0.5.2') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish_release))
+    if: github.repository == 'Persik1232155/freefall-UI' && (startsWith(github.ref, 'refs/tags/desktop-v') || (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Build and publish Freefall Desktop v0.5.3 on Linux' && needs.build.outputs.version == '0.5.3') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish_release))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -184,7 +186,7 @@ jobs:
 
           - Arch/CachyOS: open the .pkg.tar.zst using your graphical package manager when available.
           - Thin AppImage: mark executable in your file manager. Requires glibc 2.39 or newer, GTK 3, WebKitGTK 4.1, PipeWire and a FUSE-capable Linux desktop.
-          - Startup errors generate a bounded private diagnostic; eligible Wayland graphics errors are retried once with the compatible renderer.
+          - The launcher checks the runtime before startup, offers supported package installation when safe, and reports blocked dependencies. The composer grows with text, optional typing motion is off by default, light palettes color the workspace, OpenCode profiles are searchable, and the interface is available offline in ten languages.
           - SHA-256 checksums in $sums.
 
           Native release tests and mock Chromium UI scenarios passed. The original engine checksum and embedded UI assets were verified in both packages. No live engine, screen capture, model providers or native desktop sessions were exercised in CI.

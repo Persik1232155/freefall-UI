@@ -49,6 +49,8 @@ mkdir -p "$CARGO_TARGET_DIR"
 export CARGO_TARGET_DIR="$(cd -- "$CARGO_TARGET_DIR" && pwd)"
 cd "$desktop/src-tauri"
 find ../ui -type f -print0 | sort -z | xargs -0 sha256sum > "$tmp/ui.sha256"
+bash "$desktop/scripts/test-preflight.sh"
+bash "$desktop/scripts/test-launcher.sh"
 cargo test --release --locked --features tauri/custom-protocol
 cargo build --release --locked --features tauri/custom-protocol
 sha256sum -c "$tmp/ui.sha256"
@@ -70,6 +72,7 @@ resource="$stage/usr/lib/Freefall Desktop"
 license="$stage/usr/share/licenses/freefall-desktop"
 install -Dm755 "$binary" "$stage/usr/bin/freefall-desktop"
 install -Dm755 "$desktop/scripts/freefall-desktop-launch" "$stage/usr/bin/freefall-desktop-launch"
+install -Dm755 "$desktop/scripts/freefall-linux-preflight" "$stage/usr/bin/freefall-linux-preflight"
 install -Dm755 "$core" "$resource/resources/core/Freefall-linux-x86_64.AppImage"
 install -Dm644 "$desktop/src-tauri/resources/core/SHA256SUMS" "$resource/resources/core/SHA256SUMS"
 install -Dm644 "$desktop/LICENSE-UPSTREAM" "$resource/_up_/LICENSE-UPSTREAM"
@@ -79,7 +82,9 @@ install -Dm644 "$desktop/THIRD_PARTY_NOTICES.md" "$license/THIRD_PARTY_NOTICES.m
 install -Dm644 "$desktop/ui/vendor/NOTICE.txt" "$license/GSAP-NOTICE.txt"
 install -Dm644 "$desktop/ui/fonts/DM-Sans-LICENSE.txt" "$license/DM-Sans-LICENSE.txt"
 install -Dm644 "$desktop/ui/fonts/Lora-LICENSE.txt" "$license/Lora-LICENSE.txt"
+install -Dm644 "$desktop/ui/fonts/Inter-LICENSE.txt" "$license/Inter-LICENSE.txt"
 install -Dm644 "$desktop/ui/brands/NOTICE.txt" "$license/Provider-brand-notice.txt"
+install -Dm644 "$desktop/ui/brands/LobeIcons-LICENSE.txt" "$license/LobeIcons-LICENSE.txt"
 
 for size in 32 128 256; do
   install -Dm644 "$desktop/src-tauri/icons/${size}x${size}.png" "$stage/usr/share/icons/hicolor/${size}x${size}/apps/freefall-desktop.png"
@@ -126,6 +131,9 @@ verify_tree() {
   test -x "$root/usr/bin/freefall-desktop-launch"
   bash -n "$root/usr/bin/freefall-desktop-launch"
   cmp "$desktop/scripts/freefall-desktop-launch" "$root/usr/bin/freefall-desktop-launch"
+  test -x "$root/usr/bin/freefall-linux-preflight"
+  bash -n "$root/usr/bin/freefall-linux-preflight"
+  cmp "$desktop/scripts/freefall-linux-preflight" "$root/usr/bin/freefall-linux-preflight"
   desktop-file-validate "$root/usr/share/applications/freefall-desktop.desktop"
   ldd "$root/usr/bin/freefall-desktop" > "$tmp/ldd-package"
   if grep -q 'not found' "$tmp/ldd-package"; then cat "$tmp/ldd-package" >&2; exit 1; fi

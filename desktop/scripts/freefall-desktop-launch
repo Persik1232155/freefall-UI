@@ -92,6 +92,14 @@ if [[ ! -x "$binary" ]]; then
     exit 127
 fi
 
+preflight="$dir/freefall-linux-preflight"
+if [[ ! -x "$preflight" ]]; then
+    : >"$logfile"
+    show_failure 127 "The dependency checker was not found beside its launcher."
+    exit 127
+fi
+"$preflight" "$binary" || exit $?
+
 status=0
 elapsed=0
 launch "$binary" "$@"

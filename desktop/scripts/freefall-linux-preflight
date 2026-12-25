@@ -1,0 +1,269 @@
+#!/usr/bin/env bash
+set -u
+umask 077
+
+can_dialog() {
+    [[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]] && { command -v kdialog >/dev/null || command -v zenity >/dev/null; }
+}
+
+notice() {
+    printf '%s\n' "$1" >&2
+    if [[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]]; then
+        if command -v kdialog >/dev/null && kdialog --title "Freefall Desktop" --sorry "$1"; then :
+        elif command -v zenity >/dev/null && zenity --error --title="Freefall Desktop" --no-markup --text="$1"; then :
+        elif command -v notify-send >/dev/null; then notify-send "Freefall Desktop" "$1" || true
+        fi
+    fi
+}
+
+ask() {
+    if command -v kdialog >/dev/null; then kdialog --title "Freefall Desktop dependencies" --yesno "$1"
+    elif command -v zenity >/dev/null; then zenity --question --title="Freefall Desktop dependencies" --no-markup --text="$1" --ok-label="Install" --cancel-label="Cancel"
+    else return 1
+    fi
+}
+
+distro() {
+    local identity
+    identity="$(awk -F= '/^(ID|ID_LIKE)=/ {gsub(/"/,"",$2); print $2}' /etc/os-release 2>/dev/null | tr '\n' ' ')"
+    case " $identity " in
+        *" arch "*|*" cachyos "*) printf arch ;;
+        *" debian "*|*" ubuntu "*) printf debian ;;
+        *) printf unsupported ;;
+    esac
+}
+
+package_for() {
+    local family="$1" lib="$2"
+    case "$lib" in
+        libgtk-3.so.*|libgdk-3.so.*) [[ "$family" == arch ]] && printf gtk3 || printf libgtk-3-0t64 ;;
+        libwebkit2gtk-4.1.so.*|libjavascriptcoregtk-4.1.so.*) [[ "$family" == arch ]] && printf webkit2gtk-4.1 || printf libwebkit2gtk-4.1-0 ;;
+        libayatana-appindicator3.so.*|libappindicator3.so.*) [[ "$family" == arch ]] && printf libayatana-appindicator || printf libayatana-appindicator3-1 ;;
+        libpipewire-0.3.so.*) [[ "$family" == arch ]] && printf libpipewire || printf libpipewire-0.3-0t64 ;;
+        libdbus-1.so.*) [[ "$family" == arch ]] && printf dbus || printf libdbus-1-3 ;;
+        libsoup-3.0.so.*) [[ "$family" == arch ]] && printf libsoup3 || printf libsoup-3.0-0 ;;
+        libcairo.so.*|libcairo-gobject.so.*) [[ "$family" == arch ]] && printf cairo || printf libcairo2 ;;
+        libgdk_pixbuf-2.0.so.*) [[ "$family" == arch ]] && printf gdk-pixbuf2 || printf libgdk-pixbuf-2.0-0 ;;
+        libglib-2.0.so.*|libgobject-2.0.so.*|libgio-2.0.so.*|libgmodule-2.0.so.*) [[ "$family" == arch ]] && printf glib2 || printf libglib2.0-0t64 ;;
+        *) return 1 ;;
+    esac
+}
+
+deps() {
+    local binary="$1" output cache loader_status=0
+    output="$(LC_ALL=C command ldd "$binary" 2>&1)" || loader_status=$?
+    if grep -Eq 'version .* not found|not a dynamic executable|Permission denied' <<<"$output"; then
+        printf 'incompatible\n'; return
+    fi
+    local missing
+    missing="$(awk '$2=="=>" && $3=="not" && $4=="found" {print $1}' <<<"$output")"
+    if (( loader_status != 0 )) && [[ -z "$missing" ]]; then printf 'incompatible\n'; return; fi
+    printf '%s\n' "$missing"
+    cache="$(LC_ALL=C command ldconfig -p 2>/dev/null)" || { printf 'incompatible\n'; return; }
+    if ! awk '$1=="libayatana-appindicator3.so.1" || $1=="libappindicator3.so.1" {if ($0 ~ /x86-64/) found=1} END{exit !found}' <<<"$cache"; then
+        printf 'libayatana-appindicator3.so.1\n'
+    fi
+    if ! awk '$1=="libpipewire-0.3.so.0" {if ($0 ~ /x86-64/) found=1} END{exit !found}' <<<"$cache"; then
+        printf 'libpipewire-0.3.so.0\n'
+    fi
+}
+
+signature_required() {
+    local level=" $1 "
+    level="${level//$'\n'/ }"
+    [[ "$level" =~ [[:space:]](Required|PackageRequired)[[:space:]] ]] || return 1
+    [[ ! "$level" =~ [[:space:]](Never|Optional|TrustAll|PackageNever|PackageOptional|PackageTrustAll)[[:space:]] ]]
+}
+
+safe_arch() {
+    command -v checkupdates >/dev/null && command -v pacman-conf >/dev/null || return 1
+    local level repos repo
+    level="$(command pacman-conf SigLevel 2>/dev/null)" || return 1
+    signature_required "$level" || return 1
+    repos="$(command pacman-conf --repo-list 2>/dev/null)" || return 1
+    [[ -n "$repos" ]] || return 1
+    while IFS= read -r repo; do
+        [[ "$repo" =~ ^[a-zA-Z0-9._+-]+$ ]] || return 1
+        level="$(command pacman-conf --repo "$repo" SigLevel 2>/dev/null)" || return 1
+        signature_required "$level" || return 1
+    done <<<"$repos"
+    local rc=0 updates plan name installed
+    timeout 45 checkupdates >/dev/null 2>&1 || rc=$?
+    [[ "$rc" == 2 ]] || return 1
+    updates="$(command pacman -Qu 2>&1)" || [[ -z "$updates" ]] || return 1
+    [[ -z "$updates" ]] || return 1
+    installed="$(command pacman -Qq 2>/dev/null)" || return 1
+    [[ -n "$installed" ]] || return 1
+    plan="$(LC_ALL=C command pacman -Sp --needed --print-format '%n' "$@" 2>/dev/null)" || return 1
+    [[ -n "$plan" ]] || return 1
+    while IFS= read -r name; do
+        [[ "$name" =~ ^[a-zA-Z0-9@._+-]+$ ]] || return 1
+        if grep -Fxq -- "$name" <<<"$installed"; then return 1; fi
+    done <<<"$plan"
+}
+
+safe_debian() {
+    local plan file
+    for file in /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+        [[ -f "$file" ]] || continue
+        [[ -r "$file" ]] || return 1
+        if grep -Eiq '^[[:space:]]*[^#].*(trusted|allow-insecure|allow-weak|allow-downgrade-to-insecure)[[:space:]]*=[[:space:]]*(yes|true|1)|^[[:space:]]*(Trusted|Allow-Insecure|Allow-Weak|Allow-Downgrade-To-Insecure):[[:space:]]*(yes|true|1)' "$file"; then return 1; fi
+    done
+    plan="$(LC_ALL=C command apt-get -s -o APT::Get::AllowUnauthenticated=false -o Acquire::AllowInsecureRepositories=false -o Acquire::AllowDowngradeToInsecureRepositories=false --no-install-recommends --no-upgrade --no-remove install "$@" 2>&1)" || return 1
+    if grep -Eiq '^(Remv |Inst [^ ]+ \[)|cannot be authenticated|unauthenticated packages' <<<"$plan"; then return 1; fi
+    grep -Eq '^[0-9]+ upgraded, [0-9]+ newly installed, [0-9]+ to remove' <<<"$plan" || return 1
+    grep -q '^0 upgraded, [1-9][0-9]* newly installed, 0 to remove' <<<"$plan"
+}
+
+safe_install() {
+    if [[ "$1" == arch ]]; then shift; safe_arch "$@"
+    elif [[ "$1" == debian ]]; then shift; safe_debian "$@"
+    else return 1
+    fi
+}
+
+remediation() {
+    if [[ "$1" == arch ]]; then
+        printf 'CachyOS/Arch cannot safely add these packages now. No partial or full system upgrade was started. If the package database or PGP signatures fail, repair them according to your distribution\x27s official package-manager instructions first. On CachyOS, open CachyOS Hello > Troubleshooting > Reset keyrings, then repair or resync packages if needed. Do not turn off signature checks. Reopen Freefall after the system package manager can install the required dependencies.'
+    else
+        printf 'Your distribution package manager could not plan an install without changing or removing existing packages. No upgrade or removal was started by Freefall. Use your system package manager to repair its package database or install the required libraries, then reopen Freefall.'
+    fi
+}
+
+install_packages() {
+    local family="$1"; shift
+    local pkg
+    [[ -t 0 && -t 1 ]] || return 1
+    [[ "$family" == "$(distro)" ]] || return 1
+    for pkg in "$@"; do
+        case "$family:$pkg" in
+            arch:gtk3|arch:webkit2gtk-4.1|arch:libayatana-appindicator|arch:libpipewire|arch:dbus|arch:libsoup3|arch:cairo|arch:gdk-pixbuf2|arch:glib2|debian:libgtk-3-0t64|debian:libwebkit2gtk-4.1-0|debian:libayatana-appindicator3-1|debian:libpipewire-0.3-0t64|debian:libdbus-1-3|debian:libsoup-3.0-0|debian:libcairo2|debian:libgdk-pixbuf-2.0-0|debian:libglib2.0-0t64) ;;
+            *) return 1 ;;
+        esac
+    done
+    (( $# > 0 )) || return 1
+    if ! safe_install "$family" "$@"; then printf '%s\n' "$(remediation "$family")"; return 1; fi
+    local rc=0
+    if [[ "$family" == arch ]]; then
+        /usr/bin/sudo /usr/bin/pacman -S --needed "$@" || rc=$?
+    else
+        /usr/bin/sudo /usr/bin/apt-get -o APT::Get::AllowUnauthenticated=false -o Acquire::AllowInsecureRepositories=false -o Acquire::AllowDowngradeToInsecureRepositories=false --no-install-recommends --no-upgrade --no-remove install "$@" || rc=$?
+    fi
+    if (( rc != 0 )); then
+        printf '\nInstallation did not complete. Review the package-manager error above.\nPress Enter to close this window.\n'
+        IFS= read -r _ || true
+    fi
+    return "$rc"
+}
+
+launch_terminal() {
+    if command -v konsole >/dev/null; then konsole --separate --nofork -e "$@"
+    elif command -v gnome-terminal >/dev/null; then gnome-terminal --wait -- "$@"
+    elif command -v xfce4-terminal >/dev/null; then xfce4-terminal --disable-server --execute "$@"
+    elif command -v kitty >/dev/null; then kitty -e "$@"
+    elif command -v alacritty >/dev/null; then alacritty -e "$@"
+    elif command -v foot >/dev/null; then foot -- "$@"
+    elif command -v wezterm >/dev/null; then wezterm start --always-new-process -- "$@"
+    elif command -v x-terminal-emulator >/dev/null; then x-terminal-emulator -e "$@"
+    elif command -v xterm >/dev/null; then xterm -e "$@"
+    else return 1
+    fi
+}
+
+install_window() {
+    local ticket="$1" rc=0; shift
+    [[ "$ticket" == */freefall-install.* && -d "$ticket" && ! -L "$ticket" && -O "$ticket" && "$(stat -c %a "$ticket")" == 700 ]] || return 1
+    [[ ! -e "$ticket/started" && ! -L "$ticket/started" && ! -e "$ticket/done" && ! -L "$ticket/done" ]] || return 1
+    (set -C; printf '%s\n' "$$" >"$ticket/started") || return 1
+    install_packages "$@" || rc=$?
+    (set -C; printf '%s\n' "$rc" >"$ticket/done") || return 1
+    return "$rc"
+}
+
+install_terminal() {
+    local self="$1" ticket term installer rc=1; shift
+    ticket="$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/freefall-install.XXXXXXXX")" || return 1
+    launch_terminal "$self" --install "$ticket" "$@" &
+    term=$!
+    for _ in {1..100}; do
+        [[ -s "$ticket/started" ]] && break
+        sleep 0.1
+    done
+    if [[ -s "$ticket/started" ]]; then
+        IFS= read -r installer <"$ticket/started" || installer=""
+        if [[ "$installer" =~ ^[0-9]+$ ]] && (( installer > 1 )); then
+            while [[ ! -s "$ticket/done" ]] && kill -0 "$installer" 2>/dev/null; do sleep 0.2; done
+            if [[ -s "$ticket/done" ]]; then IFS= read -r rc <"$ticket/done" || rc=1; fi
+        fi
+    fi
+    if [[ -s "$ticket/done" ]] || ! kill -0 "$term" 2>/dev/null; then wait "$term" 2>/dev/null || true; fi
+    rm -rf -- "$ticket"
+    [[ "$rc" =~ ^[0-9]+$ ]] && (( rc == 0 ))
+}
+
+main() {
+    local self="$1" binary="$2" glibc missing family lib pkg packages=() unknown=()
+    glibc="$(getconf GNU_LIBC_VERSION 2>/dev/null)" || glibc=""
+    if [[ "$glibc" != glibc\ * ]] || [[ "$(printf '%s\n' 2.39 "${glibc#glibc }" | sort -V | head -1)" != 2.39 ]]; then
+        notice "Freefall Desktop needs glibc 2.39 or newer. This system's C library is incompatible. Freefall will not upgrade your system automatically."
+        return 1
+    fi
+    missing="$(deps "$binary" | sed '/^$/d' | sort -u)"
+    [[ -n "$missing" ]] || return 0
+    family="$(distro)"
+    if [[ "$family" == unsupported ]]; then
+        notice "Freefall Desktop could not load required libraries:
+$missing
+
+Use your system package manager to install GTK 3, WebKitGTK 4.1, AppIndicator and PipeWire. Automatic installation is only available on supported Arch/CachyOS and Debian/Ubuntu systems."
+        return 1
+    fi
+    while IFS= read -r lib; do
+        if pkg="$(package_for "$family" "$lib")"; then packages+=("$pkg"); else unknown+=("$lib"); fi
+    done <<<"$missing"
+    mapfile -t packages < <(printf '%s\n' "${packages[@]}" | sed '/^$/d' | sort -u)
+    if (( ${#unknown[@]} )); then
+        notice "Freefall Desktop has an incompatible or unrecognized library dependency: ${unknown[*]}. Use your distribution package manager to repair its runtime libraries. No installation was attempted."
+        return 1
+    fi
+    local detail="Freefall Desktop needs these system packages before the window can open: ${packages[*]}."
+    if ! can_dialog || ! command -v sudo >/dev/null; then
+        notice "$detail Install them through your normal system package manager, then reopen Freefall."
+        return 1
+    fi
+    if ! ask "$detail
+
+Allow Freefall to check whether the package manager can safely install them? If safe, a visible package-manager window will ask for your normal authorization. No system upgrade will be forced and no password will be collected by Freefall."; then
+        return 1
+    fi
+    if ! safe_install "$family" "${packages[@]}"; then
+        notice "$(remediation "$family")
+
+Required packages: ${packages[*]}"
+        return 1
+    fi
+    if ! install_terminal "$self" "$family" "${packages[@]}"; then
+        notice "The package-manager installation did not complete.
+
+$(remediation "$family")
+
+Required packages: ${packages[*]}"
+        return 1
+    fi
+    if [[ -n "$(deps "$binary" | sed '/^$/d')" ]]; then
+        notice "Some dependencies are still unavailable. Reopen Freefall after the system package manager has successfully installed the required packages: ${packages[*]}."
+        return 1
+    fi
+}
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+    if [[ "${1:-}" == --install ]]; then
+        shift
+        (( $# >= 3 )) || exit 2
+        install_window "$@"
+    else
+        [[ $# == 1 ]] || exit 2
+        main "$0" "$1"
+    fi
+fi

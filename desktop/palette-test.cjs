@@ -27,6 +27,9 @@ const path=require('path');
   }
  }
  await p.reload();assert.equal(await p.locator('html').getAttribute('data-palette'),'slate');
+ await p.locator('.nav [data-nav=settings]').click();await p.locator('#theme').selectOption('light');const backgrounds=[];
+ for(const name of names){await p.locator('[data-palette-switch='+name+']').click();backgrounds.push(await p.locator('html').evaluate(e=>getComputedStyle(e).backgroundColor));}
+ assert.equal(new Set(backgrounds).size,4);assert(backgrounds.every(x=>x!=='rgb(255, 255, 255)'&&x!=='rgb(0, 0, 0)'));
  await p.locator('.nav [data-nav=settings]').click();await p.locator('[data-palette-switch=blue]').click();await p.locator('#theme').selectOption('light');await p.waitForTimeout(180);await p.screenshot({path:'screenshots/palettes-light.png'});
  await p.locator('.nav [data-nav=task]').click();await p.waitForTimeout(180);await p.screenshot({path:'screenshots/assistant.png'});await p.locator('.nav [data-nav=settings]').click();await p.locator('#theme').selectOption('dark');await p.locator('.nav [data-nav=task]').click();await p.waitForTimeout(180);await p.screenshot({path:'screenshots/dark.png'});
  await p.locator('.task-settings-button').click();await p.waitForTimeout(180);await p.screenshot({path:'screenshots/dark-drawer.png'});

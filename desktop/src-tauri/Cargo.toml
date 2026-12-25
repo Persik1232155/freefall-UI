@@ -1,6 +1,6 @@
 [package]
 name = "freefall-desktop"
-version = "0.5.2"
+version = "0.5.3"
 edition = "2021"
 description = "A native desktop shell for Freefall"
 license-file = "../LICENSE"

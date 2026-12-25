@@ -21,8 +21,8 @@ pub struct ProviderInfo {
 }
 
 const PROVIDERS: &[ProviderInfo] = &[
-    ProviderInfo { id: "openai", name: "OpenAI", description: "OpenAI Responses API · API key", default_model: "gpt-6-luna", default_base_url: Some("https://api.openai.com/v1"), auth: "api-key", available: true },
-    ProviderInfo { id: "chatgpt", name: "ChatGPT", description: "Codex CLI · browser sign-in from Settings", default_model: "", default_base_url: None, auth: "codex", available: true },
+    ProviderInfo { id: "openai", name: "OpenAI API", description: "OpenAI Responses API · API key", default_model: "gpt-6-luna", default_base_url: Some("https://api.openai.com/v1"), auth: "api-key", available: true },
+    ProviderInfo { id: "chatgpt", name: "Codex (ChatGPT)", description: "Codex CLI · browser sign-in from Settings", default_model: "", default_base_url: None, auth: "codex", available: true },
     ProviderInfo { id: "anthropic", name: "Claude", description: "Anthropic Messages API · API key", default_model: "claude-sonnet-5-6", default_base_url: Some("https://api.anthropic.com/v1"), auth: "api-key", available: true },
     ProviderInfo { id: "deepseek", name: "DeepSeek", description: "Native DeepSeek provider · vision-capable model required", default_model: "deepseek-flash", default_base_url: Some("https://api.deepseek.com"), auth: "api-key", available: true },
     ProviderInfo { id: "grok", name: "Grok", description: "Grok legacy Chat Completions compatibility · API key", default_model: "grok-4.7", default_base_url: Some("https://api.grok.com/v1"), auth: "api-key", available: true },
