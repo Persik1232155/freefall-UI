@@ -8,6 +8,32 @@ using Microsoft.Web.WebView2.WinForms;
 
 internal static class Program
 {
+    static void ConsentUi(string profile,string status)
+    {
+        Application.SetHighDpiMode(HighDpiMode.SystemAware);
+        Application.EnableVisualStyles();
+        using var form=new Form{Text="Freefall",ClientSize=new Size(850,600),StartPosition=FormStartPosition.CenterScreen};
+        using var ghost=new Form{Text="Freefall virtual cursor",ShowInTaskbar=false,FormBorderStyle=FormBorderStyle.None,ClientSize=new Size(48,48)};
+        _=ghost.Handle;
+        using var web=new WebView2{Dock=DockStyle.Fill};
+        form.Controls.Add(web);
+        form.Shown+=async (_,_)=>{
+            try{
+                var environment=await CoreWebView2Environment.CreateAsync(null,profile);
+                await web.EnsureCoreWebView2Async(environment);
+                var events=new List<Dictionary<string,JsonElement>>();
+                web.CoreWebView2.WebMessageReceived+=(_,e)=>{
+                    var value=JsonSerializer.Deserialize<Dictionary<string,JsonElement>>(e.TryGetWebMessageAsString());
+                    if(value==null||!value.ContainsKey("kind")||!value.ContainsKey("accepted"))return;
+                    events.Add(value);
+                    File.WriteAllText(status,JsonSerializer.Serialize(events));
+                };
+                web.NavigateToString("<html><body><p>Native synthetic sequential consent fixture</p><dialog id=\"dialog\"><form method=\"dialog\"><h2 id=\"dialog-title\"></h2><p id=\"dialog-body\"></p><footer><button value=\"cancel\">Cancel</button><button id=\"dialog-confirm\" value=\"confirm\">Allow this recipient</button></footer></form></dialog><script>const $=s=>document.querySelector(s),L={t:s=>s};function question(title,body,confirm=L.t(\"Continue\")){const d=$('#dialog');if(d.open)d.close('cancel');$('#dialog-title').textContent=title;$('#dialog-body').textContent=body;$('#dialog-confirm').textContent=confirm;return new Promise(resolve=>{d.addEventListener('close',()=>resolve(d.returnValue==='confirm'),{once:true});d.showModal()})};(async()=>{const remote=await question(\"OpenCode service remote consent\",\"Synthetic exact remote disclosure\",\"Allow this recipient\");chrome.webview.postMessage(JSON.stringify({kind:\"remote\",accepted:remote}));if(remote){const core=await question(\"Screen sharing consent\",\"Synthetic exact original disclosure\",\"Allow this recipient\");chrome.webview.postMessage(JSON.stringify({kind:\"core\",accepted:core}));}})();</script></body></html>");
+            }catch{File.WriteAllText(status,"[]");}
+        };
+        Application.Run(form);
+    }
+
     static void GhostUi(string profile,string status)
     {
         Application.SetHighDpiMode(HighDpiMode.SystemAware);
@@ -38,6 +64,7 @@ internal static class Program
         if(Environment.GetEnvironmentVariable("FREEFALL_HOST_PROBE")!="1") return;
         try
         {
+            if(args.Length==3&&args[0]=="consent-ui"){ConsentUi(args[1],args[2]);return;}
             if(args.Length==3&&args[0]=="ghost-ui"){GhostUi(args[1],args[2]);return;}
             if(args.Length==4&&args[0]=="extract"){MsiStatic.Extract(args[1],args[2],args[3]);return;}
             if(args.Length==2&&args[0]=="fixture"){MsiStatic.Fixture(args[1]);return;}

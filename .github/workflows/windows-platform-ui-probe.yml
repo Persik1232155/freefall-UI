@@ -1,4 +1,4 @@
-name: Verify observer readiness in nested protected WebView2 host (no release)
+name: Verify sequential native WebView2 consent close events (no release)
 on:
   push:
     branches:
@@ -35,11 +35,11 @@ jobs:
           $tokens=$null; $errors=$null
           [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'desktop/windows-service-probe/ghost-proof.ps1').Path,[ref]$tokens,[ref]$errors)|Out-Null
           if($errors.Count){$errors|Format-List;throw 'Native ghost observer parser failed'}
-      - name: Actual nested protected root and hidden WebView2 window readiness
+      - name: Actual sequential same-button native WebView2 consent
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
           $probe=(Resolve-Path "$env:RUNNER_TEMP/nested-observer-target/release/freefall-windows-service-probe.exe").Path
           $hostProbe=(Resolve-Path 'desktop/windows-host-probe/bin/Release/net8.0-windows/HostProbe.exe').Path
-          node desktop/windows-service-probe/ghost-nested-proof.mjs $probe $hostProbe
+          node desktop/windows-service-probe/consent-sequence-proof.mjs $probe $hostProbe
           if($LASTEXITCODE){exit $LASTEXITCODE}
