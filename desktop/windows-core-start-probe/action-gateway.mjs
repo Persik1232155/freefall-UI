@@ -4,7 +4,7 @@ import {spawnSync} from 'node:child_process';
 import {readFile,writeFile} from 'node:fs/promises';
 const [python,analyzer,editorFile,approvalFile,statusFile,mode]=process.argv.slice(2);
 assert.equal(process.platform,'win32');assert.equal(process.env.GITHUB_ACTIONS,'true');assert.equal(process.env.FREEFALL_CI_LOOPBACK_GUARD,'1');
-assert(['raw-visible','raw-occluded','element-occluded'].includes(mode));
+assert(['raw-negative','raw-visible','raw-occluded','element-occluded'].includes(mode));
 const expected='FREEFALL TEST OK',wireID='fixture-vision-wire';
 let calls=0,images=0,pre=0,issues=0,elementMatched=0,markerReached=false,stage='idle';
 async function state(){await writeFile(statusFile,JSON.stringify({calls,images,pre,issues,elementMatched,markerReached,stage}));}
@@ -24,7 +24,7 @@ const server=http.createServer(async(req,res)=>{try{
      assert.equal(matches.length,1,'unique named UIA field');elementMatched++;
      response='type #'+matches[0]+' "'+expected+'"\n';
    }else response='click '+location.x+' '+location.y+'\ntype "'+expected+'"\n';
- }else{markerReached=value===expected;if(!markerReached)assert.equal(mode,'raw-occluded');response='done "Synthetic editor verified"\n';}
+ }else{markerReached=value===expected;if(!markerReached)assert(['raw-negative','raw-occluded'].includes(mode));response='done "Synthetic editor verified"\n';}
  res.writeHead(200,{'Content-Type':'text/event-stream'});const send=(delta,finish=null)=>res.write('data: '+JSON.stringify({id:'fixture',object:'chat.completion.chunk',created:0,model:wireID,choices:[{index:0,delta,finish_reason:finish}]})+'\n\n');
  send({role:'assistant',content:response});send({},'stop');res.write('data: '+JSON.stringify({id:'fixture',object:'chat.completion.chunk',created:0,model:wireID,choices:[],usage:{prompt_tokens:10,completion_tokens:2,total_tokens:12}})+'\n\n');res.end('data: [DONE]\n\n');stage='response-ended';await state();
 }catch(e){issues++;stage='rejected';if(!res.headersSent)res.writeHead(400);res.end('fixture rejected');await state();}});

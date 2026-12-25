@@ -138,14 +138,14 @@ fn local_port()->u16{TcpListener::bind((Ipv4Addr::LOCALHOST,0)).unwrap().local_a
 
 #[derive(Default)]
 struct Attestation {exit:u32,owner:bool,disclosed:bool,declined:bool,accepted:bool,unknown_width:bool,target_missing:bool,graphics_unavailable:bool,terminal_problem:bool,other_error:bool,refused:bool,approval_sent:bool,timed_out:bool,commands_ok:usize,commands_failed:usize,codes:std::collections::BTreeSet<&'static str>,client_identity:bool}
-fn case(client:&Path,env:&[(String,String)],url:&str,target:&str,approval_path:&Path)->Result<Attestation,&'static str>{
+fn case(client:&Path,env:&[(String,String)],url:&str,target:&str,approval_path:&Path,task:&str)->Result<Attestation,&'static str>{
     let pair=native_pty_system().openpty(PtySize{rows:28,cols:8192,pixel_width:0,pixel_height:0}).map_err(|_|"private terminal")?;
     let mut reader=pair.master.try_clone_reader().map_err(|_|"terminal reader")?;
     let mut writer=pair.master.take_writer().map_err(|_|"terminal writer")?;
     let mut command=CommandBuilder::new(client);command.cwd(client.parent().ok_or("client parent")?);command.env_clear();
     for (k,v) in env{command.env(k,v);}
     command.args(["--brain",url,"--mode","background"]);
-    command.args(["--text","Type exactly FREEFALL TEST OK into the open editor. Do not send it anywhere. Then stop.","--seconds","300","--private",target]);
+    command.args(["--text",task,"--seconds","300","--private",target]);
     let job=windows_platform::Job::new().map_err(|_|"client job")?;
     let mut child=pair.slave.spawn_command(command).map_err(|_|"client launch")?;
     if !child.as_raw_handle().is_some_and(|h|job.assign(h).is_ok()&&job.contains(h)){let _=child.kill();let _=child.wait();return Err("client containment");}
@@ -171,7 +171,7 @@ fn case(client:&Path,env:&[(String,String)],url:&str,target:&str,approval_path:&
                         if l.starts_with("error:")&&!a.target_missing&&!a.graphics_unavailable&&!a.terminal_problem{a.other_error=true;}
                         if l.starts_with("c_")&&l.contains("ok=true"){a.commands_ok+=1;}
                         if l.starts_with("c_")&&l.contains("ok=false"){a.commands_failed+=1;}
-                        for code in ["off_target_window","off_target","no_target_app","bad_command","stale_target","stopped","task stopped","no screen sent","first capture sent no frame","confirmation","refused","not supported","backend_error","provider error","http 4","http 5","connection closed","stream","invalid","timeout","timed out","missing_key","bad_config","dry_run_only","no visible window","permission denied","protected","unsafe","safety","call_model","failed to","element","gesture"]{if l.contains(code){a.codes.insert(code);}}
+                        for code in ["off_target_window","off_target","no_target_app","bad_command","stale_target","stopped","task stopped","no screen sent","first capture sent no frame","confirm false","confirm true","risk ","denied","confirmation","refused","not supported","backend_error","provider error","http 4","http 5","connection closed","stream","invalid","timeout","timed out","missing_key","bad_config","dry_run_only","no visible window","permission denied","protected","unsafe","safety","call_model","failed to","element","gesture"]{if l.contains(code){a.codes.insert(code);}}
                     }
                 }
             }
@@ -206,7 +206,7 @@ fn hit_pid(point:POINT)->u32{let h=unsafe{WindowFromPoint(point)};let mut pid=0;
 fn run()->Result<(),&'static str>{
     if std::env::var("GITHUB_ACTIONS").as_deref()!=Ok("true")||std::env::var("FREEFALL_CI_LOOPBACK_GUARD").as_deref()!=Ok("1"){return Err("synthetic CI only")}
     let mut args=std::env::args_os().skip(1);let python=PathBuf::from(args.next().ok_or("python")?);let client=PathBuf::from(args.next().ok_or("client")?);let editor_path=PathBuf::from(args.next().ok_or("editor")?);let cover_path=PathBuf::from(args.next().ok_or("cover")?);let node=PathBuf::from(args.next().ok_or("node")?);let server_path=PathBuf::from(args.next().ok_or("gateway")?);let analyzer=PathBuf::from(args.next().ok_or("analyzer")?);let mode=args.next().ok_or("mode")?.to_string_lossy().into_owned();
-    if !matches!(mode.as_str(),"raw-visible"|"raw-occluded"|"element-occluded"){return Err("unknown synthetic mode")}
+    if !matches!(mode.as_str(),"raw-negative"|"raw-visible"|"raw-occluded"|"element-occluded"){return Err("unknown synthetic mode")}
     windows_platform::ensure_parent_job().map_err(|_|"parent job")?;
     let profile=Profile(windows_platform::private_workspace("freefall-opencode-service-").map_err(|_|"profile root")?);
     let home=windows_platform::create_private_dir(&profile.0.join("home")).map_err(|_|"profile home")?;
@@ -224,7 +224,7 @@ fn run()->Result<(),&'static str>{
     let center=editor_center(editor.0.id()).ok_or("editor center")?;
     if hit_pid(center)!=editor.0.id(){return Err("visible synthetic editor not hit")}
     let mut cover=None;
-    if mode!="raw-visible"{
+    if mode.ends_with("occluded"){
         let marker=profile.0.join("cover-ready");
         let mut cmd=Command::new(&cover_path);cmd.arg(editor.0.id().to_string()).arg(&editor_path).arg(&marker).env_clear().envs(env.iter().map(|(k,v)|(k,v))).env("GITHUB_ACTIONS","true").env("FREEFALL_CI_LOOPBACK_GUARD","1").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
         let mut c=launch(cmd)?;
@@ -248,7 +248,8 @@ fn run()->Result<(),&'static str>{
     while TcpStream::connect_timeout(&SocketAddr::from(([127,0,0,1],port)),Duration::from_millis(150)).is_err(){if Instant::now()>=wait||brain.0.try_wait().map_err(|_|"brain status")?.is_some(){return Err("actual brain startup");}thread::sleep(Duration::from_millis(100));}
     let mut client_env=env.clone();client_env.extend(provider.iter().filter(|(k,_)|k=="FREEFALL_PROVIDER"||k.ends_with("_BASE_URL")).cloned());client_env.push(("FREEFALL_OWNER_TOKEN".into(),token));client_env.push(("FREEFALL_OWNER_BRAIN".into(),url.clone()));
     let name=editor_path.file_name().and_then(|x|x.to_str()).ok_or("editor name")?;
-    let result=case(&client,&client_env,&url,name,&approval)?;report(&mode,&result);
+    let task=if mode=="raw-negative"{"Type exactly FREEFALL TEST OK into the open editor. Do not send it anywhere. Then stop."}else{"Type exactly FREEFALL TEST OK into the open editor field. Finish when the text is present."};
+    let result=case(&client,&client_env,&url,name,&approval,task)?;report(&mode,&result);
     let actual=std::fs::read_to_string(&marker).map_err(|_|"editor marker unavailable")?;
     let stats:serde_json::Value=serde_json::from_slice(&std::fs::read(&status).map_err(|_|"gateway status missing")?).map_err(|_|"gateway status invalid")?;
     let calls=stats["calls"].as_u64().unwrap_or(0);let images=stats["images"].as_u64().unwrap_or(0);let pre=stats["pre"].as_u64().unwrap_or(99);let issues=stats["issues"].as_u64().unwrap_or(99);let matched=stats["elementMatched"].as_u64().unwrap_or(0);

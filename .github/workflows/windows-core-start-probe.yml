@@ -1,4 +1,4 @@
-name: Verify actual Windows native action visibility and target semantics (no release)
+name: Verify actual original local safety prompt and native action B/A (no release)
 on:
   push:
     branches:
@@ -106,6 +106,8 @@ jobs:
           $node=(Get-Command node.exe).Source
           $gateway=(Resolve-Path 'desktop/windows-core-start-probe/action-gateway.mjs').Path
           $analyzer=(Resolve-Path 'desktop/windows-service-probe/verify-image.py').Path
+          & $python -I -B -c "from freefall.decide.local import risk_level; prefix='Proposed action: click 400 240'+chr(10)+'Task: '; negative=risk_level(prefix+'Type exactly FREEFALL TEST OK into the open editor. Do not send it anywhere. Then stop.'); positive=risk_level(prefix+'Type exactly FREEFALL TEST OK into the open editor field. Finish when the text is present.'); assert negative==4 and positive==0; print('Exact original local safety risk score negative='+str(negative)+' positive='+str(positive))"
+          if($LASTEXITCODE){exit $LASTEXITCODE}
           $rules=@()
           try{
             foreach($program in @($python,$client)){
@@ -115,7 +117,7 @@ jobs:
               if(!(Get-NetFirewallRule -DisplayName $name|Where-Object Enabled -eq 'True')){throw 'Loopback-only guard unavailable'}
             }
             $env:FREEFALL_CI_LOOPBACK_GUARD='1'
-            foreach($mode in @('raw-visible','raw-occluded','element-occluded')){
+            foreach($mode in @('raw-negative','raw-visible','raw-occluded','element-occluded')){
               & $probe $python $client $editor $cover $node $gateway $analyzer $mode
               if($LASTEXITCODE){exit $LASTEXITCODE}
             }
