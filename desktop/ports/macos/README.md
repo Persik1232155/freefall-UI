@@ -15,3 +15,11 @@ Freefall v0.3.1 has no compatible macOS Rust CLI executor. `freefall-client conn
 ## Current limitations
 
 Linux workspace lacks Swift/Cocoa/ScreenCaptureKit SDK and cannot validate the link/lifecycle or macOS security behavior. This adapter source was checked against symbols in the pinned upstream tree only, not compiled or executed. It is intentionally not wired into the production package; do not label it a working Mac port until verified. A full Tauri release requires steps 1–5. A Swift-only restyled build is an alternative, but does not meet the Tauri shell requirement.
+
+## Startup dependencies
+
+`DesktopStartupPreflight.swift` is a native startup gate for the future macOS shell. The host must call `DesktopStartupPreflight.allowLaunch()` before constructing `AppDelegate`, invoking app startup callbacks, creating a Tauri webview, or launching the brain. On success it shows nothing. On failure it blocks startup and gives remediation in a native alert. The unit test covers missing dependencies, signature refusal and symlink escape with only local fixtures. It does not launch the engine or access the screen. CI inserts the gate into the staged upstream normal-launch branch before AppDelegate creation to compile-check the call site; it leaves test/screenshot entrypoints unchanged. This is not the final Tauri integration.
+
+WKWebView is delivered and maintained by macOS, not a separately installable dependency. A signed fork bundle must include the verified Python runtime and brain; the check verifies the app's signature and sealed resources without executing either. There is deliberately no Homebrew install, Python download, administrator elevation, automatic system upgrade, or Gatekeeper/TCC bypass. The signature verification is an integrity check, not a substitute for Developer ID distribution, notarization and Gatekeeper. An incomplete bundle requires a verified replacement DMG, which this branch does not yet publish. The eventual Tauri macOS bundle must enforce `bundle.macOS.minimumSystemVersion = "14.0"`.
+
+The macOS-26 alternative runner is an Apple-silicon standard GitHub-hosted runner. The previous macOS-15 job was cancelled before assignment; no compiler failure was observed. This is a runner allocation retry, not a claim that the check is integrated or tested on a desktop.

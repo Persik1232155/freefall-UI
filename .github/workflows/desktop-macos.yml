@@ -16,7 +16,7 @@ concurrency:
 jobs:
   adapter:
     if: github.repository == 'Persik1232155/freefall-UI' && github.ref == 'refs/heads/desktop-macos'
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -34,10 +34,20 @@ jobs:
           set -euo pipefail
           test "$(uname -m)" = arm64
           swift --version
+          swiftc -framework AppKit -framework WebKit desktop/ports/macos/DesktopStartupPreflight.swift desktop/ports/macos/DesktopStartupPreflightTests.swift -o "$RUNNER_TEMP/desktop-preflight-tests"
+          "$RUNNER_TEMP/desktop-preflight-tests"
           test ! -e upstream-pinned/app/Sources/FreefallApp/DesktopShellAdapter.swift
-          cp desktop/ports/macos/DesktopShellAdapter.swift upstream-pinned/app/Sources/FreefallApp/
+          cp desktop/ports/macos/DesktopShellAdapter.swift desktop/ports/macos/DesktopStartupPreflight.swift upstream-pinned/app/Sources/FreefallApp/
+          python3 - <<'PYTHON'
+          from pathlib import Path
+          entry = Path("upstream-pinned/app/Sources/FreefallApp/main.swift")
+          source = entry.read_text()
+          anchor = "} else {\n    let delegate = AppDelegate()"
+          assert source.count(anchor) == 1
+          entry.write_text(source.replace(anchor, "} else {\n    if !MainActor.assumeIsolated({ DesktopStartupPreflight.allowLaunch() }) { exit(1) }\n    let delegate = AppDelegate()"))
+          PYTHON
           swift build --package-path upstream-pinned/app --configuration release --product FreefallApp
       - name: Record scope of verification
         shell: bash
         run: |
-          printf '%s\n' 'Adapter compiled against the real upstream Swift target. The Tauri/AppKit lifecycle is not integrated or runtime-tested. No DMG or release is published.'
+          printf '%s\n' 'Adapter and startup gate compiled against the real upstream Swift target; dependency checks tested with local fixtures. The Tauri/AppKit lifecycle is not integrated or runtime-tested. No DMG or release is published.'
