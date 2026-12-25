@@ -36,8 +36,10 @@ def actual_controls(window_pid,labels,read_search=False):
             if n in wanted:
                 box=call(ref,'org.a11y.atspi.Component','GetExtents',GLib.Variant('(u)',(0,)))
                 if len(box)==1 and isinstance(box[0],(list,tuple)):box=box[0]
-                hit={'label':wanted[n],'role':role,'rect':list(box),'focused':bool(flags and flags[0]&(1<<12)),'enabled':bool(flags and flags[0]&(1<<8)),'showing':bool(flags and flags[0]&(1<<25))}
-                if read_search and n==norm('Find a provider') and role in ('entry','text'):
+                hit={'label':wanted[n],'role':role,'rect':list(box),'focused':bool(flags and flags[0]&(1<<12)),'enabled':bool(flags and flags[0]&(1<<8)),'showing':bool(flags and flags[0]&(1<<25)),'editable':bool(flags and flags[0]&(1<<7)),'focusable':bool(flags and flags[0]&(1<<11))}
+                try:hit['interfaces']=[x.rsplit('.',1)[-1] for x in call(ref,'org.a11y.atspi.Accessible','GetInterfaces')[0] if x.rsplit('.',1)[-1] in ('Accessible','Action','EditableText','Text','Component')]
+                except GLib.Error:hit['interfaces']=[]
+                if read_search and n==norm('Find a provider') and (hit['editable'] or 'Text' in hit['interfaces'] or hit['focused']):
                     try:hit['search_exact']=call(ref,'org.a11y.atspi.Text','GetText',GLib.Variant('(ii)',(0,-1)))[0]=='OpenAI compatible'
                     except GLib.Error:hit['search_exact']=False
                 hits.append(hit)

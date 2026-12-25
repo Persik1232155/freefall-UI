@@ -37,8 +37,8 @@ try:
     assert report!=sentinel and 'Task active: no' in report.splitlines() and key not in report and wire not in report
     print('PASS: actual native Diagnostics Copy report independently states Task active: no and omits synthetic key/model ID',flush=True)
 except Exception:
-    print('Synthetic actual accessibility diagnostic='+json.dumps(ui.access(['Assistant','Models & providers','Direct providers','Find a provider','OpenAI compatible','Model ID','API key','API endpoint','Save & select','Selected','Not selected','Diagnostics','System check','Copy report']),separators=(',',':')),flush=True)
-    ui.diagnostic(['Assistant','Models & providers','Direct providers','Find a provider','OpenAI compatible','Model ID','API key','API endpoint','Save & select','Selected','Not selected','Diagnostics','System check','Copy report','Error'])
+    print('Synthetic actual accessibility diagnostic='+json.dumps(ui.access(['Assistant','Models & providers','Direct providers','Find a provider','OpenAI compatible','Model ID','API key','API key (optional)','Paste your API key','API endpoint','Save & select','Selected','Not selected','Diagnostics','System check','Copy report']),separators=(',',':')),flush=True)
+    ui.diagnostic(['Assistant','Models & providers','Direct providers','Find a provider','OpenAI compatible','Model ID','API key','API key (optional)','Paste your API key','API endpoint','Save & select','Selected','Not selected','Diagnostics','System check','Copy report','Error'])
     raise
 finally:
     if app.poll() is None:app.terminate()

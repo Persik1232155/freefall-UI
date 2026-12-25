@@ -85,12 +85,36 @@ class DirectUI:
         try:self.actual_hit('OpenAI compatible',(500,85,735,140),10)
         except RuntimeError:self.locate('compatible',(500,85,735,140),10)
         print('Actual filtered provider row clicked and compatible form heading visible',flush=True)
-        for label,value in [('Model ID',wire),('API endpoint',endpoint),('API key',key)]:
-            x,y=self.detail_find(label)
-            self.click(max(565,x),y+27)
-            self.xdo('key','--clearmodifiers','ctrl+a');self.xdo('type','--clearmodifiers',value);time.sleep(.25)
-            print('Actual provider field entered: '+label,flush=True)
-        self.click(*self.detail_find('Save & select'))
+        def field(labels,value):
+            for direction,n in [(4,14)]+[(5,2)]*7:
+                self.scroll(direction,n)
+                result=self.access(labels)
+                hits=[]
+                for h in result['hits']:
+                    if not h['enabled'] or not h['showing'] or len(h['rect'])!=4:continue
+                    x,y,w,k=h['rect']
+                    if w>100 and k>10 and 500<=x+w//2<1235 and 85<=y+k//2<785:hits.append(h)
+                editable=[h for h in hits if h.get('editable') or 'EditableText' in h.get('interfaces',[])]
+                candidates=editable or hits
+                unique={tuple(h['rect']):h for h in candidates}
+                if len(unique)!=1:continue
+                h=next(iter(unique.values()));x,y,w,k=h['rect'];self.click(x+w//2,y+k//2)
+                focused=[hit for hit in self.access(labels)['hits'] if hit['focused'] and hit['enabled'] and hit['showing']]
+                if len(focused)!=1:continue
+                self.xdo('key','--clearmodifiers','ctrl+a');self.xdo('type','--clearmodifiers',value);time.sleep(.25)
+                if not any(z['focused'] for z in self.access(labels)['hits']):raise RuntimeError('Actual exact provider input lost focus: '+labels[0])
+                print('Actual focused provider input entered: '+labels[0]+'; accessible editable/interface='+str(h.get('editable') or 'EditableText' in h.get('interfaces',[])),flush=True)
+                return
+            raise RuntimeError('Actual exact focused provider input unavailable: '+labels[0])
+        field(['Model ID'],wire)
+        field(['API endpoint'],endpoint)
+        field(['API key (optional)','API key','Paste your API key'],key)
+        for direction,n in [(4,14)]+[(5,2)]*7:
+            self.scroll(direction,n)
+            try:point=self.actual_hit('Save & select',self.detail,4);break
+            except RuntimeError:pass
+        else:raise RuntimeError('Exact actual Save & select control unavailable')
+        self.click(*point)
         print('Actual Save & select control clicked',flush=True)
     def clipboard(self):
         return self.cmd('xclip','-o','-selection','clipboard',stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True).stdout
