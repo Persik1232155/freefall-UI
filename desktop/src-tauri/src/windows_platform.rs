@@ -179,7 +179,14 @@ fn open_security(path: &Path) -> io::Result<File> {
     if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
         return Err(io::Error::other("Reparse points are not trusted executable or workspace paths."));
     }
-    let name: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    let text=path.to_str().ok_or_else(||io::Error::other("Invalid local Unicode security path."))?;
+    let plain=text.strip_prefix(r"\\?\").unwrap_or(text).replace('/',"\\");
+    let bytes=plain.as_bytes();
+    if !path.is_absolute()||bytes.len()<3||!bytes[0].is_ascii_alphabetic()||bytes[1]!=b':'||bytes[2]!=b'\\'||plain.contains('\0')||plain.split('\\').skip(1).any(|p|p=="."||p==".."){
+        return Err(io::Error::other("Only an absolute local drive security path is accepted."));
+    }
+    let extended=format!(r"\\?\{plain}");
+    let name:Vec<u16>=extended.encode_utf16().chain([0]).collect();
     let handle = unsafe {
         CreateFileW(name.as_ptr(), READ_CONTROL, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
             null(), OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, null_mut())
@@ -429,6 +436,39 @@ mod tests {
         let child = create_private_dir(&root.join("task")).unwrap();
         assert!(trusted_directory(&child));
         assert!(create_private_dir(&child).is_err());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn long_local_resource_paths_preserve_acl_and_reparse_checks() {
+        let root=private_workspace("freefall-opencode-").unwrap();
+        let mut deep=root.clone();
+        while deep.to_string_lossy().encode_utf16().count()<280 {
+            deep=deep.join("resource-component-012345678901234567890123456789");
+            std::fs::create_dir(&deep).unwrap();
+        }
+        let valid=deep.join("verified.txt");
+        std::fs::write(&valid,b"synthetic resource").unwrap();
+        assert!(valid.to_string_lossy().encode_utf16().count()>260);
+        assert!(trusted_directory(&deep)&&trusted_resource(&valid));
+        let bad=deep.join("broad-write.txt");
+        let sid=current_sid().unwrap();
+        let sddl:Vec<u16>=format!("O:{sid}D:P(A;;FA;;;{sid})(A;;FA;;;WD)").encode_utf16().chain([0]).collect();
+        unsafe {
+            let mut sd:PSECURITY_DESCRIPTOR=null_mut();
+            assert_ne!(ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.as_ptr(),1,&mut sd,null_mut()),0);
+            let sd=LocalAllocation(sd);
+            let attrs=SECURITY_ATTRIBUTES{nLength:size_of::<SECURITY_ATTRIBUTES>() as u32,lpSecurityDescriptor:sd.0,bInheritHandle:0};
+            let name:Vec<u16>=format!(r"\\?\{}",bad.display()).encode_utf16().chain([0]).collect();
+            let handle=CreateFileW(name.as_ptr(),GENERIC_WRITE|READ_CONTROL,0,&attrs,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,null_mut());
+            assert_ne!(handle,INVALID_HANDLE_VALUE);
+            drop(File::from_raw_handle(handle as RawHandle));
+        }
+        assert!(!trusted_resource(&bad));
+        let reparse=root.join("reparse");
+        std::os::windows::fs::symlink_dir(&deep,&reparse).unwrap();
+        assert!(!trusted_resource(&reparse));
+        std::fs::remove_dir(&reparse).unwrap();
         std::fs::remove_dir_all(&root).unwrap();
     }
 
