@@ -459,6 +459,21 @@ mod tests {
         let other=root.join("wrong.db");std::fs::copy(&db,&other).unwrap();assert!(private_credential_source(&other,&root).is_none());
         let side=root.join("opencode.db-wal");let mut f=create_private(&side).unwrap();f.write_all(b"synthetic wal").unwrap();drop(f);
         assert_eq!(private_credential_source(&db,&root),Some(db.clone()));
+        std::fs::remove_file(&side).unwrap();
+        let sid=current_sid().unwrap();
+        let sddl:Vec<u16>=format!("O:{sid}D:P(A;;FA;;;{sid})(A;;FR;;;WD)").encode_utf16().chain([0]).collect();
+        unsafe{
+            let mut sd:PSECURITY_DESCRIPTOR=null_mut();
+            assert_ne!(ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.as_ptr(),1,&mut sd,null_mut()),0);
+            let sd=LocalAllocation(sd);
+            let attrs=SECURITY_ATTRIBUTES{nLength:size_of::<SECURITY_ATTRIBUTES>() as u32,lpSecurityDescriptor:sd.0,bInheritHandle:0};
+            let name:Vec<u16>=side.as_os_str().encode_wide().chain([0]).collect();
+            let handle=CreateFileW(name.as_ptr(),GENERIC_WRITE|READ_CONTROL,0,&attrs,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,null_mut());
+            assert_ne!(handle,INVALID_HANDLE_VALUE);
+            drop(File::from_raw_handle(handle as RawHandle));
+        }
+        assert!(private_credential_source(&db,&root).is_none());
+        assert!(!private_profile_verified(&root));
         std::fs::remove_dir_all(&root).unwrap();
     }
     #[test]
