@@ -1,7 +1,11 @@
 param([Parameter(Mandatory=$true)][int]$TargetPid,[Parameter(Mandatory=$true)][string]$Root)
 $ErrorActionPreference='Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:FREEFALL_CI_LOOPBACK_GUARD -ne '1') { throw 'Synthetic Windows CI fixture only' }
+$stage=Join-Path $Root 'ghost-stage'
+function Stage([string]$name) {[IO.File]::WriteAllText($stage,$name)}
+Stage 'launched'
 Add-Type -AssemblyName System.Drawing
+Stage 'drawing-loaded'
 Add-Type @'
 using System;
 using System.Runtime.InteropServices;
@@ -34,11 +38,15 @@ public static class GhostFixture {
  }
 }
 '@ -ReferencedAssemblies System.Drawing
+Stage 'compiled'
 $baseline=New-Object GhostFixture+Point
-if (![GhostFixture]::GetCursorPos([ref]$baseline)) { throw 'Cannot get native pointer' }
+if (![GhostFixture]::GetCursorPos([ref]$baseline)) { Stage 'pointer-unavailable'; throw 'Cannot get native pointer' }
+Stage 'baseline'
 $ready=Join-Path $Root 'ghost-ready';$stop=Join-Path $Root 'ghost-stop';$out=Join-Path $Root 'ghost-result.json'
-if (@([GhostFixture]::Find($TargetPid)).Count -ne 0) { throw 'Native ghost visible before core consent' }
+if (@([GhostFixture]::Find($TargetPid)).Count -ne 0) { Stage 'pre-consent-visible'; throw 'Native ghost visible before core consent' }
+Stage 'pre-consent-absent'
 [IO.File]::WriteAllText($ready,'ready')
+Stage 'ready'
 $visible=0;$painted=0;$clickThrough=0;$pointerStable=$true;$notFocused=$true;$multiple=$false;$preConsent=$false
 $arm=Join-Path $Root 'ghost-armed';$deadline=[DateTime]::UtcNow.AddSeconds(150)
 while (![IO.File]::Exists($stop) -and [DateTime]::UtcNow -lt $deadline) {
@@ -59,4 +67,5 @@ while (![IO.File]::Exists($stop) -and [DateTime]::UtcNow -lt $deadline) {
  }
  Start-Sleep -Milliseconds 25
 }
+Stage 'finished'
 [IO.File]::WriteAllText($out,([pscustomobject]@{visible=$visible;painted=$painted;clickThrough=$clickThrough;pointerStable=$pointerStable;notFocused=$notFocused;multiple=$multiple;preConsent=$preConsent} | ConvertTo-Json -Compress))

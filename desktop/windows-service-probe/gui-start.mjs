@@ -226,7 +226,29 @@ try{
     console.log('PASS actual installed Windows WebView2 app using genuine native UIA controls: legacy saved connection, managed 2.6.7 selection, Start, exact native remote sharing consent, refusal, no capture or model call');
  }else{
     await click('Allow this recipient','Button','exact','dialog-confirm');await coreConsentState();assertNoModelCalls();assert(attestEditor(),'Exact synthetic editor identity changed before original sharing consent');assert.equal(await readFile(editorFile,'utf8'),'');
-    if(!real){ghostProbe=spawn(powershell,['-NoProfile','-STA','-File',path.resolve('desktop/windows-service-probe/ghost-proof.ps1'),'-TargetPid',String(app.pid),'-Root',root],{cwd:root,env:{...env,GITHUB_ACTIONS:'true',FREEFALL_CI_LOOPBACK_GUARD:'1'},windowsHide:true,stdio:'ignore'});await eventually(async()=>{if(ghostProbe.exitCode!==null)throw Error('Native ghost proof could not initialize');try{return (await readFile(path.join(root,'ghost-ready'),'utf8'))==='ready';}catch{return false;}},'Native ghost observer ready',15000);await writeFile(path.join(root,'ghost-armed'),'consent');}
+if(!real){
+      const knownStages=new Set(['launched','drawing-loaded','compiled','baseline','pointer-unavailable','pre-consent-visible','pre-consent-absent','ready','finished']);
+      let observerStderr='',observerSpawnError=false,stage='none';
+      const started=Date.now();
+      ghostProbe=spawn(powershell,['-NoProfile','-STA','-File',path.resolve('desktop/windows-service-probe/ghost-proof.ps1'),'-TargetPid',String(app.pid),'-Root',root],{cwd:root,env:{...process.env,GITHUB_ACTIONS:'true',FREEFALL_CI_LOOPBACK_GUARD:'1'},windowsHide:true,stdio:['ignore','ignore','pipe']});
+      ghostProbe.stderr.on('data',x=>{observerStderr=(observerStderr+x.toString()).slice(-4096)});
+      ghostProbe.on('error',()=>observerSpawnError=true);
+      const observerMeta=()=>({stage,elapsed:Date.now()-started,exit:ghostProbe.exitCode,signal:ghostProbe.signalCode,spawnError:observerSpawnError,compileFailure:/cannot add type|compilation errors|compiler error|CS[0-9]{4}/i.test(observerStderr),accessFailure:/access.*denied|unauthorizedaccess/i.test(observerStderr),fileFailure:/path.*not found|directory.*not found/i.test(observerStderr),earlyVisible:/Native ghost visible before core consent/i.test(observerStderr)});
+      let ready=false;
+      while(Date.now()-started<15000){
+        let current=null;try{current=await readFile(path.join(root,'ghost-stage'),'utf8');}catch{}
+        const next=knownStages.has(current)?current:current===null?'none':'unknown';
+        if(next!==stage){stage=next;console.log('Native ghost observer stage',stage,'elapsedMs',Date.now()-started);}
+        if(observerSpawnError||ghostProbe.exitCode!==null||ghostProbe.signalCode!==null)break;
+        try{ready=(await readFile(path.join(root,'ghost-ready'),'utf8'))==='ready'&&stage==='ready';}catch{}
+        if(ready)break;
+        await wait(100);
+      }
+      console.log('Native ghost observer readiness',JSON.stringify({...observerMeta(),ready}));
+      if(!ready||observerSpawnError||ghostProbe.exitCode!==null||ghostProbe.signalCode!==null)throw Error('Native ghost observer failed before original consent: '+JSON.stringify(observerMeta()));
+      assertNoModelCalls();assert.equal(modalTitle(controls()),'Screen sharing consent');assert.equal(await readFile(editorFile,'utf8'),'');
+      await writeFile(path.join(root,'ghost-armed'),'consent');
+    }
     coreApproved=true;await click('Allow this recipient','Button','exact','dialog-confirm');
     await eventually(async()=>{if(issues.length)throw Error('Synthetic gateway rejected actual screen');return (await readFile(editorFile,'utf8'))===expected;},'Independent native editor action',real?420000:120000);
     assert(calls>=1&&captured.length>=1&&captured.every(c=>c.image&&c.tools===0));
@@ -247,4 +269,4 @@ try{
  assert.equal(Number(query.stdout.trim()),0,'Owned synthetic OpenCode process survived disconnect');
 
 }catch(e){console.error(String(e));console.error('Native app exit code',app?.exitCode,'last visible fixture labels',JSON.stringify((lastNativeSnapshot?.controls||[]).filter(c=>/error|consent|start|stop|open.?code|configured|compatible|model|task|runtime/i.test(c.Name)).map(c=>({name:c.Name.slice(0,200),id:c.Id,type:c.Type,enabled:c.Enabled})).slice(0,35)));process.exitCode=1;}
-finally{if(ghostProbe&&ghostProbe.exitCode===null){ghostProbe.kill();await Promise.race([once(ghostProbe,'exit'),wait(4000)]);}if(app&&app.exitCode===null){app.kill();await Promise.race([once(app,'exit'),wait(10000)]);}if(legacy&&legacy.exitCode===null){legacy.stdin.end();await Promise.race([once(legacy,'exit'),wait(5000)]);}if(editor&&editor.exitCode===null){editor.kill();await Promise.race([once(editor,'exit'),wait(5000)]);}if(llama&&llama.exitCode===null){llama.kill();await Promise.race([once(llama,'exit'),wait(10000)]);}gateway.closeAllConnections();gateway.close();removeFirewall();if(realCliRoot){await rm(realCliRoot,{recursive:true,force:true});}await rm(root,{recursive:true,force:true});}
+finally{if(ghostProbe&&ghostProbe.exitCode===null&&ghostProbe.signalCode===null){ghostProbe.kill();await Promise.race([once(ghostProbe,'exit'),wait(4000)]);}if(app&&app.exitCode===null){app.kill();await Promise.race([once(app,'exit'),wait(10000)]);}if(legacy&&legacy.exitCode===null){legacy.stdin.end();await Promise.race([once(legacy,'exit'),wait(5000)]);}if(editor&&editor.exitCode===null){editor.kill();await Promise.race([once(editor,'exit'),wait(5000)]);}if(llama&&llama.exitCode===null){llama.kill();await Promise.race([once(llama,'exit'),wait(10000)]);}gateway.closeAllConnections();gateway.close();removeFirewall();if(realCliRoot){await rm(realCliRoot,{recursive:true,force:true});}await rm(root,{recursive:true,force:true});}
