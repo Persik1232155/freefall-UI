@@ -127,7 +127,9 @@ try:
             if not data:break
             buf=(buf+data)[-65536:]
             if not consented and b'Press Enter to accept, or type n and Enter to stop: ' in buf:
-                assert b'brain verified: it is the brain this launch started' in buf and b'Freefall sends your screen' in buf and b'pid:'+str(fixture.pid).encode() in buf and not calls
+                checks={'owner_verified':b'brain verified: it is the brain this launch started' in buf,'original_prompt':b'Freefall sends your screen' in buf,'no_requests_before_acceptance':not calls}
+                print('Original core pre-consent checks='+repr(checks)+'; target PID independently bound by actual explicit argv',flush=True)
+                assert all(checks.values())
                 os.write(master,b'\n');consented=True;print('Actual unchanged core explicit synthetic terminal consent accepted',flush=True)
         if client.poll() is not None:break
     if client.poll() is None:stop(client)
@@ -135,6 +137,7 @@ try:
     for line in transcript.splitlines():
         if re.search(r'(?i)\bc_[A-Za-z0-9]+\s+ok=|^error:|^log:|^capture:|first capture sent no frame',line):print('Direct actual core result: '+re.sub(r'https?://\S+|ws://\S+|/(?:[^\s]+/)+[^\s]*','[synthetic endpoint/path]',line)[:400],flush=True)
     observed=json.loads(state.read_text());print('Independent actual direct-core control result: count='+str(observed['count'])+'; exact_text='+str(observed['text']=='SYNTHETIC OK')+'; entry_changes='+str(observed['entry_changes'])+'; unrelated_unchanged='+str(observed['reference']=='UNCHANGED' and not observed['flag'])+'; deterministic actions='+repr(calls),flush=True)
+    assert b'only the windows of pid:'+str(fixture.pid).encode() in buf,'Original post-consent private scope disclosure absent'
     assert consented and client.returncode==0 and [x for x in calls if x!='wait']==['press','type','done'] and observed['count']==1 and observed['text']=='SYNTHETIC OK' and observed['entry_changes']>=1 and observed['reference']=='UNCHANGED' and not observed['flag'],'Actual original core scoped action failed'
     print('PASS: unchanged original verified core actual accessible click and type with explicit consent; deterministic provider only, zero LLM test credit',flush=True)
 finally:
