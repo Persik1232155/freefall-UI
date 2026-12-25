@@ -83,7 +83,7 @@ jobs:
             build-essential cmake ninja-build pkg-config curl ca-certificates \
             libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
             libdbus-1-dev libpipewire-0.3-dev libx11-dev libxdo-dev clang file \
-            libarchive-tools squashfs-tools desktop-file-utils zstd
+            libarchive-tools squashfs-tools desktop-file-utils zstd xvfb xdotool imagemagick tesseract-ocr tesseract-ocr-eng bubblewrap dbus-x11 xauth
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
           rustup override set "$RUST_TOOLCHAIN"
           rustc --version
@@ -103,7 +103,7 @@ jobs:
           mkdir -p screenshots
           node build-locales.cjs
           git diff --exit-code -- ui/locales
-          for script in integration-test.cjs workspace-test.cjs advanced-test.cjs palette-test.cjs utilities-test.cjs motion-test.cjs composer-test.cjs composer-start-test.cjs localization-test.cjs hotkey-test.cjs opencode-inventory-test.cjs opencode-bridge-ui-test.cjs service-bridge-ui-test.cjs; do
+          for script in integration-test.cjs workspace-test.cjs advanced-test.cjs palette-test.cjs utilities-test.cjs motion-test.cjs composer-test.cjs composer-start-test.cjs localization-test.cjs hotkey-test.cjs opencode-inventory-test.cjs opencode-bridge-ui-test.cjs service-bridge-ui-test.cjs service-bridge-sync-ui-test.cjs; do
             timeout 180 node "$script"
           done
 
@@ -150,7 +150,7 @@ jobs:
           cd "$RUNNER_TEMP/freefall-release"
           sha256sum -c SHA256SUMS-desktop-*.txt
 
-      - name: Upload verified build artifacts
+      - name: Upload candidate build artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: ${{ steps.version.outputs.artifact }}
@@ -158,6 +158,24 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
+
+      - name: Launch actual AppImage and verify OpenCode sync in isolated Xvfb
+        shell: bash
+        run: |
+          set -euo pipefail
+          app="$(find "$RUNNER_TEMP/freefall-release" -maxdepth 1 -name '*.AppImage' -type f -print -quit)"
+          test -n "$app" && test -x "$app"
+          curl --fail --location --proto '=https' --tlsv1.2 --retry 2 -o "$RUNNER_TEMP/cli267-gui.tgz" 'https://registry.npmjs.org/@opencode/cli-linux-x64/-/cli-linux-x64-2.6.7.tgz'
+          timeout 360 bash desktop/scripts/test-packaged-opencode-gui.sh "$app" "$RUNNER_TEMP/cli267-gui.tgz" "$RUNNER_TEMP/verified-gui-proof" "$PWD/desktop/opencode-companion-source/fixtures/service"
+
+      - name: Upload synthetic GUI verification proof
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: freefall-native-gui-proof-${{ github.sha }}
+          path: ${{ runner.temp }}/verified-gui-proof/*
+          if-no-files-found: warn
+          retention-days: 7
 
   release:
     needs: build
