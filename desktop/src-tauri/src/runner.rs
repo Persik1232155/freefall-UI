@@ -628,6 +628,8 @@ struct Transcript {
 
 #[derive(Debug, PartialEq)]
 enum TranscriptEvent {
+    #[cfg(windows)]
+    StartupCursorReport,
     Line(String),
     Consent(String),
     GateReady,
@@ -649,6 +651,10 @@ impl Transcript {
         let mut events = Vec::new();
         #[cfg(windows)]
         let filtered = self.vt.clean(bytes);
+        #[cfg(windows)]
+        if self.vt.take_startup_cursor_report() && !self.owner_verified && !self.gate_complete && !self.prompt_seen {
+            events.push(TranscriptEvent::StartupCursorReport);
+        }
         #[cfg(windows)]
         let bytes = filtered.as_slice();
         for &b in bytes {
@@ -705,6 +711,21 @@ fn read_client(
         }
         for event in parser.push(&buf[..n], key.as_deref()) {
             match event {
+                #[cfg(windows)]
+                TranscriptEvent::StartupCursorReport => {
+                    let result = {
+                        let guard = state.0.lock().unwrap_or_else(|e| e.into_inner());
+                        guard.active.as_ref().filter(|a| a.id == id && !a.stop && a.phase == "starting" && !a.disclosure_seen && !a.awaiting_consent)
+                            .and_then(|a| a.writer.as_ref())
+                            .map(|writer| {
+                                let mut input = writer.lock().unwrap_or_else(|e| e.into_inner());
+                                crate::windows_terminal::reply_startup_cursor(&mut **input)
+                            })
+                    };
+                    if result.is_some_and(|r| r.is_err()) {
+                        note_diagnostic(&app, &state, id, Diagnostic { code: "terminal-initialization", message: "The Windows terminal could not finish initialization." });
+                    }
+                }
                 TranscriptEvent::Line(line) => {
                     if line.starts_with("error:") || line.starts_with("log:") || line.starts_with("capture:") {
                         if let Some(d) = classify_failure(&line) { note_diagnostic(&app, &state, id, d); }
@@ -926,6 +947,22 @@ mod tests {
         assert_eq!(rest, vec![TranscriptEvent::Consent(prompt.clone())]);
         assert!(parser.push(b"y\r\nconsent: accepted for Anthropic\r\n", None).contains(&TranscriptEvent::GateReady));
         assert!(parser.push(prompt.as_bytes(), None).is_empty());
+    }
+    #[cfg(windows)]
+    #[test]
+    fn startup_cursor_query_neither_verifies_nor_consents() {
+        let mut parser = Transcript::default();
+        assert!(parser.push(b"\x1b[", None).is_empty());
+        assert_eq!(parser.push(b"6n", None), vec![TranscriptEvent::StartupCursorReport]);
+        assert!(!parser.owner_verified && !parser.gate_complete && !parser.prompt_seen);
+        assert!(parser.push(b"\x1b[6n", None).is_empty());
+        let prompt = format!("{CONSENT_START}Anthropic, while this run lasts. {CONSENT_END}");
+        assert!(!parser.push(prompt.as_bytes(), None).iter().any(|e| matches!(e, TranscriptEvent::Consent(_))));
+        parser.push(b"\nbrain verified: it is the brain this launch started\r\n", None);
+        assert!(parser.owner_verified);
+        assert_eq!(parser.push(prompt.as_bytes(), None), vec![TranscriptEvent::Consent(prompt)]);
+        assert!(!parser.gate_complete);
+        assert!(parser.push(b"\x1b[6n", None).is_empty());
     }
     #[test]
     fn diagnostics_are_static_and_hide_sensitive_details() {

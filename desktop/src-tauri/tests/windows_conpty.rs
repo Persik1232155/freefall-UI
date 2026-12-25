@@ -64,7 +64,7 @@ fn disclosure_requires_exact_logical_line_after_owner() {
 }
 
 enum FixtureRead {
-    Data { raw: Vec<u8>, filtered: Vec<u8> },
+    Data { raw: Vec<u8>, filtered: Vec<u8>, cursor_report: bool },
     Eof,
     Error { kind: std::io::ErrorKind, os: Option<i32> },
 }
@@ -94,7 +94,8 @@ fn run_fixture(cached: bool) {
                 Ok(n) => {
                     let raw = buf[..n].to_vec();
                     let filtered = filter.clean(&raw);
-                    if tx.send(FixtureRead::Data { raw, filtered }).is_err() { break; }
+                    let cursor_report = filter.take_startup_cursor_report();
+                    if tx.send(FixtureRead::Data { raw, filtered, cursor_report }).is_err() { break; }
                 }
                 Err(e) => {
                     let _ = tx.send(FixtureRead::Error { kind: e.kind(), os: e.raw_os_error() });
@@ -110,11 +111,17 @@ fn run_fixture(cached: bool) {
     let mut prompt = false;
     let mut read_end = String::from("still open");
     let mut observed_exit = None;
+    let mut cursor_reported = false;
     while started.elapsed() < Duration::from_secs(15) {
         match rx.recv_timeout(Duration::from_millis(100)) {
-            Ok(FixtureRead::Data { raw, filtered }) => {
+            Ok(FixtureRead::Data { raw, filtered, cursor_report }) => {
                 append_bounded(&mut raw_data, &raw);
                 append_bounded(&mut data, &filtered);
+                if cursor_report {
+                    assert!(!cursor_reported, "duplicate startup cursor request");
+                    windows_terminal::reply_startup_cursor(&mut *writer).unwrap();
+                    cursor_reported = true;
+                }
                 (verified, prompt) = exact_disclosure(&data, cached);
                 if prompt { break; }
             }
@@ -141,7 +148,7 @@ fn run_fixture(cached: bool) {
             let _ = child.kill();
             let _ = child.wait();
         }
-        panic!("Windows ConPTY did not expose the exact ownership and disclosure text; cached={cached}, owner={verified}, disclosure={prompt}, reader={read_end}, child_exit_before_stop={before_stop:?}, raw_len={}, filtered_len={}, raw={:?}, filtered={:?}", raw_data.len(), data.len(), String::from_utf8_lossy(&raw_data), String::from_utf8_lossy(&data));
+        panic!("Windows ConPTY did not expose the exact ownership and disclosure text; cached={cached}, cursor_reported={cursor_reported}, owner={verified}, disclosure={prompt}, reader={read_end}, child_exit_before_stop={before_stop:?}, raw_len={}, filtered_len={}, raw={:?}, filtered={:?}", raw_data.len(), data.len(), String::from_utf8_lossy(&raw_data), String::from_utf8_lossy(&data));
     }
     if !cached {
         writer.write_all(b"n\r").unwrap();
