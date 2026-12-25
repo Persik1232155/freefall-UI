@@ -32,4 +32,4 @@ node motion-test.cjs
 
 API keys and tokens are session-only. Model profiles and saved tasks do not include configured credentials. Check prompts for private information before exporting. All engine launches and screen sharing remain subject to the original consent checks. The upstream source is preserved. No Windows desktop build has been verified; see [WINDOWS.md](WINDOWS.md).
 
-[Model providers](PROVIDERS.md) · [Runner](src-tauri/RUNNER.md) · [Русский](README-RU.md) · [License](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)
+[Model providers](PROVIDERS.md) · [Runner](src-tauri/RUNNER.md) · [License](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)

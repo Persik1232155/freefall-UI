@@ -2,7 +2,7 @@
   <h1>Freefall Desktop</h1>
   <p>A desktop interface for Freefall, built with Tauri 2 and Rust.</p>
   <p><a href="LICENSE"><img alt="MIT + NO CLAUDE 1.0" src="https://img.shields.io/badge/license-MITNC--1.0-red"></a></p>
-  <p><a href="https://github.com/Persik1232155/freefall-UI/releases">Download</a> · <a href="desktop/README-RU.md">Русский</a> · <a href="desktop/README.md">Build from source</a> · <a href="README.upstream.md">Original README</a> · <a href="https://github.com/walidboulanouar/freefall">Upstream</a></p>
+  <p><a href="https://github.com/Persik1232155/freefall-UI/releases">Download</a> · <a href="desktop/README.md">Build from source</a> · <a href="README.upstream.md">Original README</a> · <a href="https://github.com/walidboulanouar/freefall">Upstream</a></p>
   <img src="desktop/screenshots/assistant.png" width="960" alt="Freefall Desktop in the default Ice blue theme">
 </div>
 
