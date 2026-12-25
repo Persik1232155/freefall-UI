@@ -116,20 +116,102 @@ def wait_home(timeout=80):
         time.sleep(.5)
     raise RuntimeError('Actual AppImage home controls not visible')
 def norm(s):return re.sub(r'[^a-z0-9]','',s.lower())
+regions={
+    'Enable synchronization':[(370,130,550,60)],
+    'Connect OpenCode':[(380,210,480,400),(670,520,180,65)],
+    'compatible runtime will be prepared':[(370,175,735,75)],
+    'Synthetic migration vision':[(525,125,440,130)],
+    'configured':[(690,42,405,55)],
+    'migration-fixture/claude-fable-5-1@default':[(680,40,425,65),(520,130,440,145)],
+    'Start task':[(380,180,480,445),(670,540,185,65)],
+    'OpenCode service remote consent':[(380,110,480,580),(395,170,445,75)],
+    'Runtime: OpenCode 2.6.7':[(400,280,430,155)],
+    'Screen sharing consent':[(380,260,480,280),(395,325,450,60)],
+    'Allow this recipient':[(665,620,185,75),(665,465,185,75)],
+    'Session finished':[(390,375,710,150)],
+    'Interaction mode':[(800,90,430,700)],
+    'Background':[(800,90,430,700)],
+    'App or process name':[(800,90,430,700)],
+}
+A11Y_CODE=r"""
+import sys,json,time,re
+from gi.repository import Gio,GLib
+norm=lambda x:re.sub(r'[^a-z0-9]','',str(x).lower())
+needle=norm(sys.argv[1])
+bus=Gio.bus_get_sync(Gio.BusType.SESSION,None)
+reply=bus.call_sync('org.a11y.Bus','/org/a11y/bus','org.a11y.Bus','GetAddress',None,None,Gio.DBusCallFlags.NONE,450,None)
+connection=Gio.DBusConnection.new_for_address_sync(reply.unpack()[0],Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT|Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION,None,None)
+def call(ref,interface,method,args=None):
+    return connection.call_sync(ref[0],ref[1],interface,method,args,None,Gio.DBusCallFlags.NONE,180,None).unpack()
+def prop(ref,name):
+    return call(ref,'org.freedesktop.DBus.Properties','Get',GLib.Variant('(ss)',('org.a11y.atspi.Accessible',name)))[0]
+def children(ref):
+    return call(ref,'org.a11y.atspi.Accessible','GetChildren')[0]
+roots=children(('org.a11y.atspi.Registry','/org/a11y/atspi/accessible/root'))
+queue=[]
+for ref in roots:
+    try:
+        if 'freefall' in norm(prop(ref,'Name')):queue.append(ref)
+    except Exception:pass
+seen=set();hits=[];deadline=time.monotonic()+2.3
+while queue and len(seen)<180 and time.monotonic()<deadline:
+    ref=tuple(queue.pop(0))
+    if ref in seen:continue
+    seen.add(ref)
+    try:
+        name=norm(prop(ref,'Name'))
+        if needle and (needle in name):
+            role=call(ref,'org.a11y.atspi.Accessible','GetRoleName')[0]
+            box=call(ref,'org.a11y.atspi.Component','GetExtents',GLib.Variant('(u)',(0,)))
+            if len(box)==1 and isinstance(box[0],(list,tuple)):box=box[0]
+            if len(box)==4:
+                x,y,w,h=box
+                if 0<=x<1280 and 0<=y<1024 and 0<w<=1240 and 0<h<=810:
+                    states=call(ref,'org.a11y.atspi.Accessible','GetState')[0]
+                    hits.append({'x':x+w//2,'y':y+h//2,'role':role,'checked':bool(states and states[0]&16)})
+        queue.extend(children(ref))
+    except Exception:pass
+print(json.dumps(hits))
+"""
+def a11y_find(phrase):
+    try:
+        r=subprocess.run([sys.executable,'-c',A11Y_CODE,phrase],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,timeout=4)
+        return json.loads(r.stdout) if r.returncode==0 else []
+    except Exception:return []
+def crop_ocr(f,box,psm='6',tsv=False):
+    x,y,w,h=box;p=proof/'ocr-crop.png';scale=4
+    cmd('convert',str(f),'-crop',f'{w}x{h}+{x}+{y}','+repage','-resize',f'{scale*100}%','-colorspace','gray','-contrast-stretch','1%x1%',str(p),stderr=subprocess.DEVNULL)
+    args=['tesseract',str(p),'stdout','-l','eng','--psm',psm]
+    if tsv:args.append('tsv')
+    return cmd(*args,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True).stdout
+def phrase_visible(phrase,f):
+    needle=norm(phrase)
+    for box in regions.get(phrase,[]):
+        for psm in ['6','11','7']:
+            if needle in norm(crop_ocr(f,box,psm)):return True
+    return needle in norm(ocr(f,'11')+' '+ocr(f,'6'))
 def wait(phrase,timeout=45):
     end=time.monotonic()+timeout
     while time.monotonic()<end:
-        if norm(phrase) in norm(text('current')):return
+        f=screen('current')
+        if phrase_visible(phrase,f):
+            print('Actual GUI stage verified: '+phrase,flush=True);return
+        if a11y_find(phrase):
+            print('Actual GUI stage verified via accessible visible bounds: '+phrase,flush=True);return
         time.sleep(.5)
     raise RuntimeError('Visible text absent: '+phrase)
+def checkbox_mean(name):
+    f=screen(name)
+    return float(cmd('convert',str(f),'-crop','12x12+384+150','+repage','-colorspace','gray','-format','%[fx:mean]','info:',stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True).stdout)
+def checkbox_checked_state():
+    hits=[x for x in a11y_find('Enable synchronization') if 'check' in x.get('role','').lower()]
+    return hits[0]['checked'] if len(hits)==1 else None
+
 def click(x,y):xdo('mousemove',x,y,'click',1);time.sleep(.5)
 def clickphrase(phrase,timeout=30):
     end=time.monotonic()+timeout; needle=norm(phrase)
-    while time.monotonic()<end:
-        f=screen('current'); p=proof/'ocr.png'
-        cmd('convert',str(f),'-resize','200%','-colorspace','gray','-contrast-stretch','1%x1%',str(p),stderr=subprocess.DEVNULL)
-        import csv,io
-        rows=cmd('tesseract',str(p),'stdout','--psm','11','tsv',stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True).stdout
+    import csv,io
+    def hits_from(rows,x0,y0,scale):
         lines={}
         for w in csv.DictReader(io.StringIO(rows),delimiter='\t'):
             if w.get('level')=='5' and w.get('text','').strip():lines.setdefault((w['block_num'],w['par_num'],w['line_num']),[]).append(w)
@@ -137,12 +219,26 @@ def clickphrase(phrase,timeout=30):
         for line in lines.values():
             for i in range(len(line)):
                 for j in range(i+1,min(len(line)+1,i+15)):
-                    ws=line[i:j];s=norm(' '.join(w['text'] for w in ws))
-                    if s==needle:
+                    ws=line[i:j];value=norm(' '.join(w['text'] for w in ws))
+                    if value==needle:
                         a=min(int(w['left']) for w in ws);b=max(int(w['left'])+int(w['width']) for w in ws)
                         c=min(int(w['top']) for w in ws);d=max(int(w['top'])+int(w['height']) for w in ws)
-                        hits.append(((a+b)//4,(c+d)//4))
-                    if not needle.startswith(s):break
+                        hits.append((x0+(a+b)//(2*scale),y0+(c+d)//(2*scale)))
+                    if not needle.startswith(value):break
+        return hits
+    while time.monotonic()<end:
+        access=[h for h in a11y_find(phrase) if any(x in h.get('role','').lower() for x in ('button','entry','text','check','radio'))]
+        if access:
+            hit=max(access,key=lambda h:h['y']);click(hit['x'],hit['y']);return
+        f=screen('current');hits=[]
+        for box in regions.get(phrase,[]):
+            for psm in ('6','11','7'):
+                hits.extend(hits_from(crop_ocr(f,box,psm,True),box[0],box[1],4))
+        if not hits:
+            p=proof/'ocr.png'
+            cmd('convert',str(f),'-resize','200%','-colorspace','gray','-contrast-stretch','1%x1%',str(p),stderr=subprocess.DEVNULL)
+            rows=cmd('tesseract',str(p),'stdout','-l','eng','--psm','11','tsv',stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True).stdout
+            hits=hits_from(rows,0,0,2)
         if hits:
             click(*max(hits,key=lambda xy:xy[1]));return
         time.sleep(.5)
@@ -176,8 +272,17 @@ try:
     print('Main synthetic AppImage window bounds='+str(geometry(wid)),flush=True)
     if geometry(wid)!=(0,0,1240,810):raise RuntimeError('Main actual window does not match fixed click geometry')
     wait_home();screen('actual-home')
-    click(93,396);wait('Enable synchronization');click(390,156);wait('Connect OpenCode')
-    clickphrase('Connect OpenCode');wait('compatible runtime will be prepared',70);screen('legacy-connected')
+    click(93,396)
+    wait('OpenCode sync')
+    wait('Enable synchronization')
+    unchecked=checkbox_mean('sync-unchecked');a11y_before=checkbox_checked_state()
+    if a11y_before is True or (a11y_before is None and unchecked<0.7):raise RuntimeError('Expected actual synchronization checkbox initially unchecked')
+    click(390,156);wait('Connect OpenCode')
+    clickphrase('Connect OpenCode');wait('compatible runtime will be prepared',70)
+    checked=checkbox_mean('legacy-connected');a11y_after=checkbox_checked_state()
+    if a11y_after is False or (a11y_after is None and not (checked<0.7 and unchecked-checked>0.15)):
+        raise RuntimeError('Actual synchronization checkbox did not show checked state')
+    print('Actual synchronization checkbox toggled unchecked -> checked',flush=True)
     time.sleep(15)
     click(90,157);click(584,414);wait('Synthetic migration vision')
     screen('first-model');click(700,160);wait('configured',90);wait(alias);screen('managed-selected')
