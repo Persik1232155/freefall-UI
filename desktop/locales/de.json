@@ -630,6 +630,12 @@
   "Only saved configuration or public catalog metadata is available. Enable the installed OpenCode model list to see connected models.": "Nur gespeicherte Einstellungen oder öffentliche Katalogdaten verfügbar. Aktiviere die installierte Modellliste für verbundene Modelle.",
   "The selected OpenCode model changed. Refresh the model catalog.": "Das ausgewählte OpenCode-Modell hat sich geändert. Aktualisiere den Katalog.",
   "Only explicitly configured models are available. Enable the installed OpenCode model list to see connected models.": "Nur ausdrücklich konfigurierte Modelle sind verfügbar. Aktiviere die Synchronisierung mit dem installierten OpenCode, um verbundene Modelle zu sehen.",
+  "OpenCode requires custom request settings": "OpenCode benötigt besondere Anfrageparameter",
+  "Model disabled in OpenCode": "Modell in OpenCode deaktiviert",
+  "Free model restricted to OpenCode": "Kostenloses Modell nur in OpenCode",
+  "Unsupported provider protocol": "Anbieterprotokoll nicht unterstützt",
+  "Model endpoint missing or unsupported": "Endpunkt fehlt oder wird nicht unterstützt",
+  "Provider unavailable on this platform": "Anbieter auf dieser Plattform nicht verfügbar",
   "Windows scans OpenCode configuration, cached catalogs and a running local server automatically. Installed CLI sync is unavailable.": "Unter Windows werden die OpenCode-Konfiguration, zwischengespeicherte Kataloge und ein laufender lokaler Server automatisch durchsucht. Die Synchronisierung über die installierte CLI ist nicht verfügbar.",
   "OpenCode's local server requires sign-in.": "Der lokale OpenCode-Server erfordert eine Anmeldung.",
   "Only explicitly configured models are available.": "Nur ausdrücklich konfigurierte Modelle sind verfügbar."

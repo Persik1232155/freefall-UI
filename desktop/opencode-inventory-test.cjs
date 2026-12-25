@@ -7,7 +7,7 @@ const path=require('node:path');
  const page=await browser.newPage({viewport:{width:1240,height:810}});
  await page.addInitScript(()=>{
   const calls=[];
-  const profiles=Array.from({length:110},(_,i)=>Array.from({length:60},(_,j)=>({id:'openai-compatible',name:'Gateway '+i,model:'model-'+j,originalProvider:'provider-'+i,originalModel:'alias-'+j,modelName:'Vision '+j,baseUrl:'https://gateway-'+i+'.example/v1',auth:'api-key',available:i!==109,vision:i!==109,listedLive:true,catalogOnly:false,sources:['Installed OpenCode model list']}))).flat();
+  const profiles=Array.from({length:110},(_,i)=>Array.from({length:60},(_,j)=>({id:'openai-compatible',name:'Gateway '+i,model:'model-'+j,originalProvider:'provider-'+i,originalModel:'alias-'+j,modelName:'Vision '+j,baseUrl:'https://gateway-'+i+'.example/v1',auth:'api-key',available:i!==109,vision:i!==109||j===58,unavailableReason:i===109&&j===58?'Unsupported provider protocol':i===109?'Image input required':null,listedLive:true,catalogOnly:false,sources:['Installed OpenCode model list']}))).flat();
   profiles.push({id:'openai-compatible',name:'Invented public provider',model:'phantom',originalProvider:'public-only',originalModel:'phantom',catalogOnly:true,available:true});
   localStorage.setItem('freefall.modelProfiles',JSON.stringify([{id:'manual-saved',model:{provider:'openai-compatible',model:'saved-manual',baseUrl:'http://localhost:9000/v1',openCodeSync:false}}]));
   let settings={provider:'openai-compatible',model:'actual-current',baseUrl:'http://localhost:8000/v1',openCodeSync:false};window.calls=calls;
@@ -29,7 +29,8 @@ const path=require('node:path');
  assert.equal(await page.locator('#prompt').inputValue(),'Draft must survive selection');
  assert.equal(await page.locator('#model-picker').count(),0);assert(!(await page.locator('#dialog').isVisible()));
  assert(!await page.evaluate(()=>window.calls.some(x=>x.name==='start_task')));
- await page.locator('#model-picker-toggle').click();await page.locator('#picker-search').fill('provider-109/alias-59');assert(await page.locator('.picker-row').isDisabled());
+ await page.locator('#model-picker-toggle').click();await page.locator('#picker-search').fill('provider-109/alias-59');assert(await page.locator('.picker-row').isDisabled());assert.match(await page.locator('.picker-row').innerText(),/Image input required/);
+ await page.locator('#picker-search').fill('provider-109/alias-58');assert(await page.locator('.picker-row').isDisabled());assert.match(await page.locator('.picker-row').innerText(),/Unsupported provider protocol/);
  await page.keyboard.press('Escape');assert.equal(await page.locator('#model-picker').count(),0);
  await page.locator('.nav [data-nav=models]').click();await page.waitForFunction(()=>document.querySelectorAll('.import-result').length===120);
  assert.match(await page.locator('#opencode-profile-count').innerText(),/110 providers.*6[6, ]*00/);

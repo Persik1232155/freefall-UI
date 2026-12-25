@@ -8,6 +8,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: desktop-windows-${{ github.sha }}
@@ -22,15 +23,51 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Extract and validate upstream MSI without installation
+      - name: Download previously verified r3 Windows core container
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: freefall-windows-0.5.7-r3
+          run-id: 51745396592
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/verified-r3
+      - name: Verify and extract exact previously tested core without installation
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          gh api 'repos/Persik1232155/freefall-UI/actions/artifacts/17832488174' --jq '.digest + " " + (.workflow_run.id|tostring) + " " + .workflow_run.head_sha + " " + .name' | grep -Fx 'sha256:899e816b1b66e1c138c7465a3d14b90ef5b0a865f7210d7c2d184bc26d3f0cac 51745396592 53e199b167d232b7ad509ac77421fb9607b18e70 freefall-windows-0.5.7-r3'
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends msitools
-          curl --fail --location --proto '=https' --tlsv1.2 --retry 2 -o "$RUNNER_TEMP/Freefall-windows-x64.msi" 'https://github.com/walidboulanouar/freefall/releases/download/v0.3.1/Freefall-windows-x64.msi'
-          python3 desktop/scripts/prepare-windows-core.py "$RUNNER_TEMP/Freefall-windows-x64.msi" desktop/src-tauri/resources/core/windows
-          tar -cf "$RUNNER_TEMP/windows-core.tar" -C desktop/src-tauri/resources/core windows
+          (cd "$RUNNER_TEMP/verified-r3" && sha256sum --strict -c SHA256SUMS-windows-0.5.7.txt)
+          mkdir -p "$RUNNER_TEMP/unpacked-r3"
+          msiextract -C "$RUNNER_TEMP/unpacked-r3" "$RUNNER_TEMP/verified-r3/Freefall-Desktop-0.5.7-windows-x86_64.msi"
+          python3 - <<'PY'
+          from pathlib import Path
+          import hashlib, importlib.util, os, tarfile
+          spec=importlib.util.spec_from_file_location('prepare', 'desktop/scripts/prepare-windows-core.py')
+          prepare=importlib.util.module_from_spec(spec);spec.loader.exec_module(prepare)
+          temp=Path(os.environ['RUNNER_TEMP'])
+          runtime=[p for p in (temp/'unpacked-r3').rglob('windows') if p.is_dir() and p.parent.name=='core' and p.parent.parent.name=='resources']
+          assert len(runtime)==1
+          core=runtime[0].parent
+          expected='697e92dcff48d3677325d0abd77213fe1fcb6f97d07a2c7aaad9733f04610c45'
+          assert prepare.tree_digest(runtime[0])==(expected,2541)
+          assert (core/'WINDOWS-CORE-SHA256').read_text().strip()==expected
+          provenance=(core/'CORE-BUILD.txt').read_bytes()
+          assert provenance==(temp/'verified-r3/CORE-BUILD-windows.txt').read_bytes()
+          fields=dict(line.split(': ',1) for line in provenance.decode('ascii').splitlines())
+          assert fields['Core']=='Freefall v0.3.1+desktop-timer.1'
+          assert fields['Upstream commit']=='88520b21c6afdb85ad616d3486ca6cf988a40eeb'
+          assert fields['Timer patch SHA-256']=='78e954c5a5ab084f900990597c459eeaf43274da5607acd8d3d4ad1dabe197d6'
+          assert fields['Original MSI SHA-256']==prepare.MSI_SHA
+          assert fields['Windows core tree SHA-256']==expected and fields['Windows core files']=='2541'
+          assert hashlib.sha256((runtime[0]/'client/bin/freefall-windows.exe').read_bytes()).hexdigest()==fields['Windows client SHA-256']=='acc7923b1f251aec56a49db7995e10abac51666bacc7aa5adb6ca084c395a014'
+          with tarfile.open(temp/'windows-core.tar','w') as archive:
+              for name in ['windows','WINDOWS-CORE-SHA256','CORE-BUILD.txt']:
+                  archive.add(core/name,arcname=name)
+          print('Pinned r3 runtime reverified:',expected)
+          PY
           sha256sum "$RUNNER_TEMP/windows-core.tar"
       - name: Transfer validated runtime
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -69,7 +106,7 @@ jobs:
           rustup toolchain install 1.101.0 --profile minimal
           if ($LASTEXITCODE -ne 0) { throw 'Rust setup failed' }
           rustup override set 1.101.0
-      - name: Build and verify the timer-only upstream client and brain
+      - name: Reverify exact timer-only core and packaged brain fixtures
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -88,19 +125,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Timer patch failed' }
           git -C "$source" diff --check
           if ($LASTEXITCODE -ne 0) { throw 'Timer patch diff failed' }
-          cargo test --manifest-path "$source/clients/Cargo.toml" --locked -p freefall-client-core --lib runner::tests
-          if ($LASTEXITCODE -ne 0) { throw 'Core runner tests failed' }
-          $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $HOME '.cargo' }
-          $oldFlags = $env:RUSTFLAGS
-          $env:RUSTFLAGS = "-C target-feature=+crt-static --remap-path-prefix=$source=freefall --remap-path-prefix=$cargoHome=cargo"
-          cargo build --locked --release --manifest-path "$source/clients/Cargo.toml" -p freefall-windows --bin freefall-windows
-          if ($LASTEXITCODE -ne 0) { throw 'Patched Windows client build failed' }
-          $env:RUSTFLAGS = $oldFlags
-          $client = Join-Path $source 'clients/target/release/freefall-windows.exe'
+          $client = (Resolve-Path 'desktop/src-tauri/resources/core/windows/client/bin/freefall-windows.exe').Path
+          if ((Get-FileHash $client -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'acc7923b1f251aec56a49db7995e10abac51666bacc7aa5adb6ca084c395a014') { throw 'Reused core client hash mismatch' }
           python -I "$source/scripts/ci/check_msi.py" imports "$client"
           if ($LASTEXITCODE -ne 0) { throw 'Windows client DLL dependency check failed' }
-          python desktop/scripts/finish-windows-core.py "$source" desktop/src-tauri/resources/core/windows "$client" "$patch"
-          if ($LASTEXITCODE -ne 0) { throw 'Patched Windows runtime verification failed' }
+          python -c "import importlib.util,pathlib; s=importlib.util.spec_from_file_location('prepare','desktop/scripts/prepare-windows-core.py'); m=importlib.util.module_from_spec(s);s.loader.exec_module(m); assert m.tree_digest(pathlib.Path('desktop/src-tauri/resources/core/windows'))==('697e92dcff48d3677325d0abd77213fe1fcb6f97d07a2c7aaad9733f04610c45',2541)"
+          if ($LASTEXITCODE -ne 0) { throw 'Reused core runtime hash mismatch' }
           $testDeps = Join-Path $env:RUNNER_TEMP 'core-test-deps'
           python -m pip install --disable-pip-version-check --no-cache-dir --no-compile --only-binary=:all: --target "$testDeps" pytest==9.2.0 iniconfig==2.3.1 packaging==26.4 pluggy==1.7.0 pygments==2.21.0
           if ($LASTEXITCODE -ne 0) { throw 'Offline test dependencies could not be staged' }
@@ -148,7 +178,7 @@ jobs:
       - name: Upload Windows verification artifacts (not a release)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: freefall-windows-0.5.7-r3
+          name: freefall-windows-0.5.7-r4
           path: ${{ runner.temp }}/freefall-windows-candidate/*
           if-no-files-found: error
           compression-level: 0
@@ -164,7 +194,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          name: freefall-windows-0.5.7-r3
+          name: freefall-windows-0.5.7-r4
           path: candidate
       - name: Verify the packaged Windows runtime without running installers
         shell: bash
@@ -172,7 +202,7 @@ jobs:
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends msitools 7zip
-          (cd candidate && sha256sum --strict -c SHA256SUMS-windows-0.5.7.txt)
+          (cd candidate && sha256sum --strict -c SHA256SUMS-windows-0.5.7.txt && cat SHA256SUMS-windows-0.5.7.txt && stat -c '%n %s bytes' *.msi *.exe)
           test "$(find candidate -maxdepth 1 -type f | wc -l)" -eq 4
           mkdir unpacked
           for package in candidate/*.msi; do

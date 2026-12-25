@@ -630,6 +630,12 @@
   "Only saved configuration or public catalog metadata is available. Enable the installed OpenCode model list to see connected models.": "Solo hay configuración guardada o metadatos de catálogo público. Activa la lista del programa instalado para ver los modelos conectados.",
   "The selected OpenCode model changed. Refresh the model catalog.": "El modelo de OpenCode seleccionado cambió. Actualiza el catálogo.",
   "Only explicitly configured models are available. Enable the installed OpenCode model list to see connected models.": "Solo están disponibles los modelos configurados explícitamente. Activa la sincronización de OpenCode instalado para ver los modelos conectados.",
+  "OpenCode requires custom request settings": "OpenCode requiere parámetros de solicitud especiales",
+  "Model disabled in OpenCode": "Modelo desactivado en OpenCode",
+  "Free model restricted to OpenCode": "Modelo gratuito exclusivo de OpenCode",
+  "Unsupported provider protocol": "Protocolo del proveedor no compatible",
+  "Model endpoint missing or unsupported": "Falta el endpoint o no es compatible",
+  "Provider unavailable on this platform": "Proveedor no disponible en esta plataforma",
   "Windows scans OpenCode configuration, cached catalogs and a running local server automatically. Installed CLI sync is unavailable.": "En Windows, Freefall analiza automáticamente la configuración de OpenCode, los catálogos en caché y un servidor local en ejecución. La sincronización mediante la CLI instalada no está disponible.",
   "OpenCode's local server requires sign-in.": "El servidor local de OpenCode requiere iniciar sesión.",
   "Only explicitly configured models are available.": "Solo están disponibles los modelos configurados explícitamente."
