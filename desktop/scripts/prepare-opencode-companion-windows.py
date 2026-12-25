@@ -55,6 +55,7 @@ with tempfile.TemporaryDirectory(prefix='freefall-node-') as name:
     shutil.copyfile(node_root/'LICENSE',runtime/'LICENSE-Node.js')
     for f in ('companion.mjs','service-companion.mjs','package.json','package-lock.json','LICENSE-OpenCode','platform-manifest.json','README.md','audit.json'):
         shutil.copyfile(source/f,staged/f)
+    assert sha(staged/'service-companion.mjs') == '61786ef53073b17965a705bef726ae84c2d0bf457b109ba21f9539f5e681bd5f'
     call([node,npm,'ci','--ignore-scripts','--no-audit','--no-fund','--omit=optional'],staged,env)
     fresh = call([node,npm,'audit','--omit=dev','--omit=optional','--json'],staged,env,True)
     assert json.loads(fresh)['metadata']['vulnerabilities']['total'] == 0

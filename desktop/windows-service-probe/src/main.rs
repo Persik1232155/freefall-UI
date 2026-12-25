@@ -24,7 +24,8 @@ fn fixture_root()->Result<(),String>{
     let result=(||->Result<(),String>{
         let home=windows_platform::create_private_dir(&root.join("home")).map_err(|_|"Could not create fixture home.")?;
         let project=windows_platform::create_private_dir(&root.join("project")).map_err(|_|"Could not create fixture project.")?;
-        print_json(serde_json::json!({"root":root,"home":home,"project":project}))
+        let task=windows_platform::create_private_dir(&project.join("task")).map_err(|_|"Could not create fixture task location.")?;
+        print_json(serde_json::json!({"root":root,"home":home,"project":project,"task":task}))
     })();
     if result.is_err(){let _=std::fs::remove_dir_all(&root);}
     result

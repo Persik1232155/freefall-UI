@@ -39,9 +39,9 @@ printf '%s  %s\n' 98e92c95e370fec376bc87197af738e48c0e1ce8ad9e4440217a2a35938eed
 (cd "$root" && sha256sum --strict -c SHA256SUMS >/dev/null)
 sed 's|  \./|  |' "$root/SHA256SUMS" > "$work/manifest"
 rm "$root/SHA256SUMS"
-printf '%s  %s\n' c636da2079ee24ad3d42b844a9a1b6fd4a108cd8e1777891f2f1eada2589079e "$source_dir/service-companion.mjs" | sha256sum --strict -c -
+printf '%s  %s\n' 61786ef53073b17965a705bef726ae84c2d0bf457b109ba21f9539f5e681bd5f "$source_dir/service-companion.mjs" | sha256sum --strict -c -
 install -m644 "$source_dir/service-companion.mjs" "$root/service-companion.mjs"
-printf '%s  %s\n' c636da2079ee24ad3d42b844a9a1b6fd4a108cd8e1777891f2f1eada2589079e service-companion.mjs >> "$work/manifest"
+printf '%s  %s\n' 61786ef53073b17965a705bef726ae84c2d0bf457b109ba21f9539f5e681bd5f service-companion.mjs >> "$work/manifest"
 node "$source_dir/service-companion-test.mjs"
 python3 "$desktop/scripts/verify-opencode-companion.py" "$root" "$work/manifest"
 cp -a "$root" "$work/test-resource"

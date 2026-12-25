@@ -37,7 +37,7 @@ function advertisedLoopback(raw,s){if(typeof raw!=='string'||raw.length>128||!/^
 async function verifyIdentity(s,signal){const info=await serviceRequest(s,'GET','/api/info',{signal,limit:64*1024});if(!record(info)||info.version!==s.serviceVersion||info.pid!==s.servicePID||info.hostname!==undefined&&(typeof info.hostname!=='string'||!/^[A-Za-z0-9._-]{1,253}$/.test(info.hostname))||!Array.isArray(info.urls)||info.urls.length<1||info.urls.length>8||!info.urls.every(url=>advertisedLoopback(url,s))||!info.urls.some(url=>url.replace(/\/$/,'')===s.serviceURL))throw error('service_identity_mismatch');}
 async function verifySelection(s,signal){
  await verifyIdentity(s,signal);
- const query='?directory='+encodeURIComponent(s.directory);
+ const query='?location%5Bdirectory%5D='+encodeURIComponent(s.directory);
  const rows=exactLocation(await serviceRequest(s,'GET','/api/model'+query,{signal}),s);
  if(!Array.isArray(rows)||rows.length>30000)throw error('service_response_invalid');
  const matches=rows.filter(m=>record(m)&&m.providerID===s.providerID&&m.id===s.modelAlias);

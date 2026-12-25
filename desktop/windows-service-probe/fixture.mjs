@@ -11,7 +11,7 @@ assert.equal(process.platform,'win32');
 assert.equal(process.env.GITHUB_ACTIONS,'true');assert.equal(process.env.FREEFALL_CI_LOOPBACK_GUARD,'1');
 const probe=path.resolve(process.env.FREEFALL_WIN_PROBE),oldCLI=path.resolve(process.env.FREEFALL_OPENCODE_245),newCLI=path.resolve(process.env.FREEFALL_OPENCODE_267);
 const fixture=spawnSync(probe,['--fixture-root'],{encoding:'utf8',windowsHide:true,timeout:10000});assert.equal(fixture.status,0,fixture.stderr);
-const {root,home,project}=JSON.parse(fixture.stdout);
+const {root,home,project,task}=JSON.parse(fixture.stdout);
 const cli=path.join(home,'.opencode','bin','opencode.exe');
 for(const d of ['config','data','cache','state','appdata','localappdata','temp','.opencode/bin'].map(x=>path.join(home,x)))await mkdir(d,{recursive:true});
 
@@ -75,18 +75,19 @@ try {
  service=launchProbe();const serviceReady=await service.next();assert.equal(serviceReady.type,'ready');servicePid=serviceReady.pid;
  const info=await health();assert.equal(info.version,'2.6.7');assert.equal(info.pid,servicePid);
 
- let inv,entry;for(let i=0;i<30;i++){inv=await request('GET',undefined,'/api/model?directory='+encodeURIComponent(project));entry=inv.data.find(x=>x.providerID===providerID&&x.id===modelAlias);if(entry)break;await new Promise(r=>setTimeout(r,200));}assert(entry);
- const p=await request('GET',undefined,'/api/provider/'+providerID+'?directory='+encodeURIComponent(project));
+ const rootInventory=await request('GET',undefined,'/api/model?location%5Bdirectory%5D='+encodeURIComponent(project));assert.equal(rootInventory.location.directory,await realpath(project));
+ let inv,entry;for(let i=0;i<30;i++){inv=await request('GET',undefined,'/api/model?location%5Bdirectory%5D='+encodeURIComponent(task));entry=inv.data.find(x=>x.providerID===providerID&&x.id===modelAlias);if(entry)break;await new Promise(r=>setTimeout(r,200));}assert(entry);
+ const p=await request('GET',undefined,'/api/provider/'+providerID+'?location%5Bdirectory%5D='+encodeURIComponent(task));assert.equal(inv.location.directory,await realpath(task));assert.equal(p.location.directory,await realpath(task));assert.notEqual(p.location.directory,await realpath(project));
  console.log('actual schema',JSON.stringify({info,modelLocation:inv.location,providerLocation:p.location,package:entry.package,limit:entry.limit,caps:entry.capabilities,activation:p.data.activation}));
  const companion=path.resolve(process.env.FREEFALL_SERVICE_COMPANION);
  bridge=spawn(process.execPath,[companion],{cwd:project,env,windowsHide:true,stdio:['pipe','pipe','pipe']});
  let errLog='',outLog='';bridge.stdout.on('data',d=>outLog+=d);bridge.stderr.on('data',d=>errLog+=d);
  const lines=readline.createInterface({input:bridge.stdout});const pending=[];const queue=[];lines.on('line',l=>{queue.push(JSON.parse(l));for(const resolve of pending.splice(0))resolve();});const get=async()=>{while(!queue.length)await Promise.race([new Promise(r=>pending.push(r)),new Promise((_,j)=>setTimeout(()=>j(Error('bridge timeout')),30000).unref())]);return queue.shift();};
- bridge.stdin.write(JSON.stringify({type:'start',consent:true,serviceURL:base,serviceAuth:auth(),serviceVersion:'2.6.7',servicePID:servicePid,directory:await realpath(project),providerID,modelAlias,modelID:wireID,declaredRecipient:recipient,package:entry.package,maxOutputTokens:entry.limit.output,capabilities:{input:entry.capabilities.input,output:entry.capabilities.output}})+'\n');
+ bridge.stdin.write(JSON.stringify({type:'start',consent:true,serviceURL:base,serviceAuth:auth(),serviceVersion:'2.6.7',servicePID:servicePid,directory:await realpath(task),providerID,modelAlias,modelID:wireID,declaredRecipient:recipient,package:entry.package,maxOutputTokens:entry.limit.output,capabilities:{input:entry.capabilities.input,output:entry.capabilities.output}})+'\n');
  const ready=await get();assert.equal(ready.type,'ready',JSON.stringify(ready));assert.equal(ready.recipient,recipient);
  const response=await fetch('http://127.0.0.1:'+ready.port+'/v1/chat/completions',{method:'POST',headers:{Authorization:'Bearer '+ready.token,'Content-Type':'application/json'},body:JSON.stringify({model:ready.model,stream:true,max_tokens:80,messages:[{role:'system',content:'Freefall exact fixture system'},{role:'user',content:[{type:'text',text:'synthetic transient prompt'},{type:'image_url',image_url:{url:'data:image/png;base64,'+png}}]}],stream_options:{include_usage:true}})});
  const sse=await response.text();assert.equal(response.status,200,sse);assert(sse.includes('synthetic first second'));assert(sse.includes('[DONE]'));assert.equal(calls,1);assert.equal(captured[0].tools,0);assert(captured[0].system);
  bridge.stdin.write('{"type":"stop"}\n');const stop=await get();assert.deepEqual(stop,{type:'stopped',cleanup:'deleted'});await once(bridge,'exit');bridge=null;assert(!outLog.includes(key));assert(!errLog.includes(key));assert(!outLog.includes(png));assert(!errLog.includes(png));
  service.p.stdin.write('stop\n');const serviceStopped=await service.next();assert.deepEqual(serviceStopped,{type:'stopped',pid:servicePid,exited:true});const [serviceCode]=await service.exit;assert.equal(serviceCode,0);service=null;
- console.log('PASS actual Windows OpenCode 2.6.7 supervised service + companion: exact model alias, one call, inline image, no tools, exact system, buffered SSE, dedicated session deleted, owned service PID exited; 2.4.5 rejected');
+ console.log('PASS actual Windows OpenCode 2.6.7 supervised service + companion: exact model alias and dedicated nested location, one call, inline image, no tools, exact system, buffered SSE, dedicated session deleted, owned service PID exited; 2.4.5 rejected');
 }catch(e){console.error(String(e));console.error('captured',JSON.stringify(captured.map(({imageWire,...m})=>m)),'issues',issues);process.exitCode=1;}finally{bridge?.kill('SIGKILL');if(service){service.p.stdin.end();await Promise.race([service.exit,new Promise(r=>setTimeout(r,5000))]);if(service.p.exitCode===null)service.p.kill('SIGKILL');}gateway.closeAllConnections();gateway.close();removeFirewall();await rm(root,{recursive:true,force:true});}
