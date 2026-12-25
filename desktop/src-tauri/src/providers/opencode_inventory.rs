@@ -227,16 +227,31 @@ fn cli_verbose_v1(text:&str)->Result<Catalog,String>{
     }
     if c.refs.is_empty(){return Err("Installed OpenCode returned no model names.".into());}Ok(c)
 }
+fn installed_major(version:&str)->Option<u32>{
+    version.split_whitespace().rev().find_map(|token|{
+        let mut parts=token.trim_start_matches('v').split('.');
+        let major=parts.next()?.parse::<u32>().ok()?;
+        parts.next()?.parse::<u32>().ok()?;
+        Some(major)
+    })
+}
 #[cfg(unix)]
 fn installed_models(home:&Path)->Result<Catalog,String>{
     let mut dirs=vec![home.join(".opencode/bin"),home.join(".local/bin"),home.join(".nix-profile/bin")];dirs.extend(codex_dirs(home));
     let binary=dirs.into_iter().map(|dir|dir.join("opencode")).find(|path|trusted_codex(path)).ok_or("No trusted installed OpenCode executable was found.")?;
     if let Ok(version)=read_cli(&binary,home,&["--version"],Duration::from_secs(5),4096){
-        let major=version.trim().trim_start_matches('v').split('.').next().and_then(|v|v.parse::<u32>().ok());
+        let major=installed_major(&version);
         if major.is_some_and(|v|v>=2){
+            let available=read_cli(&binary,home,&["models"],Duration::from_secs(18),MAX_CONFIG_BYTES as usize*4).ok().and_then(|output|cli_catalog(&output).ok());
             if let Ok(output)=read_cli(&binary,home,&["api","GET","/api/model"],Duration::from_secs(18),MAX_CATALOG_BYTES as usize){
-                if let Ok(value)=serde_json::from_str::<Value>(&output){if let Ok(mut catalog)=v2_catalog(&value){if !catalog.refs.is_empty(){catalog.source="Installed OpenCode model list".into();return Ok(catalog);}}}
+                if let Ok(value)=serde_json::from_str::<Value>(&output){if let Ok(mut catalog)=v2_catalog(&value){
+                    if !catalog.refs.is_empty(){
+                        if let Some(available)=available{catalog.refs.extend(available.refs);catalog.live.extend(available.live);}
+                        catalog.source="Installed OpenCode model list".into();return Ok(catalog);
+                    }
+                }}
             }
+            if let Some(available)=available{return Ok(available);}
         }else if major==Some(1){
             if let Ok(output)=read_cli(&binary,home,&["models","--verbose"],Duration::from_secs(18),MAX_CATALOG_BYTES as usize){if let Ok(catalog)=cli_verbose_v1(&output){return Ok(catalog);}}
         }
@@ -404,6 +419,26 @@ mod tests{
         assert_eq!(preview.profiles.len(),6600);
         assert_eq!(preview.profiles.iter().map(|p|p.original_provider.as_str()).collect::<HashSet<_>>().len(),110);
         assert!(preview.profiles.iter().any(|p|p.original_provider=="provider-109"&&p.original_model=="model-59"&&p.available));
+    }
+    #[test]
+    fn installed_version_accepts_actual_cli_output(){
+        assert_eq!(installed_major("opencode v2.4.5\n"),Some(2));
+        assert_eq!(installed_major("1.2.3\n"),Some(1));
+        assert_eq!(installed_major("not a version"),None);
+    }
+    #[test]
+    fn actual_opencode_v2_4_5_resolved_alias_imports_without_manual_setup(){
+        let catalog=v2_catalog(&serde_json::from_str::<Value>(r#"{"data":[{"id":"vision-alias","modelID":"upstream/vision","providerID":"fixture-gateway","name":"Fixture Vision","package":"@opencode/ai/providers/openai-compatible","settings":{"baseURL":"http://127.0.0.1:8123/v1"},"capabilities":{"tools":true,"input":["text","image"],"output":["text"]},"variants":[{"id":"low","settings":{"reasoningEffort":"low"}},{"id":"medium","settings":{"reasoningEffort":"medium"}},{"id":"high","settings":{"reasoningEffort":"high"}}],"time":{"released":0},"cost":[],"status":"active","enabled":true,"limit":{"context":100000,"output":1000}}]}"#).unwrap()).unwrap();
+        let preview=inventory(serde_json::json!({}),vec![],vec![],false,None,None,Some(&catalog),String::new());
+        assert_eq!(preview.profiles.len(),1);
+        let model=&preview.profiles[0];
+        assert!(model.available);
+        assert_eq!(model.original_provider,"fixture-gateway");
+        assert_eq!(model.original_model,"vision-alias");
+        assert_eq!(model.model,"upstream/vision");
+        assert_eq!(model.base_url.as_deref(),Some("http://127.0.0.1:8123/v1"));
+        assert_eq!(model.vision,Some(true));
+        assert_eq!(model.unavailable_reason,None);
     }
     #[test]
     fn official_resolved_model_info_and_registry_protocol_are_preserved(){
