@@ -229,3 +229,55 @@ pub(crate) fn fixture_snapshot(window:&tauri::WebviewWindow)->Option<FixtureSnap
     if geo.root!=root||!loc.same_screen||!pointer.same_screen{return None;}
     Some(FixtureSnapshot{mapped:attr.map_state==MapState::VIEWABLE,rect:(loc.dst_x,loc.dst_y,geo.width,geo.height),empty_input:shape.rectangles.is_empty(),empty_bounding:bounding.rectangles.is_empty(),pointer:(pointer.root_x,pointer.root_y)})
 }
+
+#[cfg(test)]
+#[derive(Clone,Debug)]
+pub(crate) struct FixtureColors{pub matches:usize,pub leading:Vec<([u8;3],usize)>}
+#[cfg(test)]
+#[derive(Clone,Debug)]
+pub(crate) struct FixturePaint{pub root:FixtureColors,pub own:Option<FixtureColors>,pub above_target:bool,pub compositor:bool,pub opacity:Option<u32>,pub gtk_opacity:f64}
+#[cfg(test)]
+fn fixture_colors(connection:&RustConnection,screen:&x11rb::protocol::xproto::Screen,drawable:u32,x:i16,y:i16)->Option<FixtureColors>{
+    use x11rb::protocol::xproto::{ImageFormat,ImageOrder};
+    let img=connection.get_image(ImageFormat::Z_PIXMAP,drawable,x,y,48,48,u32::MAX).ok()?.reply().ok()?;
+    let format=connection.setup().pixmap_formats.iter().find(|f|f.depth==img.depth)?;
+    let visual=screen.allowed_depths.iter().flat_map(|d|&d.visuals).find(|v|v.visual_id==img.visual)?;
+    let bpp=usize::from(format.bits_per_pixel);let pad=usize::from(format.scanline_pad);
+    if bpp==0||bpp>32||bpp%8!=0||pad==0||pad%8!=0{return None;}
+    let stride=(48*bpp).div_ceil(pad)*pad/8;
+    if img.data.len()<stride*48{return None;}
+    let channel=|value:u32,mask:u32|->Option<u8>{if mask==0{return None;}let shift=mask.trailing_zeros();let max=mask>>shift;Some(u8::try_from(u64::from((value&mask)>>shift)*255/u64::from(max)).ok()?)};
+    let mut hist=std::collections::BTreeMap::<[u8;3],usize>::new();let mut matching=0;
+    for row in 0..48{for col in 0..48{
+        let at=row*stride+col*(bpp/8);let bytes=img.data.get(at..at+bpp/8)?;
+        let value=if connection.setup().image_byte_order==ImageOrder::LSB_FIRST{bytes.iter().enumerate().fold(0u32,|a,(i,b)|a|(u32::from(*b)<<(8*i)))}else{bytes.iter().fold(0u32,|a,b|(a<<8)|u32::from(*b))};
+        let rgb=[channel(value,visual.red_mask)?,channel(value,visual.green_mask)?,channel(value,visual.blue_mask)?];
+        *hist.entry(rgb).or_insert(0)+=1;
+        if [[133u8,173,205],[181,213,234]].iter().any(|c|c.iter().zip(rgb).all(|(a,b)|a.abs_diff(b)<=8)){matching+=1;}
+    }}
+    let mut leading:Vec<_>=hist.into_iter().collect();leading.sort_by_key(|(_,n)|std::cmp::Reverse(*n));leading.truncate(4);
+    Some(FixtureColors{matches:matching,leading})
+}
+#[cfg(test)]
+pub(crate) fn fixture_paint(window:&tauri::WebviewWindow,target:&gtk::Window,x:i16,y:i16)->Option<FixturePaint>{
+    use x11rb::protocol::xproto::AtomEnum;
+    if window.label()!="ghost-cursor"{return None;}
+    let gtk=window.gtk_window().ok()?;let native=gtk.window()?;
+    let xid=owned_xid(native.clone().downcast::<gdkx11::X11Window>().ok()?.xid() as u64)?;
+    let target_native=target.window()?;let target_xid=owned_xid(target_native.downcast::<gdkx11::X11Window>().ok()?.xid() as u64)?;
+    native.display().sync();
+    let (connection,screen_index)=x11rb::connect(Some(native.display().name().as_str())).ok()?;
+    let screen=connection.setup().roots.get(screen_index)?;let root=screen.root;
+    let tree=connection.query_tree(root).ok()?.reply().ok()?;
+    let above_target=tree.children.iter().position(|v|*v==xid)? > tree.children.iter().position(|v|*v==target_xid)?;
+    let target_geo=connection.get_geometry(target_xid).ok()?.reply().ok()?;
+    let target_pos=connection.translate_coordinates(target_xid,root,0,0).ok()?.reply().ok()?;
+    if !target_pos.same_screen||x<target_pos.dst_x||y<target_pos.dst_y||i32::from(x)+48>i32::from(target_pos.dst_x)+i32::from(target_geo.width)||i32::from(y)+48>i32::from(target_pos.dst_y)+i32::from(target_geo.height){return None;}
+    let cm=connection.intern_atom(true,format!("_NET_WM_CM_S{screen_index}").as_bytes()).ok()?.reply().ok()?.atom;
+    let compositor=cm!=x11rb::NONE&&connection.get_selection_owner(cm).ok()?.reply().ok()?.owner!=x11rb::NONE;
+    let opacity_atom=connection.intern_atom(true,b"_NET_WM_WINDOW_OPACITY").ok()?.reply().ok()?.atom;
+    let opacity=if opacity_atom==x11rb::NONE{None}else{connection.get_property(false,xid,opacity_atom,AtomEnum::CARDINAL,0,1).ok()?.reply().ok()?.value32().and_then(|mut items|items.next())};
+    let root_colors=fixture_colors(&connection,screen,root,x,y)?;
+    let own=fixture_colors(&connection,screen,xid,0,0);
+    Some(FixturePaint{root:root_colors,own,above_target,compositor,opacity,gtk_opacity:gtk.opacity()})
+}

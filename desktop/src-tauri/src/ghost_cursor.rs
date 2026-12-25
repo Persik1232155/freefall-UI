@@ -108,15 +108,26 @@ fn valid()->serde_json::Value{json!({"sequence":4,"command":1,"phase":"applied",
 mod native_lifecycle_fixture{
  use super::*;
  use std::sync::Mutex;
- use gtk::glib;
+ use gtk::{glib,prelude::*};
  use serde_json::json;
- use crate::ghost_x11_input::{fixture_snapshot,FixtureSnapshot};
+ use crate::ghost_x11_input::{fixture_snapshot,fixture_paint,FixtureSnapshot};
 
  fn send(socket:&UdpSocket,token:&str,body:serde_json::Value)->bool{
   let body=body.to_string();
   serde_json::to_vec(&json!({"body":body,"proof":proof(token,&body)})).ok().is_some_and(|p|socket.send(&p).is_ok())
  }
  fn exit(app:&AppHandle,code:i32){let app=app.clone();thread::spawn(move||app.exit(code));}
+ fn image_magick_pixels(x:i16,y:i16)->Option<usize>{
+  use std::process::{Command,Stdio};
+  let file=std::env::temp_dir().join("freefall-native-paint-synthetic.png");
+  let result=(||{
+   if !Command::new("import").args(["-window","root"]).arg(&file).stderr(Stdio::null()).status().ok()?.success(){return None;}
+   let output=Command::new("convert").arg(&file).args(["-crop",&format!("48x48+{x}+{y}"),"+repage","-depth","8","rgb:-"]).stderr(Stdio::null()).output().ok()?;
+   if !output.status.success()||output.stdout.len()!=48*48*3{return None;}
+   Some(output.stdout.chunks_exact(3).filter(|rgb|[[133u8,173,205],[181,213,234]].iter().any(|c|c.iter().zip(*rgb).all(|(a,b)|a.abs_diff(*b)<=8))).count())
+  })();
+  let _=std::fs::remove_file(file);result
+ }
 
  #[test]
  #[ignore="requires explicit isolated native Xvfb WebView lifecycle fixture"]
@@ -143,6 +154,15 @@ mod native_lifecycle_fixture{
     let Some(before)=fixture_snapshot(&w)else{*outcome_setup.lock().unwrap()="no independent initial X11 snapshot".into();exit(&handle,1);return Ok(());};
     eprintln!("synthetic initial native geometry: {before:?}");
     if before.mapped||!before.empty_input||!before.empty_bounding||!READY.load(Ordering::Acquire){*outcome_setup.lock().unwrap()="initial hidden/empty-input readiness failed".into();exit(&handle,1);return Ok(());}
+    let target_window=gtk::Window::new(gtk::WindowType::Toplevel);
+    target_window.set_title("Synthetic native paint target");
+    target_window.set_decorated(false);
+    target_window.set_accept_focus(false);target_window.set_focus_on_map(false);
+    target_window.set_default_size(650,430);
+    let background=gtk::DrawingArea::new();
+    background.connect_draw(|_,cr|{cr.set_source_rgb(0.94,0.94,0.94);let _=cr.paint();glib::Propagation::Stop});
+    target_window.add(&background);target_window.show_all();target_window.move_(200,120);
+    if let Some(native)=target_window.window(){native.raise();}
     let state=crate::runner::ghost_fixture_state(123);
     let Some((guard,env))=GhostRun::start(&handle,&state,123,true)else{*outcome_setup.lock().unwrap()="authenticated observer did not start".into();exit(&handle,1);return Ok(());};
     let token=env[1].1.clone();
@@ -158,6 +178,11 @@ mod native_lifecycle_fixture{
     let mut last_eval=Instant::now()-Duration::from_secs(1);
     let dom_ready=Arc::new(AtomicBool::new(false));
     let mut guard=Some(guard);
+    let mut last_paint:Option<(usize,Option<usize>,bool,Option<u32>,bool)>=None;
+    let mut maximum_root=0usize;
+    let mut maximum_own=0usize;
+    let mut image_magick=None::<std::sync::mpsc::Receiver<Option<usize>>>;
+    let mut image_magick_count=None::<usize>;
     glib::timeout_add_local(Duration::from_millis(25),move||{
      let now=Instant::now();
      let mut fail=None;
@@ -170,22 +195,40 @@ mod native_lifecycle_fixture{
        if !snapshot.mapped&&snapshot.empty_bounding{
         if expiry{*outcome_setup.lock().unwrap()="two exact native positions, explicit clear and expiry hidden".into();passed_setup.store(true,Ordering::Release);guard.take();exit(&handle,0);return glib::ControlFlow::Break;}
         eprintln!("PASS synthetic explicit clear unmapped and masked native window");
-        expiry=true;clear_at=None;second=false;dom_ready.store(false,Ordering::Release);
+        expiry=true;clear_at=None;second=false;dom_ready.store(false,Ordering::Release);last_paint=None;
         if send(&socket,&token,json!({"sequence":4,"command":3,"phase":"applied","display":1,"point":[504.0,404.0],"bounds":[0.0,0.0,1280.0,1024.0],"scope":[200.0,120.0,650.0,430.0],"animate":false})){sent_at=Some(now)}else{fail=Some("expiry pose packet send failed");}
        }
        if now.duration_since(at)>Duration::from_secs(2){fail=Some("clear did not unmap native window");}
       }else if sent_at.is_some(){
        if snapshot.mapped&&snapshot.rect==target&&!snapshot.empty_bounding{
-        if dom_ready.load(Ordering::Acquire){
-         eprintln!("PASS synthetic exact native mapped geometry, independent empty input shape, unchanged pointer/focus and WebView phase");
+        let paint=fixture_paint(&w,&target_window,snapshot.rect.0,snapshot.rect.1);
+        let mut pixels_ready=false;
+        if let Some(paint)=paint{
+         maximum_root=maximum_root.max(paint.root.matches);maximum_own=maximum_own.max(paint.own.as_ref().map_or(0,|p|p.matches));
+         let signature=(paint.root.matches,paint.own.as_ref().map(|p|p.matches),paint.above_target,paint.opacity,dom_ready.load(Ordering::Acquire));
+         if last_paint!=Some(signature){
+          eprintln!("synthetic independent paint: elapsed_ms={} dom={} root={:?}/{} own={:?} above_target={} compositor={} opacity={:?} gtk_opacity={}",sent_at.map_or(0,|t|now.saturating_duration_since(t).as_millis()),dom_ready.load(Ordering::Acquire),paint.root.leading,paint.root.matches,paint.own.as_ref().map(|p|(&p.leading,p.matches)),paint.above_target,paint.compositor,paint.opacity,paint.gtk_opacity);
+          last_paint=Some(signature);
+         }
+         pixels_ready=paint.root.matches>=20&&paint.above_target;
+         if pixels_ready&&dom_ready.load(Ordering::Acquire)&&!second&&!expiry&&image_magick.is_none(){
+          let (tx,rx)=std::sync::mpsc::channel();image_magick=Some(rx);
+          let (x,y)=(snapshot.rect.0,snapshot.rect.1);thread::spawn(move||{let _=tx.send(image_magick_pixels(x,y));});
+         }
+         if let Some(rx)=image_magick.as_ref(){if let Ok(result)=rx.try_recv(){image_magick_count=result; eprintln!("synthetic original ImageMagick root crop matches={result:?}");}}
+         if !second&&!expiry{pixels_ready&=image_magick_count.is_some_and(|n|n>=20);}
+        }
+        if dom_ready.load(Ordering::Acquire)&&pixels_ready{
+         eprintln!("PASS synthetic exact native mapped geometry, independent empty input shape, unchanged pointer/focus, WebView phase and actual root painted palette pixels");
          if expiry{clear_at=Some(now);eprintln!("synthetic expiry pose visible, no clear packet sent");}
          else if !second{
-          second=true;dom_ready.store(false,Ordering::Release);
+          second=true;dom_ready.store(false,Ordering::Release);last_paint=None;
           if send(&socket,&token,json!({"sequence":2,"command":2,"phase":"applied","display":1,"point":[604.0,484.0],"bounds":[0.0,0.0,1280.0,1024.0],"scope":[200.0,120.0,650.0,430.0],"animate":false})){sent_at=Some(now)}else{fail=Some("second authenticated packet send failed");}
          }else if send(&socket,&token,json!({"sequence":3,"command":2,"phase":"clear"})){clear_at=Some(now)}else{fail=Some("clear packet send failed");}
         }else if now.duration_since(last_eval)>Duration::from_millis(100){
          last_eval=now;let flag=dom_ready.clone();
          let _=w.eval_with_callback("Boolean(document.documentElement.dataset.phase === 'applied' && getComputedStyle(document.querySelector('svg')).visibility === 'visible')",move|value|{if value.trim()=="true"{flag.store(true,Ordering::Release);}});
+         let _=w.eval_with_callback("JSON.stringify({phase:document.documentElement.dataset.phase,fill:getComputedStyle(document.querySelector('.ghost-shape')).fill,visibility:getComputedStyle(document.querySelector('svg')).visibility,viewport:[innerWidth,innerHeight],documentVisible:document.visibilityState})",|value|{if value.len()<512{eprintln!(\"synthetic frozen DOM paint metadata: {value}\");}});
         }
        }
        if clear_at.is_none()&&sent_at.is_some_and(|at|now.duration_since(at)>Duration::from_secs(2)){fail=Some("authenticated pose never reached mapped exact geometry and visible DOM phase");}
@@ -194,13 +237,14 @@ mod native_lifecycle_fixture{
        if loaded.load(Ordering::Acquire){
         let at=*loaded_at.get_or_insert(now);
         if now.duration_since(at)>Duration::from_millis(300){
+         let baseline=fixture_paint(&w,&target_window,496,396);if baseline.as_ref().is_none_or(|p|p.root.matches>=20){fail=Some("synthetic target baseline is not independently neutral");}else{eprintln!("synthetic root target baseline palette={:?}/{}",baseline.as_ref().map(|p|&p.root.leading),baseline.as_ref().map_or(0,|p|p.root.matches));}
          let body=json!({"sequence":1,"command":1,"phase":"applied","display":1,"point":[504.0,404.0],"bounds":[0.0,0.0,1280.0,1024.0],"scope":[200.0,120.0,650.0,430.0],"animate":false});
          if send(&socket,&token,body){sent_at=Some(now);eprintln!("synthetic authenticated pose sent; expect root X11 rect (496,396,48,48)");}else{fail=Some("authenticated packet send failed");}
         }
        }else if now.duration_since(start)>Duration::from_secs(15){fail=Some("hidden WebView never finished loading");}
       }
      }else if now.duration_since(start)>Duration::from_secs(15){fail=Some("native snapshot unavailable");}
-     if let Some(reason)=fail{*outcome_setup.lock().unwrap()=reason.into();eprintln!("synthetic focused failure: {reason}; authenticated receipts={}; native render stage={}",FIXTURE_RECEIPTS.load(Ordering::Acquire),FIXTURE_RENDER_STAGE.load(Ordering::Acquire));guard.take();exit(&handle,1);return glib::ControlFlow::Break;}
+     if let Some(reason)=fail{*outcome_setup.lock().unwrap()=reason.into();eprintln!("synthetic focused failure: {reason}; authenticated receipts={}; native render stage={}; maximum_root_pixels={maximum_root}; maximum_own_pixels={maximum_own}",FIXTURE_RECEIPTS.load(Ordering::Acquire),FIXTURE_RENDER_STAGE.load(Ordering::Acquire));guard.take();exit(&handle,1);return glib::ControlFlow::Break;}
      glib::ControlFlow::Continue
     });
     Ok(())
