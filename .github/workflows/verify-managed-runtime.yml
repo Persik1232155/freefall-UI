@@ -1,4 +1,4 @@
-name: Verify managed Freefall runtime (no release)
+name: Diagnose exact original private Linux core (no desktop build or release)
 on:
   push:
     branches:
@@ -17,7 +17,7 @@ jobs:
   verify:
     if: github.repository == 'Persik1232155/freefall-UI' && github.ref == 'refs/heads/verify-managed-runtime'
     runs-on: ubuntu-24.04
-    timeout-minutes: 75
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -27,11 +27,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential cmake ninja-build pkg-config curl ca-certificates unzip \
-            libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libdbus-1-dev libpipewire-0.3-dev libx11-dev libxdo-dev clang file \
-            libarchive-tools squashfs-tools desktop-file-utils zstd xvfb xdotool imagemagick tesseract-ocr tesseract-ocr-eng bubblewrap dbus-x11 xauth iproute2 python3-gi gir1.2-gtk-3.0 at-spi2-core x11-utils xclip
-          rustup toolchain install 1.101.0 --profile minimal
-          rustup override set 1.101.0
+          sudo apt-get install -y --no-install-recommends curl ca-certificates unzip libpipewire-0.3-dev zstd xvfb xdotool dbus-x11 xauth iproute2 python3-gi gir1.2-gtk-3.0 at-spi2-core x11-utils
       - name: Recover exact unchanged core from verified prior CI artifact
         env:
           GH_TOKEN: ${{ github.token }}
@@ -51,60 +47,14 @@ jobs:
           sha256sum --strict -c SHA256SUMS
           printf '%s  %s\n' 7f882b6d494b1deb94100d986d611565279ed40193982435092ecd261c30af0c Freefall-linux-x86_64.AppImage | sha256sum --strict -c -
           printf 'FREEFALL_VERIFIED_CORE_DIR=%s\n' "$PWD" >> "$GITHUB_ENV"
-      - name: Build exact managed Linux candidate and verify package contents
-        env:
-          FREEFALL_DESKTOP_PACKAGE_REVISION: '6'
+      - name: Check actual AT-SPI target and direct original scoped action (deterministic only)
         shell: bash
         run: |
           set -euo pipefail
-          bash desktop/scripts/package-linux.sh "$RUNNER_TEMP/freefall-verification"
-          cd "$RUNNER_TEMP/freefall-verification"
-          sha256sum --strict -c SHA256SUMS-desktop-*.txt
-      - name: Verify actual AppImage and legacy saved-key managed Preview task
-        shell: bash
-        run: |
-          set -euo pipefail
-          app="$(find "$RUNNER_TEMP/freefall-verification" -maxdepth 1 -name '*.AppImage' -type f -print -quit)"
-          test -x "$app"
-          cli="$RUNNER_TEMP/opencode-2.3.0.tgz"
-          curl --fail --location --proto '=https' --tlsv1.2 --retry 2 -o "$cli" https://registry.npmjs.org/@opencode/cli-linux-x64/-/cli-linux-x64-2.3.0.tgz
-          printf '%s  %s\n' 408f854b5fac7857a3b4df4e783d3a8b70f5cc8c7c3187aac09c5be0576c14ae "$cli" | sha256sum --strict -c -
-          timeout 420 sudo unshare --net --fork -- bash -c 'set -e; ip link set lo up; runuser -u "$1" -- env RUNNER_TEMP="$2" bash "$3" "$4" "$5" mock' _ "$(id -un)" "$RUNNER_TEMP" "$PWD/desktop/scripts/verify-managed-gui.sh" "$app" "$cli"
-      - name: Deterministic scoped Background click and type regression (not LLM)
-        shell: bash
-        run: |
-          set -euo pipefail
-          app="$(find "$RUNNER_TEMP/freefall-verification" -maxdepth 1 -name '*.AppImage' -type f -print -quit)"
-          timeout 600 sudo unshare --net --fork -- bash -c 'set -e; ip link set lo up; runuser -u "$1" -- env RUNNER_TEMP="$2" bash "$3" "$4" "$5" mock-action' _ "$(id -un)" "$RUNNER_TEMP" "$PWD/desktop/scripts/verify-managed-gui.sh" "$app" "$RUNNER_TEMP/opencode-2.3.0.tgz"
-      - name: Fetch official pinned CPU vision assets
-        shell: bash
-        run: |
-          set -euo pipefail
-          assets="$RUNNER_TEMP/freefall-vision"
-          mkdir -p "$assets"
-          cd "$assets"
-          curl --fail --location --proto '=https' --tlsv1.2 --retry 2 -o llama.tar.gz https://github.com/ggml-org/llama.cpp/releases/download/b10688/llama-b10688-bin-ubuntu-x64.tar.gz
-          printf '%s  %s\n' 138e6de69f8ef6ce8383e4f7b36911084c0d6014b0a5b9ad6a3c6b1c59b86247 llama.tar.gz | sha256sum --strict -c -
-          tar -xzf llama.tar.gz
-          test -x llama-b10688/llama-server
-          base=https://huggingface.co/Qwen/Qwen3-VL-2B-Instruct-GGUF/resolve/52d6c8ffea26cc873ac5ad116f8631268d7eb503
-          curl --fail --location --proto '=https' --tlsv1.2 --retry 2 -o Qwen3VL-2B-Instruct-Q4_K_M.gguf "$base/Qwen3VL-2B-Instruct-Q4_K_M.gguf"
-          curl --fail --location --proto '=https' --tlsv1.2 --retry 2 -o mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf "$base/mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf"
-          printf '%s  %s\n' 089d75c52f4b7ffc56ba998ffc50aae89fcafc755f9e7208aacca281dca6c2ae Qwen3VL-2B-Instruct-Q4_K_M.gguf f9a68fabba69c3b81e153367b2c7521030b0fa8bb0de400c9599c8e6725f9c82 mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf | sha256sum --strict -c -
-      - name: Verify actual offline vision model click and text entry separately
-        if: ${{ success() }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          app="$(find "$RUNNER_TEMP/freefall-verification" -maxdepth 1 -name '*.AppImage' -type f -print -quit)"
-          status=0
-          for phase in real-click real; do
-            echo "Actual offline model task phase: $phase"
-            if timeout 600 sudo unshare --net --fork -- bash -c 'set -e; ip link set lo up; runuser -u "$1" -- env RUNNER_TEMP="$2" bash "$3" "$4" "$5" "$6" "$7"' _ "$(id -un)" "$RUNNER_TEMP" "$PWD/desktop/scripts/verify-managed-gui.sh" "$app" "$RUNNER_TEMP/opencode-2.3.0.tgz" "$phase" "$RUNNER_TEMP/freefall-vision"; then
-              echo "Actual task $phase passed"
-            else
-              echo "Actual task $phase failed independent oracle or infrastructure gate"
-              status=1
-            fi
-          done
-          exit "$status"
+          core="$FREEFALL_VERIFIED_CORE_DIR/Freefall-linux-x86_64.AppImage"
+          chmod u+x "$core"
+          printf '%s  %s\n' 7f882b6d494b1deb94100d986d611565279ed40193982435092ecd261c30af0c "$core" | sha256sum --strict -c -
+          root="$(mktemp -d "$RUNNER_TEMP/freefall-core-diagnostic-XXXXXX")"
+          trap 'rm -rf -- "$root"' EXIT
+          h="$root/home"; mkdir -p "$h"/{config,data,cache,state,runtime,tmp}; chmod 700 "$h/runtime"
+          timeout 240 sudo unshare --net --fork -- bash -c 'set -e; ip link set lo up; runuser -u "$1" -- env -i HOME="$2/home" XDG_CONFIG_HOME="$2/home/config" XDG_DATA_HOME="$2/home/data" XDG_CACHE_HOME="$2/home/cache" XDG_STATE_HOME="$2/home/state" XDG_RUNTIME_DIR="$2/home/runtime" TMPDIR="$2/home/tmp" PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 XDG_SESSION_TYPE=x11 GDK_BACKEND=x11 NO_AT_BRIDGE=0 GTK_A11Y=atspi APPIMAGE_EXTRACT_AND_RUN=1 TERM=dumb FREEFALL_VERIFY_ROOT="$2" dbus-run-session -- xvfb-run -a -s "-screen 0 1280x1024x24 -nolisten tcp +extension COMPOSITE +extension RANDR" /usr/bin/python3 "$3" "$4"' _ "$(id -un)" "$root" "$PWD/desktop/scripts/verify-core-private.py" "$core"
