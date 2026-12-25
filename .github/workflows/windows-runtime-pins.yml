@@ -1,0 +1,47 @@
+name: Verify official Windows OpenCode runtime pins
+on:
+  push:
+    branches:
+      - windows-058-runtime-pins
+    paths:
+      - .github/workflows/windows-runtime-pins.yml
+permissions:
+  contents: read
+jobs:
+  verify-pins:
+    if: github.repository == 'Persik1232155/freefall-UI' && github.ref == 'refs/heads/windows-058-runtime-pins'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Fetch and hash exact official npm archives without executing binaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import base64, hashlib, io, json, pathlib, tarfile, urllib.request
+          package = '@opencode/cli-windows-x64'
+          for version in ('2.3.0', '2.6.7'):
+              url = 'https://registry.npmjs.org/@opencode%2fcli-windows-x64/' + version
+              with urllib.request.urlopen(url,timeout=60) as response:
+                  metadata=json.load(response)
+              assert metadata['name']==package and metadata['version']==version
+              assert metadata['license']=='MIT'
+              expected='https://registry.npmjs.org/@opencode/cli-windows-x64/-/cli-windows-x64-'+version+'.tgz'
+              assert metadata['dist']['tarball']==expected
+              integrity=metadata['dist']['integrity']
+              assert integrity.startswith('sha512-')
+              with urllib.request.urlopen(expected,timeout=120) as response:
+                  archive=response.read()
+              assert 'sha512-'+base64.b64encode(hashlib.sha512(archive).digest()).decode()==integrity
+              with tarfile.open(fileobj=io.BytesIO(archive),mode='r:gz') as tar:
+                  exe=tar.getmember('package/bin/opencode.exe')
+                  info=tar.getmember('package/package.json')
+                  assert exe.isfile() and info.isfile()
+                  manifest=json.load(tar.extractfile(info))
+                  assert manifest['name']==package and manifest['version']==version and manifest['license']=='MIT'
+                  binary=tar.extractfile(exe).read()
+                  assert binary[:2]==b'MZ' and binary[0x3c:0x40]
+                  pe=int.from_bytes(binary[0x3c:0x40],'little')
+                  assert binary[pe:pe+4]==b'PE\x00\x00' and int.from_bytes(binary[pe+4:pe+6],'little')==0x8664
+                  print(json.dumps({'version':version,'integrity':integrity,'archiveSHA256':hashlib.sha256(archive).hexdigest(),'binarySHA256':hashlib.sha256(binary).hexdigest(),'binarySize':len(binary),'machine':'AMD64'},sort_keys=True))
+          PY
