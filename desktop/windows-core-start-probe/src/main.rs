@@ -137,8 +137,8 @@ fn owner_token()->String{let mut b=[0u8;32];rand::rngs::OsRng.fill_bytes(&mut b)
 fn local_port()->u16{TcpListener::bind((Ipv4Addr::LOCALHOST,0)).unwrap().local_addr().unwrap().port()}
 
 #[derive(Default)]
-struct Attestation {exit:u32,owner:bool,disclosed:bool,declined:bool,accepted:bool,unknown_width:bool,target_missing:bool,graphics_unavailable:bool,terminal_problem:bool,other_error:bool,refused:bool}
-fn case(client:&Path,env:&[(String,String)],url:&str,target:&str,with_width:bool)->Result<Attestation,&'static str>{
+struct Attestation {exit:u32,owner:bool,disclosed:bool,declined:bool,accepted:bool,unknown_width:bool,target_missing:bool,graphics_unavailable:bool,terminal_problem:bool,other_error:bool,refused:bool,approval_sent:bool,timed_out:bool}
+fn case(client:&Path,env:&[(String,String)],url:&str,target:&str,with_width:bool,accept:bool,approval:&AtomicBool)->Result<Attestation,&'static str>{
     let pair=native_pty_system().openpty(PtySize{rows:28,cols:8192,pixel_width:0,pixel_height:0}).map_err(|_|"private terminal")?;
     let mut reader=pair.master.try_clone_reader().map_err(|_|"terminal reader")?;
     let mut writer=pair.master.take_writer().map_err(|_|"terminal writer")?;
@@ -160,7 +160,7 @@ fn case(client:&Path,env:&[(String,String)],url:&str,target:&str,with_width:bool
                 match event{
                     TranscriptEvent::StartupCursorReport=>{windows_terminal::reply_startup_cursor(&mut *writer).map_err(|_|"terminal cursor")?;}
                     TranscriptEvent::OwnerVerified=>a.owner=true,
-                    TranscriptEvent::Consent(_question)=>{a.disclosed=true;writer.write_all(b"n\r").and_then(|_|writer.flush()).map_err(|_|"normal refusal")?;a.declined=true;}
+                    TranscriptEvent::Consent(_question)=>{if a.disclosed{return Err("repeated original consent")};a.disclosed=true;if accept{approval.store(true,Ordering::SeqCst);writer.write_all(b"y\r").and_then(|_|writer.flush()).map_err(|_|"normal approval input")?;a.approval_sent=true;}else{writer.write_all(b"n\r").and_then(|_|writer.flush()).map_err(|_|"normal refusal")?;a.declined=true;}}
                     TranscriptEvent::GateReady=>a.accepted=true,
                     TranscriptEvent::Line(line)=>{
                         let l=line.to_ascii_lowercase();
@@ -176,13 +176,33 @@ fn case(client:&Path,env:&[(String,String)],url:&str,target:&str,with_width:bool
         }
         if exit_at.is_none(){if let Some(status)=child.try_wait().map_err(|_|"client status")?{a.exit=status.exit_code();exit_at=Some(Instant::now());}}
         if exit_at.is_some_and(|t|t.elapsed()>Duration::from_secs(1)){break;}
-        if Instant::now()>=deadline{let _=child.kill();let _=child.wait();return Err("client deadline before normal refusal");}
+        if Instant::now()>=deadline{let _=child.kill();let _=child.wait();if accept{a.timed_out=true;break;}return Err("client deadline before normal refusal");}
     }
     drop(writer);drop(pair.master);drop(job);
     Ok(a)
 }
 fn report(label:&str,a:&Attestation){
-    println!("Actual core case={} exit={} owner={} disclosure={} declined={} accepted={} unknownWidth={} targetMissing={} graphicsUnavailable={} terminalProblem={} otherError={} refusalAttested={}",label,a.exit,a.owner,a.disclosed,a.declined,a.accepted,a.unknown_width,a.target_missing,a.graphics_unavailable,a.terminal_problem,a.other_error,a.refused);
+    println!("Actual core case={} exit={} owner={} disclosure={} declined={} accepted={} unknownWidth={} targetMissing={} graphicsUnavailable={} terminalProblem={} otherError={} refusalAttested={} approvalSent={} timedOut={}",label,a.exit,a.owner,a.disclosed,a.declined,a.accepted,a.unknown_width,a.target_missing,a.graphics_unavailable,a.terminal_problem,a.other_error,a.refused,a.approval_sent,a.timed_out);
+}
+
+fn receive_synthetic_request(stream:&mut TcpStream)->(bool,bool){
+    let _=stream.set_read_timeout(Some(Duration::from_secs(5)));
+    let _=stream.set_write_timeout(Some(Duration::from_secs(2)));
+    let mut data=Vec::new();let mut buf=[0u8;8192];let mut header_end=None;
+    while data.len()<65536 {
+        match stream.read(&mut buf){Ok(0)|Err(_)=>break,Ok(n)=>data.extend_from_slice(&buf[..n])}
+        if let Some(i)=data.windows(4).position(|x|x==b"\r\n\r\n"){header_end=Some(i+4);break;}
+    }
+    let Some(end)=header_end else{return (false,false)};
+    let headers=String::from_utf8_lossy(&data[..end]);
+    let valid=headers.starts_with("POST /v1/chat/completions ");
+    let len=headers.lines().find_map(|line|{let(k,v)=line.split_once(':')?;if k.eq_ignore_ascii_case("Content-Length"){v.trim().parse::<usize>().ok()}else{None}});
+    let Some(len)=len.filter(|len|*len<=24*1024*1024) else{return (valid,false)};
+    while data.len()<end+len {
+        match stream.read(&mut buf){Ok(0)|Err(_)=>break,Ok(n)=>data.extend_from_slice(&buf[..n])}
+    }
+    let image=valid&&data.len()>=end+len&&data[end..end+len].windows(10).any(|x|x==b"data:image")&&data[end..end+len].windows(9).any(|x|x==b"image_url");
+    (valid,image)
 }
 fn run()->Result<(),&'static str>{
     if std::env::var("GITHUB_ACTIONS").as_deref()!=Ok("true")||std::env::var("FREEFALL_CI_LOOPBACK_GUARD").as_deref()!=Ok("1"){return Err("synthetic CI only")}
@@ -204,9 +224,9 @@ fn run()->Result<(),&'static str>{
     let config=windows_platform::PrivateSessionConfig::create(CONFIG).map_err(|_|"private config")?;
     let gateway=TcpListener::bind((Ipv4Addr::LOCALHOST,0)).map_err(|_|"loopback gateway")?;gateway.set_nonblocking(true).map_err(|_|"gateway nonblocking")?;
     let gateway_url=format!("http://127.0.0.1:{}/v1",gateway.local_addr().map_err(|_|"gateway address")?.port());
-    let requests=Arc::new(AtomicUsize::new(0));let done=Arc::new(AtomicBool::new(false));
-    let rq=requests.clone();let dd=done.clone();
-    let watcher=thread::spawn(move||{while !dd.load(Ordering::SeqCst){if let Ok((mut stream,_))=gateway.accept(){rq.fetch_add(1,Ordering::SeqCst);let _=stream.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");}thread::sleep(Duration::from_millis(20));}});
+    let requests=Arc::new(AtomicUsize::new(0));let images=Arc::new(AtomicUsize::new(0));let pre=Arc::new(AtomicUsize::new(0));let approval=Arc::new(AtomicBool::new(false));let done=Arc::new(AtomicBool::new(false));
+    let rq=requests.clone();let im=images.clone();let pr=pre.clone();let ap=approval.clone();let dd=done.clone();
+    let watcher=thread::spawn(move||{while !dd.load(Ordering::SeqCst){if let Ok((mut stream,_))=gateway.accept(){if !ap.load(Ordering::SeqCst){pr.fetch_add(1,Ordering::SeqCst);}let(valid,image)=receive_synthetic_request(&mut stream);if valid{rq.fetch_add(1,Ordering::SeqCst);}if image{im.fetch_add(1,Ordering::SeqCst);}let _=stream.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");}thread::sleep(Duration::from_millis(20));}});
     let provider=[("FREEFALL_PROVIDER".to_owned(),"openai-compatible:fixture-vision-wire".to_owned()),("FREEFALL_OPENAI_COMPATIBLE_BASE_URL".to_owned(),gateway_url),("OPENAI_COMPATIBLE_API_KEY".to_owned(),owner_token())];
     let token=owner_token();let port=local_port();let url=format!("ws://127.0.0.1:{port}/v1/session");
     let mut brain_cmd=Command::new(&python);brain_cmd.current_dir(python.parent().ok_or("python parent")?).args(["-I","-B","-m","freefall.cli","serve","--host","127.0.0.1","--port",&port.to_string(),"--only-named-hosted","--config"]).arg(config.path()).creation_flags(0x08000000).env_clear().envs(env.iter().map(|(k,v)|(k,v))).envs(provider.iter().map(|(k,v)|(k,v))).env("FREEFALL_EXIT_WITH_APP","1").env("FREEFALL_OWNER_TOKEN",&token).env("FREEFALL_MAX_SECONDS","300").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -217,18 +237,23 @@ fn run()->Result<(),&'static str>{
     println!("PASS actual bundled Python brain reachable, protected config and owned process");
     let mut client_env=env.clone();client_env.extend(provider.iter().filter(|(k,_)|k=="FREEFALL_PROVIDER"||k.ends_with("_BASE_URL")).cloned());client_env.push(("FREEFALL_OWNER_TOKEN".into(),token));client_env.push(("FREEFALL_OWNER_BRAIN".into(),url.clone()));
     let pid_alias=format!("pid:{}",editor.0.id());
-    let first=case(&client,&client_env,&url,&pid_alias,true)?;report("original-desktop-arguments",&first);
-    let second=case(&client,&client_env,&url,&pid_alias,false)?;report("without-max-width-pid-target",&second);
+    let first=case(&client,&client_env,&url,&pid_alias,true,false,&approval)?;report("original-desktop-arguments",&first);
+    let second=case(&client,&client_env,&url,&pid_alias,false,false,&approval)?;report("without-max-width-pid-target",&second);
     if !unique_editor(editor.0.id(),&editor_path){return Err("synthetic target identity changed")}
     let name=editor_path.file_name().and_then(|x|x.to_str()).ok_or("editor name")?;
-    let third=case(&client,&client_env,&url,name,false)?;report("without-max-width-unique-executable",&third);
-    let no_requests=requests.load(Ordering::SeqCst)==0;
+    let third=case(&client,&client_env,&url,name,false,false,&approval)?;report("without-max-width-unique-executable",&third);
+    let no_requests=requests.load(Ordering::SeqCst)==0&&pre.load(Ordering::SeqCst)==0;
+    if !no_requests||!unique_editor(editor.0.id(),&editor_path){return Err("pre-approval gateway call or editor identity mismatch");}
+    let fourth=case(&client,&client_env,&url,name,false,true,&approval)?;report("unique-executable-real-original-approval",&fourth);
+    let post_requests=requests.load(Ordering::SeqCst);let post_images=images.load(Ordering::SeqCst);let pre_requests=pre.load(Ordering::SeqCst);
+    println!("Actual synthetic deny gateway: requests={} images={} beforeApproval={}",post_requests,post_images,pre_requests);
     done.store(true,Ordering::SeqCst);let _=watcher.join();
     drop(brain);drop(config);drop(editor);
     if first.exit!=2||!first.unknown_width||first.disclosed||first.accepted{return Err("original argument incompatibility not proven")}
     if second.exit!=1||!second.target_missing||second.disclosed||second.accepted{return Err("PID target incompatibility not proven")}
     if third.exit!=1||!third.owner||!third.disclosed||!third.declined||!third.refused||third.accepted||!no_requests{return Err("actual supported original disclosure/refusal not proven")}
-    println!("PASS actual pinned core argument A/B, exact visible synthetic executable, owner proof, original sharing consent declined, zero model calls");
+    if !fourth.owner||!fourth.disclosed||!fourth.approval_sent||!fourth.accepted||fourth.declined||pre_requests!=0||post_requests==0||post_images==0{return Err("actual positive original consent and loopback image request not proven");}
+    println!("PASS actual pinned core genuine refusal zero requests, then one original approval input, owner proof, accepted gate and synthetic loopback denied image request");
     Ok(())
 }
 fn main(){if let Err(e)=run(){eprintln!("Synthetic core test category: {e}");std::process::exit(1)}}
