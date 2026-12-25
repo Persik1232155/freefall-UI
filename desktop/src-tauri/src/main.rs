@@ -3,8 +3,23 @@ mod providers;
 mod runner;
 mod desktop_shell;
 mod local_export;
+#[cfg(target_os = "macos")]
+mod macos_runtime;
 use tauri::{Manager, menu::{Menu, MenuItem}, tray::{TrayIconBuilder, TrayIconEvent, MouseButton, MouseButtonState}};
 fn main() {
+    #[cfg(target_os = "macos")]
+    {
+        if std::env::args().skip(1).any(|a| a == "--desktop-self-test") {
+            match macos_runtime::self_test() {
+                Ok(()) => std::process::exit(0),
+                Err(message) => { eprintln!("{message}"); std::process::exit(1); }
+            }
+        }
+        if let Err(message) = macos_runtime::preflight() {
+            macos_runtime::show_startup_error(&message);
+            return;
+        }
+    }
     let app = tauri::Builder::default()
         .manage(runner::RunnerState::default())
         .manage(desktop_shell::DesktopState::default())

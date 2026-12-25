@@ -36,7 +36,7 @@ struct DesktopConnection: Decodable {
             guard raw.utf8.count <= 512,
                   let url = URLComponents(string: raw), let host = url.host, !host.isEmpty,
                   url.user == nil, url.password == nil, url.query == nil, url.fragment == nil,
-                  url.scheme == "https" || (url.scheme == "http" && Disclosure.isLoopback(host: host.trimmingCharacters(in: CharacterSet(charactersIn: ".")))) else { return false }
+                  url.scheme == "https" || (url.scheme == "http" && Disclosure.isLoopback(host: host.trimmingCharacters(in: CharacterSet(charactersIn: ".[]")))) else { return false }
         } else if vendor != "chatgpt" { return false }
         return true
     }
@@ -76,7 +76,7 @@ final class DesktopNativeRun: NSObject, NSApplicationDelegate {
     init(request: DesktopConnection) { self.request = request }
 
     private func emit(_ type: String, _ value: String) {
-        guard let bytes = try? JSONEncoder().encode(DesktopNativeEvent(type:type,value:String(value.prefix(20000)))) else { return }
+        guard let bytes = try? JSONEncoder().encode(DesktopNativeEvent(type:type,value:String(value.prefix(8192)))) else { return }
         FileHandle.standardOutput.write(bytes + Data([10]))
     }
 
@@ -95,12 +95,12 @@ final class DesktopNativeRun: NSObject, NSApplicationDelegate {
     static func receive() -> DesktopConnection? {
         var data = Data()
         let input = FileHandle.standardInput
-        while data.count <= 131072 {
+        while data.count <= 524288 {
             guard let chunk = try? input.read(upToCount: 4096), !chunk.isEmpty else { return nil }
             if let end = chunk.firstIndex(of: 10) {
                 guard end == chunk.index(before: chunk.endIndex) else { return nil }
                 data.append(chunk.prefix(upTo: end))
-                guard data.count <= 131072,
+                guard data.count <= 524288,
                       let request = try? JSONDecoder().decode(DesktopConnection.self, from: data), request.valid else { return nil }
                 return request
             }
@@ -131,6 +131,11 @@ final class DesktopNativeRun: NSObject, NSApplicationDelegate {
         BrainProcess.desktopProfile = support
         SecureFieldMask.manualStateFile = support.appendingPathComponent("manual-accessibility.json")
         SecureFieldMask.restoreAfterCrash()
+
+        DispatchQueue.global().async { [weak self] in
+            _ = FileHandle.standardInput.availableData
+            DispatchQueue.main.async { self?.finish(130) }
+        }
 
         if let problem = InputReadiness.blocking(PermissionsModel.current, for: .typed) {
             NSApp.activate(ignoringOtherApps: true)
@@ -184,10 +189,6 @@ final class DesktopNativeRun: NSObject, NSApplicationDelegate {
         hotkey = Hotkey(id: 2, keyCode: UInt32(shortcut.keyCode), modifiers: shortcut.carbonModifiers,
                         down: { [weak self] in self?.finish(130) }, up: {})
         timer = Timer.scheduledTimer(withTimeInterval: 0.10, repeats: true) { [weak self] _ in self?.poll() }
-        DispatchQueue.global().async { [weak self] in
-            _ = FileHandle.standardInput.availableData
-            DispatchQueue.main.async { self?.finish(130) }
-        }
         status("starting")
         s.ask(request.text)
     }

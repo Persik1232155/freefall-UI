@@ -32,6 +32,7 @@ fn overlay_position(app: &AppHandle) {
     }
 }
 fn set_overlay(app: &AppHandle, show: bool) {
+    if cfg!(target_os = "macos") { return; }
     if let Some(w)=app.get_webview_window("overlay") {
         if show {overlay_position(app);let _=w.show();} else {let _=w.hide();}
     }
@@ -77,7 +78,7 @@ pub fn initialize(app:&mut tauri::App) {
         let Ok(payload)=serde_json::from_str::<serde_json::Value>(event.payload())else{return;};
         match payload.get("status").and_then(|x|x.as_str()) {
             Some("starting"|"running"|"stopping")=>set_overlay(&handle,true),
-            Some("awaiting-consent")=>{set_overlay(&handle,true);show_main(&handle);},
+            Some("awaiting-consent")=>{set_overlay(&handle,true);if !cfg!(target_os="macos"){show_main(&handle);}},
             Some("exited"|"error")=>{set_overlay(&handle,false);show_main(&handle);},
             _=>{}
         }

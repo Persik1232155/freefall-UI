@@ -15,6 +15,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 const VERSION: &str = "0.3.1+desktop-timer.1";
 const ENGINE: &str = "resources/core/Freefall-linux-x86_64.AppImage";
+#[cfg(not(target_os = "macos"))]
 const CORE_SUMS: &str = include_str!("../resources/core/SHA256SUMS");
 const CONSENT_START: &str = "Freefall sends your screen, the text you type and the text of the app you use to ";
 const CONSENT_END: &str = "Press Enter to accept, or type n and Enter to stop: ";
@@ -99,6 +100,10 @@ pub struct StartResult {
     run_id: u64,
 }
 
+#[cfg(target_os = "macos")]
+fn engine_path(_: &AppHandle) -> Result<PathBuf, String> { crate::macos_runtime::executor_path() }
+
+#[cfg(not(target_os = "macos"))]
 fn engine_path(app: &AppHandle) -> Result<PathBuf, String> {
     if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
         return Err("This build needs the upstream Linux x86-64 engine.".into());
@@ -108,6 +113,10 @@ fn engine_path(app: &AppHandle) -> Result<PathBuf, String> {
         .map_err(|_| "The bundled Freefall engine could not be located.".into())
 }
 
+#[cfg(target_os = "macos")]
+fn verify_engine(_: &Path) -> Result<(), String> { crate::macos_runtime::verify_bundle() }
+
+#[cfg(not(target_os = "macos"))]
 fn verify_engine(path: &Path) -> Result<(), String> {
     let file = File::open(path).map_err(|_| "The bundled Freefall engine is missing.")?;
     if !file.metadata().map_err(|_| "Cannot inspect Freefall engine.")?.is_file() {
@@ -144,7 +153,7 @@ pub async fn verify_engine_integrity(app: AppHandle) -> IntegrityResult {
         Err(message) => return IntegrityResult { ok: false, message },
     };
     match tauri::async_runtime::spawn_blocking(move || verify_engine(&path)).await {
-        Ok(Ok(())) => IntegrityResult { ok: true, message: format!("Bundled Freefall {} matches its expected SHA-256.", VERSION) },
+        Ok(Ok(())) => IntegrityResult { ok: true, message: if cfg!(target_os = "macos") { "Bundled Freefall signature and resources verified.".into() } else { format!("Bundled Freefall {} matches its expected SHA-256.", VERSION) } },
         Ok(Err(message)) => IntegrityResult { ok: false, message },
         Err(_) => IntegrityResult { ok: false, message: "The engine integrity check did not complete.".into() },
     }
@@ -179,6 +188,10 @@ pub fn engine_status(app: AppHandle, state: State<'_, RunnerState>) -> EngineSta
     }
 }
 
+#[cfg(target_os = "macos")]
+fn display_session() -> (&'static str, bool) { ("macos", true) }
+
+#[cfg(not(target_os = "macos"))]
 fn display_session() -> (&'static str, bool) {
     let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
     let x11 = std::env::var_os("DISPLAY").is_some_and(|v| !v.is_empty());
@@ -423,6 +436,7 @@ pub fn start_task(app: AppHandle, state: State<'_, RunnerState>, request: TaskRe
 
 #[tauri::command]
 pub fn answer_consent(state: State<'_, RunnerState>, run_id: u64, accepted: bool) -> Result<(), String> {
+    if cfg!(target_os = "macos") { return Err("Review the original Freefall native consent window.".into()); }
     let mut guard = state.0.lock().unwrap_or_else(|e| e.into_inner());
     let active = guard.active.as_mut()
         .filter(|a| a.id == run_id && a.awaiting_consent && !a.stop)
@@ -531,7 +545,10 @@ impl Drop for Brain {
 
 fn start_brain(path: &Path, addr: SocketAddrV4, config: &Path, env: &[(String, String)]) -> Result<Brain, String> {
     let mut cmd = Command::new(path);
-    cmd.arg("brain").arg("--port").arg(addr.port().to_string())
+    if cfg!(target_os = "macos") {
+        cmd.args(["-I", "-B", "-u", "-m", "freefall.cli", "serve", "--host", "127.0.0.1"]);
+    } else { cmd.arg("brain"); }
+    cmd.arg("--port").arg(addr.port().to_string())
         .arg("--only-named-hosted").arg("--config").arg(config)
         .env_clear().envs(env.iter().map(|(k, v)| (k, v)))
         .env("FREEFALL_EXIT_WITH_APP", "1")
@@ -541,7 +558,7 @@ fn start_brain(path: &Path, addr: SocketAddrV4, config: &Path, env: &[(String, S
         use std::os::unix::process::CommandExt;
         cmd.process_group(0);
     }
-    let child = cmd.spawn().map_err(|_| "Could not launch the local Freefall brain. Check AppImage permissions and PipeWire.")?;
+    let child = cmd.spawn().map_err(|_| if cfg!(target_os = "macos") { "Could not launch the bundled macOS Freefall brain." } else { "Could not launch the local Freefall brain. Check AppImage permissions and PipeWire." })?;
     Ok(Brain(child))
 }
 
@@ -669,6 +686,7 @@ fn read_client(
     }
 }
 
+#[cfg(not(target_os = "macos"))]
 fn run(
     app: &AppHandle, state: &RunnerState, id: u64, path: &Path,
     request: TaskRequest, provider_env: Vec<(String, String)>,
@@ -796,12 +814,183 @@ fn run(
     Ok(status.exit_code())
 }
 
+
+#[cfg(target_os = "macos")]
+#[derive(Deserialize)]
+struct MacNativeEvent {
+    #[serde(rename = "type")]
+    kind: String,
+    value: String,
+}
+
+#[cfg(target_os = "macos")]
+fn read_macos_client(app: AppHandle, state: RunnerState, id: u64, mut reader: impl Read,
+                     key: Option<String>, failure: Arc<Mutex<Option<String>>>) {
+    let mut line = Vec::new();
+    let mut overflow = false;
+    let mut block = [0u8; 8192];
+    loop {
+        let n = reader.read(&mut block).unwrap_or(0);
+        if n == 0 { break; }
+        for &byte in &block[..n] {
+            if byte == b'\n' {
+                if !overflow {
+                    if let Ok(event) = serde_json::from_slice::<MacNativeEvent>(&line) {
+                        match event.kind.as_str() {
+                            "state" => {
+                                let phase = match event.value.as_str() {
+                                    "starting" => Some("starting"),
+                                    "awaiting-consent" => Some("awaiting-consent"),
+                                    "running" => Some("running"),
+                                    _ => None,
+                                };
+                                if let Some(phase) = phase {
+                                    if phase == "running" { update_connection(&state, id, None, "verified"); }
+                                    if update_phase(&state, id, phase, phase == "awaiting-consent") {
+                                        let message = if phase == "awaiting-consent" { "Review the native Freefall screen-sharing disclosure." } else if phase == "running" { "Native Freefall session is running." } else { "Starting native Freefall." };
+                                        emit_state(&app, id, phase, Some(message.into()), None);
+                                    }
+                                }
+                            }
+                            "output" => emit_line(&app, id, safe_text(event.value.as_bytes(), key.as_deref()) + "\n"),
+                            "error" => {
+                                let message = safe_text(event.value.as_bytes(), key.as_deref());
+                                emit_line(&app, id, message.clone() + "\n");
+                                *failure.lock().unwrap_or_else(|e| e.into_inner()) = Some(message);
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                line.clear();
+                overflow = false;
+            } else if !overflow {
+                if line.len() == LINE_LIMIT { line.clear(); overflow = true; }
+                else { line.push(byte); }
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn run(app: &AppHandle, state: &RunnerState, id: u64, path: &Path,
+       request: TaskRequest, provider_env: Vec<(String, String)>) -> Result<u32, String> {
+    use std::os::unix::process::CommandExt;
+    verify_engine(path)?;
+    if stopped(state, id) { return Ok(130); }
+    let python = crate::macos_runtime::python_path()?;
+    let addr = local_address()?;
+    update_connection(state, id, Some(addr.port()), "starting");
+    let brain_url = format!("ws://{addr}/v1/session");
+    let token = owner_token()?;
+    let config = ConfigGuard(fresh_config(app, id)?);
+    let provider_spec = provider_env.iter().find(|(k, _)| k == "FREEFALL_PROVIDER").map(|(_, v)| v.clone())
+        .ok_or("Choose a supported provider.")?;
+    let base_url = provider_env.iter().find(|(k, _)| k.ends_with("_BASE_URL")).map(|(_, v)| v.clone());
+    let brain_env = owned_brain_env(&request, provider_env, token.clone());
+    let mut brain = start_brain(&python, addr, &config.0, &brain_env)?;
+    drop(brain_env);
+    if let Some(reader) = brain.0.stdout.take() {
+        let a = app.clone(); let s = state.clone();
+        thread::spawn(move || drain_brain(reader, a, s, id));
+    }
+    if let Some(reader) = brain.0.stderr.take() {
+        let a = app.clone(); let s = state.clone();
+        thread::spawn(move || drain_brain(reader, a, s, id));
+    }
+    let ready_by = Instant::now() + Duration::from_secs(45);
+    loop {
+        if stopped(state, id) { return Ok(130); }
+        if brain.0.try_wait().map_err(|_| "Could not check the local engine.")?.is_some() {
+            return Err("The bundled brain exited during startup.".into());
+        }
+        if TcpStream::connect_timeout(&addr.into(), Duration::from_millis(150)).is_ok() { break; }
+        if Instant::now() >= ready_by { return Err("The local brain did not start within 45 seconds.".into()); }
+        thread::sleep(Duration::from_millis(100));
+    }
+    update_connection(state, id, None, "reachable");
+
+    let target = request.private_target.as_deref().map(str::trim).filter(|v| !v.is_empty());
+    let mut input = serde_json::to_vec(&serde_json::json!({
+        "brainURL": brain_url, "ownerToken": token, "providerSpec": provider_spec,
+        "baseURL": base_url, "text": request.text, "mode": request.mode,
+        "privateTarget": target, "maxWidth": request.max_width.unwrap_or(1280)
+    })).map_err(|_| "Could not encode the native Freefall request.")?;
+    input.push(b'\n');
+    let mut command = Command::new(path);
+    command.arg("--desktop-native").env_clear().envs(process_env())
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).process_group(0);
+    let mut helper = Brain(command.spawn().map_err(|_| "Could not launch the native Freefall executor.")?);
+    let mut writer = helper.0.stdin.take().ok_or("Cannot open the native Freefall request pipe.")?;
+    writer.write_all(&input).and_then(|_| writer.flush()).map_err(|_| "Could not send the native Freefall request.")?;
+    input.fill(0);
+    let writer: PtyWriter = Arc::new(Mutex::new(Box::new(writer)));
+    let reader = helper.0.stdout.take().ok_or("Cannot read the native Freefall response pipe.")?;
+    {
+        let mut guard = state.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(active) = guard.active.as_mut().filter(|a| a.id == id) {
+            active.writer = Some(writer.clone());
+            if active.stop {
+                let mut pipe = writer.lock().unwrap_or_else(|e| e.into_inner());
+                let _ = pipe.write_all(&[3]).and_then(|_| pipe.flush());
+            }
+        }
+    }
+    let failure = Arc::new(Mutex::new(None));
+    let read_failure = failure.clone();
+    let a = app.clone(); let s = state.clone();
+    let (done, finished) = mpsc::channel();
+    let output = thread::spawn(move || {
+        read_macos_client(a, s, id, reader, request.api_key, read_failure);
+        let _ = done.send(());
+    });
+    let mut stopping = None;
+    let mut brain_failed = false;
+    let status = loop {
+        if let Some(status) = helper.0.try_wait().map_err(|_| "Could not check native Freefall status.")? { break status; }
+        if !brain_failed && !stopped(state, id) && brain.0.try_wait().ok().flatten().is_some() {
+            brain_failed = true;
+            update_connection(state, id, None, "disconnected");
+            let mut pipe = writer.lock().unwrap_or_else(|e| e.into_inner());
+            let _ = pipe.write_all(&[3]).and_then(|_| pipe.flush());
+        }
+        if stopped(state, id) || brain_failed {
+            let since = stopping.get_or_insert_with(Instant::now);
+            if since.elapsed() >= Duration::from_secs(5) {
+                signal_owned_group(helper.0.id(), false);
+                thread::sleep(Duration::from_millis(250));
+                if let Some(status) = helper.0.try_wait().map_err(|_| "Could not check stopping native Freefall.")? { break status; }
+                signal_owned_group(helper.0.id(), true);
+                let _ = helper.0.kill();
+                break helper.0.wait().map_err(|_| "Could not reap native Freefall.")?;
+            }
+        }
+        thread::sleep(Duration::from_millis(80));
+    };
+    {
+        let mut guard = state.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(active) = guard.active.as_mut().filter(|a| a.id == id) {
+            active.writer = None;
+            if !brain_failed && status.code() == Some(130) { active.stop = true; }
+        }
+    }
+    drop(writer);
+    if finished.recv_timeout(Duration::from_secs(2)).is_ok() { let _ = output.join(); }
+    if brain_failed && !stopped(state, id) { return Err("The local brain exited unexpectedly.".into()); }
+    if status.success() { return Ok(0); }
+    if status.code() == Some(130) || stopped(state, id) { return Ok(130); }
+    let message = failure.lock().unwrap_or_else(|e| e.into_inner()).take();
+    if let Some(message) = message { return Err(message); }
+    Err("Native Freefall exited before the task completed.".into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     fn request(mode: &str) -> TaskRequest {
         TaskRequest { text: "--yes; bad".into(), mode: mode.into(), private_target: None, seconds: None, max_width: None, api_key: None }
     }
+    #[cfg(not(target_os = "macos"))]
     #[test]
     fn bundled_engine_passes_integrity_without_launch() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(ENGINE);
