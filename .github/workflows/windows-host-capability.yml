@@ -1,0 +1,124 @@
+name: Verify Windows native host capability (no desktop build)
+on:
+  push:
+    branches:
+      - windows-058-host-capability
+    paths:
+      - desktop/windows-host-probe/**
+      - .github/workflows/windows-host-capability.yml
+permissions:
+  contents: read
+jobs:
+  host:
+    if: github.repository == 'Persik1232155/freefall-UI' && github.ref == 'refs/heads/windows-058-host-capability'
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify native desktop runtime and signed test SDK
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          dotnet --list-sdks
+          Get-ChildItem 'HKLM:/SOFTWARE/WOW6432Node/Microsoft/EdgeUpdate/Clients' -ErrorAction SilentlyContinue | ForEach-Object { Get-ItemProperty $_.PSPath } | Where-Object { $_.name -match 'WebView2' } | Select-Object name,pv | Format-List
+          Get-Process -Id $PID | Select-Object SessionId,ProcessName | Format-List
+          Write-Host "UserInteractive=$([Environment]::UserInteractive)"
+          $packages = "$env:RUNNER_TEMP/host-probe-nuget"
+          dotnet restore desktop/windows-host-probe/HostProbe.csproj --packages $packages --source https://api.nuget.org/v3/index.json
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $nupkg = Join-Path $packages 'microsoft.web.webview2/1.0.4402.50/microsoft.web.webview2.1.0.4402.50.nupkg'
+          dotnet nuget verify --all $nupkg
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Write-Host ("Official signed WebView2 SDK SHA256: "+(Get-FileHash $nupkg -Algorithm SHA256).Hash)
+          dotnet build desktop/windows-host-probe/HostProbe.csproj -c Release --no-restore
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Actual synthetic WinForms and WebView2 loopback capability
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = (Resolve-Path 'desktop/windows-host-probe/bin/Release/net8.0-windows/HostProbe.exe').Path
+          $work = Join-Path $env:LOCALAPPDATA ("Temp/FreefallHostProbe-"+[guid]::NewGuid().ToString("N"))
+          New-Item -ItemType Directory -Path $work | Out-Null
+          $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          icacls.exe $work /inheritance:r /grant:r "*${sid}:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $results = @()
+          try {
+            foreach ($mode in @('normal','isolated')) {
+              $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
+              $listener.Start()
+              $port = $listener.LocalEndpoint.Port
+              $listener.Stop()
+              $profile = Join-Path $work "$mode-profile"
+              $status = Join-Path $work "$mode.json"
+              $info = [Diagnostics.ProcessStartInfo]::new($exe)
+              $info.UseShellExecute = $false
+              [void]$info.ArgumentList.Add('gui')
+              [void]$info.ArgumentList.Add($profile)
+              [void]$info.ArgumentList.Add($status)
+              if ($mode -eq 'isolated') {
+                $info.Environment.Clear()
+                $info.Environment['SystemRoot'] = $env:SystemRoot
+                $info.Environment['WINDIR'] = $env:SystemRoot
+                $info.Environment['HOME'] = $work
+                $info.Environment['USERPROFILE'] = $work
+                $info.Environment['APPDATA'] = $work
+                $info.Environment['LOCALAPPDATA'] = $work
+                $info.Environment['TEMP'] = $work
+                $info.Environment['TMP'] = $work
+                $info.Environment['PATH'] = "$env:SystemRoot/System32"
+              }
+              $info.Environment['FREEFALL_HOST_PROBE'] = '1'
+              $info.Environment['WEBVIEW2_USER_DATA_FOLDER'] = $profile
+              $info.Environment['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'] = "--remote-debugging-address=127.0.0.1 --remote-debugging-port=$port"
+              $proc = [Diagnostics.Process]::Start($info)
+              $deadline = (Get-Date).AddSeconds(65)
+              $native = $null
+              $cdp = $false
+              try {
+                while ((Get-Date) -lt $deadline) {
+                  if (Test-Path -LiteralPath $status) { try { $native = Get-Content -LiteralPath $status -Raw | ConvertFrom-Json } catch {} }
+                  try {
+                    $targets = Invoke-RestMethod -Uri "http://127.0.0.1:$port/json/list" -TimeoutSec 2 -NoProxy
+                    if (@($targets | Where-Object { $_.title -eq 'Freefall synthetic local marker' -and $_.webSocketDebuggerUrl -match '^ws://(127\.0\.0\.1|localhost):' }).Count -eq 1) { $cdp = $true }
+                  } catch {}
+                  if ($native -and ($cdp -or $native.error)) { break }
+                  if ($proc.HasExited) { break }
+                  Start-Sleep -Milliseconds 250
+                }
+                Write-Host ("Host probe mode "+$mode+" native="+($native | ConvertTo-Json -Compress)+" cdp="+$cdp+" exited="+$proc.HasExited)
+                $results += [bool]($native -and $native.interactive -and $native.windowVisible -and $native.pixel -and $native.version -and $native.marker -eq '"FREEFALL HOST PROBE"' -and !$native.error -and $cdp)
+              } finally {
+                if (!$proc.HasExited) { $proc.Kill($true); $proc.WaitForExit(10000) | Out-Null }
+                $proc.Dispose()
+              }
+            }
+          } finally {
+            Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+          }
+          Write-Host ("HOST_CAPABILITY normal="+$results[0]+" isolated="+$results[1])
+          if (!$results[0]) { Write-Error 'Native normal Windows GUI/WebView2 host capability did not pass.' }
+      - name: Read-only native MSI cabinet fixture without installing anything
+        if: always()
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($n in @('msi.dll','makecab.exe','expand.exe')) {
+            $path = Join-Path $env:SystemRoot "System32/$n"
+            $sig = Get-AuthenticodeSignature -LiteralPath $path
+            if ($sig.Status -ne 'Valid' -or !$sig.SignerCertificate -or $sig.SignerCertificate.Subject -notmatch 'Microsoft') { throw "Windows system tool signature invalid: $n" }
+          }
+          $exe = (Resolve-Path 'desktop/windows-host-probe/bin/Release/net8.0-windows/HostProbe.exe').Path
+          $root = Join-Path $env:RUNNER_TEMP ('freefall-static-msi-'+[guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $root | Out-Null
+          $env:FREEFALL_HOST_PROBE = '1'
+          try {
+            $p = Start-Process -FilePath $exe -ArgumentList @('fixture',('"' + $root + '"')) -Wait -PassThru
+            if (Test-Path (Join-Path $root 'fixture-error.txt')) { Get-Content (Join-Path $root 'fixture-error.txt') }
+            if ($p.ExitCode -ne 0 -or !(Test-Path (Join-Path $root 'fixture-pass.txt'))) { throw 'Read-only synthetic MSI cabinet verification failed' }
+            Get-Content (Join-Path $root 'fixture-pass.txt')
+          } finally {
+            Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
+          }
