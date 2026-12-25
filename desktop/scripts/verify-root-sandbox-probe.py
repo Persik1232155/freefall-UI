@@ -9,7 +9,8 @@ mounts={}
 for row in pathlib.Path('/proc/self/mountinfo').read_text().splitlines():
     p=row.split()
     mounts[p[4]]=set(p[5].split(','))
-assert all('ro' in mounts[p] for p in ('/','/usr','/proc'))
+assert all('ro' in mounts[p] for p in ('/','/usr','/proc','/run/at-spi.sock'))
+assert pathlib.Path('/run/at-spi.sock').is_socket() and os.environ['AT_SPI_BUS_ADDRESS']=='unix:path=/run/at-spi.sock'
 assert all('rw' in mounts[p] for p in ('/workspace','/home/qa','/tmp'))
 def inaccessible(p):
     try:return not pathlib.Path(p).exists()

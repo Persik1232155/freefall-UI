@@ -47,12 +47,30 @@ bus="$work/runtime/session.sock"
 runuser -u "$user" -- env -i HOME="$work/home" XDG_RUNTIME_DIR="$work/runtime" DISPLAY=:98 XAUTHORITY="$auth" PATH=/usr/bin:/bin dbus-daemon --session --address="unix:path=$bus" --nofork >/dev/null 2>&1 & dp=$!
 for _ in $(seq 1 60);do if [[ -S /tmp/.X11-unix/X98 && -S "$bus" ]];then break;fi;sleep .2;done
 test -S /tmp/.X11-unix/X98 && test -S "$bus"
+a11y="$(runuser -u "$user" -- env -i HOME="$work/home" XDG_RUNTIME_DIR="$work/runtime" DBUS_SESSION_BUS_ADDRESS="unix:path=$bus" DISPLAY=:98 XAUTHORITY="$auth" PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 /usr/bin/python3 - "$work/runtime" <<'PY2'
+from gi.repository import Gio,GLib
+import pathlib,re,sys,urllib.parse
+session=Gio.bus_get_sync(Gio.BusType.SESSION,None)
+session.call_sync('org.a11y.Bus','/org/a11y/bus','org.freedesktop.DBus.Properties','Set',GLib.Variant('(ssv)',('org.a11y.Status','IsEnabled',GLib.Variant('b',True))),None,Gio.DBusCallFlags.NONE,4000,None)
+addr=session.call_sync('org.a11y.Bus','/org/a11y/bus','org.a11y.Bus','GetAddress',None,None,Gio.DBusCallFlags.NONE,4000,None).unpack()[0]
+m=re.fullmatch(r'unix:path=([^,;]+)(?:,guid=[0-9a-f]+)?',addr)
+assert m, 'Unexpected private synthetic AT-SPI address'
+p=pathlib.Path(urllib.parse.unquote(m[1])).resolve();runtime=pathlib.Path(sys.argv[1]).resolve()
+assert p.is_socket() and runtime in p.parents and p.parent.name=='at-spi', 'AT-SPI socket not inside exclusive private runtime'
+print(p)
+PY2
+)"
+test -S "$a11y"
+touch "$sandbox/run/at-spi.sock"
+mount --bind "$a11y" "$sandbox/run/at-spi.sock";mount -o remount,bind,ro,nosuid,nodev "$sandbox/run/at-spi.sock"
+test "$(stat -Lc '%d:%i' "$a11y")" = "$(stat -Lc '%d:%i' "$sandbox/run/at-spi.sock")"
+echo 'Actual private synthetic AT-SPI socket inode matches isolated read-only bind'
 mkdir -m 755 "$sandbox/tmp/.X11-unix";touch "$sandbox/tmp/.X11-unix/X98" "$sandbox/run/session.sock" "$sandbox/xauth"
 mount --bind /tmp/.X11-unix/X98 "$sandbox/tmp/.X11-unix/X98";mount -o remount,bind,ro,nosuid,nodev "$sandbox/tmp/.X11-unix/X98"
 mount --bind "$bus" "$sandbox/run/session.sock";mount -o remount,bind,ro,nosuid,nodev "$sandbox/run/session.sock"
 mount --bind "$auth" "$sandbox/xauth";mount -o remount,bind,ro,nosuid,nodev "$sandbox/xauth"
 mount -o remount,ro,nosuid,nodev "$sandbox"
-launch=(chroot "$sandbox" /usr/bin/setpriv --reuid "$uid" --regid "$gid" --clear-groups --bounding-set=-all --inh-caps=-all --ambient-caps=-all --no-new-privs /usr/bin/env -i HOME=/home/qa XDG_CONFIG_HOME=/home/qa/config XDG_DATA_HOME=/home/qa/data XDG_CACHE_HOME=/home/qa/cache XDG_STATE_HOME=/home/qa/state XDG_RUNTIME_DIR=/home/qa/runtime DISPLAY=:98 XAUTHORITY=/xauth DBUS_SESSION_BUS_ADDRESS=unix:path=/run/session.sock PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 NO_AT_BRIDGE=0 GTK_A11Y=atspi GIO_USE_VFS=local GSETTINGS_BACKEND=memory /usr/bin/bash -c)
+launch=(chroot "$sandbox" /usr/bin/setpriv --reuid "$uid" --regid "$gid" --clear-groups --bounding-set=-all --inh-caps=-all --ambient-caps=-all --no-new-privs /usr/bin/env -i HOME=/home/qa XDG_CONFIG_HOME=/home/qa/config XDG_DATA_HOME=/home/qa/data XDG_CACHE_HOME=/home/qa/cache XDG_STATE_HOME=/home/qa/state XDG_RUNTIME_DIR=/home/qa/runtime DISPLAY=:98 XAUTHORITY=/xauth DBUS_SESSION_BUS_ADDRESS=unix:path=/run/session.sock AT_SPI_BUS_ADDRESS=unix:path=/run/at-spi.sock PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 NO_AT_BRIDGE=0 GTK_A11Y=atspi GIO_USE_VFS=local GSETTINGS_BACKEND=memory /usr/bin/bash -c)
 "${launch[@]}" 'cd /workspace; exec /usr/bin/python3 /verify-root-sandbox-probe.py'
 test -d "$work/fixture/confined-probe" && test "$(find "$work/fixture" -mindepth 1 -maxdepth 1 | wc -l)" = 1
 rmdir "$work/fixture/confined-probe"
