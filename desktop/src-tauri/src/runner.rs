@@ -13,11 +13,11 @@ use std::{
 };
 use tauri::{AppHandle, Emitter, Manager, State};
 
-const VERSION: &str = "0.3.1";
+const VERSION: &str = "0.3.1+desktop-timer.1";
 #[cfg(not(windows))]
 const ENGINE: &str = "resources/core/Freefall-linux-x86_64.AppImage";
 #[cfg(not(windows))]
-const SHA: &str = "9d714061fb3cb787a58a54334ef540fcc6ecc954c8d513412edadee6ec584aa7";
+const CORE_SUMS: &str = include_str!("../resources/core/SHA256SUMS");
 const CONSENT_START: &str = "Freefall sends your screen, the text you type and the text of the app you use to ";
 const CONSENT_END: &str = "Press Enter to accept, or type n and Enter to stop: ";
 const LINE_LIMIT: usize = 64 * 1024;
@@ -141,7 +141,8 @@ fn verify_engine(path: &Path) -> Result<(), String> {
         }
         hasher.update(&block[..n]);
     }
-    if format!("{:x}", hasher.finalize()) != SHA {
+    let expected = CORE_SUMS.split_whitespace().next().unwrap_or_default();
+    if format!("{:x}", hasher.finalize()) != expected {
         return Err("Freefall engine integrity check failed. Reinstall this desktop build.".into());
     }
     Ok(())
@@ -364,8 +365,9 @@ fn valid_request(r: &TaskRequest) -> Result<(), String> {
     if r.mode == "background" && target.is_empty() {
         return Err("Background mode requires an explicit private app.".into());
     }
-    if !(5..=600).contains(&r.seconds.unwrap_or(60)) {
-        return Err("Task timeout must be between 5 and 600 seconds.".into());
+    let seconds = r.seconds.unwrap_or(60);
+    if seconds != 0 && !(5..=600).contains(&seconds) {
+        return Err("Task timeout must be between 5 and 600 seconds, or unlimited.".into());
     }
     if !(320..=7680).contains(&r.max_width.unwrap_or(1280)) {
         return Err("Capture width must be between 320 and 7680 pixels.".into());
@@ -380,12 +382,16 @@ fn client_args(r: &TaskRequest, brain: &str) -> Vec<String> {
     let mut args = vec![
         "--brain".into(), brain.into(),
         "--mode".into(), r.mode.clone(),
-        "--seconds".into(), r.seconds.unwrap_or(60).to_string(),
         "--max-width".into(), r.max_width.unwrap_or(1280).to_string(),
         "--text".into(), r.text.clone(),
     ];
     #[cfg(not(windows))]
     args.insert(0, "client".into());
+    if r.seconds == Some(0) {
+        args.push("--no-time-limit".into());
+    } else {
+        args.extend(["--seconds".into(), r.seconds.unwrap_or(60).to_string()]);
+    }
     if let Some(name) = r.private_target.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
         args.extend(["--private".into(), name.into()]);
     }
@@ -410,6 +416,20 @@ fn process_env() -> Vec<(String, String)> {
 fn process_env() -> Vec<(String, String)> {
     const NAMES: &[&str] = &["USERPROFILE", "USERNAME", "USERDOMAIN", "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "LANG", "SSL_CERT_FILE", "SSL_CERT_DIR"];
     NAMES.iter().filter_map(|name| std::env::var(name).ok().map(|v| ((*name).into(), v))).collect()
+}
+
+fn owned_brain_env(r: &TaskRequest, provider_env: Vec<(String, String)>, token: String) -> Vec<(String, String)> {
+    let mut env = process_env();
+    env.extend(provider_env);
+    env.retain(|(name, _)| !matches!(name.as_str(), "FREEFALL_MAX_SECONDS" | "FREEFALL_NO_TIME_LIMIT"));
+    let seconds = r.seconds.unwrap_or(60);
+    if seconds == 0 {
+        env.push(("FREEFALL_NO_TIME_LIMIT".into(), "1".into()));
+    } else {
+        env.push(("FREEFALL_MAX_SECONDS".into(), seconds.to_string()));
+    }
+    env.push(("FREEFALL_OWNER_TOKEN".into(), token));
+    env
 }
 
 #[tauri::command]
@@ -773,9 +793,7 @@ fn run(
         ("FREEFALL_OWNER_TOKEN".into(), token.clone()),
         ("FREEFALL_OWNER_BRAIN".into(), brain_url.clone()),
     ]);
-    let mut brain_env = process_env();
-    brain_env.extend(provider_env);
-    brain_env.push(("FREEFALL_OWNER_TOKEN".into(), token));
+    let brain_env = owned_brain_env(&request, provider_env, token);
     let mut brain = start_brain(path, addr, &config.0, &brain_env)?;
     drop(brain_env);
     if let Some(reader) = brain.0.stdout.take() {
@@ -934,6 +952,35 @@ mod tests {
         let args = client_args(&background, "ws://127.0.0.1:1234/v1/session");
         assert!(!args.contains(&"--yes".into()));
         assert_eq!(args[args.iter().position(|a| a == "--text").unwrap()+1], "--yes; bad");
+    }
+    #[test]
+    fn selected_duration_matches_owned_brain_and_client() {
+        assert!(!process_env().iter().any(|(name, _)| matches!(name.as_str(), "FREEFALL_MAX_SECONDS" | "FREEFALL_NO_TIME_LIMIT")));
+        for (seconds, expected) in [(None, 60), (Some(30), 30), (Some(60), 60), (Some(120), 120), (Some(300), 300), (Some(0), 0)] {
+            let mut r = request("dry-run");
+            r.seconds = seconds;
+            assert!(valid_request(&r).is_ok());
+            let env = owned_brain_env(&r, vec![("FREEFALL_MAX_SECONDS".into(), "999".into()), ("FREEFALL_NO_TIME_LIMIT".into(), "1".into())], "test-token".into());
+            let limits: Vec<_> = env.iter().filter(|(name, _)| matches!(name.as_str(), "FREEFALL_MAX_SECONDS" | "FREEFALL_NO_TIME_LIMIT")).collect();
+            assert_eq!(limits.len(), 1);
+            let args = client_args(&r, "ws://127.0.0.1:1234/v1/session");
+            if expected == 0 {
+                assert_eq!(limits[0], &("FREEFALL_NO_TIME_LIMIT".into(), "1".into()));
+                assert!(args.contains(&"--no-time-limit".into()));
+                assert!(!args.contains(&"--seconds".into()));
+            } else {
+                assert_eq!(limits[0], &("FREEFALL_MAX_SECONDS".into(), expected.to_string()));
+                assert!(!args.contains(&"--no-time-limit".into()));
+                assert_eq!(args[args.iter().position(|a| a == "--seconds").unwrap() + 1], expected.to_string());
+            }
+            assert!(env.contains(&("FREEFALL_OWNER_TOKEN".into(), "test-token".into())));
+            assert!(!args.iter().any(|a| a == "--yes"));
+        }
+        for seconds in [1, 4, 601, u64::MAX] {
+            let mut r = request("dry-run");
+            r.seconds = Some(seconds);
+            assert!(valid_request(&r).is_err());
+        }
     }
     #[test]
     fn consent_is_verified_and_consumed_once_despite_chunking() {

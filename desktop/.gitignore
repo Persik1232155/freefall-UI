@@ -1,10 +1,14 @@
 /src-tauri/target/
 /src-tauri/resources/core/*.AppImage
 /src-tauri/resources/core/.core.*
+/src-tauri/resources/core/SHA256SUMS
+/src-tauri/resources/core/CORE-BUILD.txt
 /node_modules/
 /motion-capture/
 *.log
 .env
 .env.*
 /src-tauri/resources/core/windows/
+/src-tauri/resources/core/WINDOWS-CORE-SHA256
+/src-tauri/icons/icon.ico
 /scripts/__pycache__/

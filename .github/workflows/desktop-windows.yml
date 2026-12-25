@@ -1,4 +1,4 @@
-name: Freefall Desktop Windows verification
+name: Freefall Desktop Windows 0.5.7 verification
 
 on:
   push:
@@ -44,7 +44,7 @@ jobs:
   windows:
     needs: prepare
     runs-on: windows-2025
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -68,6 +68,43 @@ jobs:
           rustup toolchain install 1.101.0 --profile minimal
           if ($LASTEXITCODE -ne 0) { throw 'Rust setup failed' }
           rustup override set 1.101.0
+      - name: Build and verify the timer-only upstream client and brain
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:RUSTUP_TOOLCHAIN = '1.101.0'
+          $source = Join-Path $env:RUNNER_TEMP 'core-src'
+          $patch = (Resolve-Path 'desktop/core-patches/upstream-no-time-limit.patch').Path
+          if ((Get-FileHash $patch -Algorithm SHA256).Hash.ToLowerInvariant() -ne '78e954c5a5ab084f900990597c459eeaf43274da5607acd8d3d4ad1dabe197d6') { throw 'Timer patch SHA mismatch' }
+          git -c advice.detachedHead=false -c core.autocrlf=false clone --depth=1 --branch v0.3.1 https://github.com/walidboulanouar/freefall.git "$source"
+          if ($LASTEXITCODE -ne 0) { throw 'Upstream checkout failed' }
+          if ((git -C "$source" rev-parse HEAD).Trim() -ne '88520b21c6afdb85ad616d3486ca6cf988a40eeb') { throw 'Upstream commit mismatch' }
+          git -C "$source" apply --check "$patch"
+          if ($LASTEXITCODE -ne 0) { throw 'Timer patch check failed' }
+          git -C "$source" apply "$patch"
+          if ($LASTEXITCODE -ne 0) { throw 'Timer patch failed' }
+          git -C "$source" diff --check
+          if ($LASTEXITCODE -ne 0) { throw 'Timer patch diff failed' }
+          cargo test --manifest-path "$source/clients/Cargo.toml" --locked -p freefall-client-core --lib runner::tests
+          if ($LASTEXITCODE -ne 0) { throw 'Core runner tests failed' }
+          $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $HOME '.cargo' }
+          $oldFlags = $env:RUSTFLAGS
+          $env:RUSTFLAGS = "-C target-feature=+crt-static --remap-path-prefix=$source=freefall --remap-path-prefix=$cargoHome=cargo"
+          cargo build --locked --release --manifest-path "$source/clients/Cargo.toml" -p freefall-windows --bin freefall-windows
+          if ($LASTEXITCODE -ne 0) { throw 'Patched Windows client build failed' }
+          $env:RUSTFLAGS = $oldFlags
+          $client = Join-Path $source 'clients/target/release/freefall-windows.exe'
+          python -I "$source/scripts/ci/check_msi.py" imports "$client"
+          if ($LASTEXITCODE -ne 0) { throw 'Windows client DLL dependency check failed' }
+          python desktop/scripts/finish-windows-core.py "$source" desktop/src-tauri/resources/core/windows "$client" "$patch"
+          if ($LASTEXITCODE -ne 0) { throw 'Patched Windows runtime verification failed' }
+          $testDeps = Join-Path $env:RUNNER_TEMP 'core-test-deps'
+          python -m pip install --disable-pip-version-check --no-cache-dir --no-compile --only-binary=:all: --target "$testDeps" pytest==9.2.0 iniconfig==2.3.1 packaging==26.4 pluggy==1.7.0 pygments==2.21.0
+          if ($LASTEXITCODE -ne 0) { throw 'Offline test dependencies could not be staged' }
+          $py = (Resolve-Path 'desktop/src-tauri/resources/core/windows/runtime/brain/python/python.exe').Path
+          $env:PYTEST_DISABLE_PLUGIN_AUTOLOAD = '1'
+          & $py -I -B -c "import sys, importlib, pathlib; sys.path.insert(0,sys.argv[1]); bundled=pathlib.Path(sys.executable).parent/'Lib'/'site-packages'/'freefall'; modules=[importlib.import_module(n) for n in ('freefall.config','freefall.server.session','freefall.brain.loop','freefall.cli')]; assert all(pathlib.Path(m.__file__).resolve().is_relative_to(bundled.resolve()) for m in modules); assert not list(bundled.rglob('*.pyc')); import pytest; raise SystemExit(pytest.main(['-q', '-p', 'no:cacheprovider', sys.argv[2]+'/tests/test_session_timeout.py', sys.argv[2]+'/tests/test_config_validation.py', sys.argv[2]+'/tests/test_takeover_recovery.py']))" "$testDeps" "$source"
+          if ($LASTEXITCODE -ne 0) { throw 'Offline brain timer and cancellation tests failed' }
       - name: Native Windows tests (offline fixtures)
         shell: pwsh
         working-directory: desktop/src-tauri
@@ -93,20 +130,22 @@ jobs:
           foreach ($bootstrapper in $bootstrapperPaths) {
             if (!(Test-Path -LiteralPath $bootstrapper -PathType Leaf)) { throw "Missing embedded WebView2 bootstrapper: $bootstrapper" }
             $signature = Get-AuthenticodeSignature -LiteralPath $bootstrapper
-            if ($signature.Status -ne 'Valid' -or !$signature.SignerCertificate -or $signature.SignerCertificate.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false) -ne 'Microsoft Corporation') {
-              throw "Microsoft WebView2 bootstrapper signature verification failed: $bootstrapper"
-            }
-            Get-FileHash -LiteralPath $bootstrapper -Algorithm SHA256
+            if ($signature.Status -ne 'Valid' -or !$signature.SignerCertificate -or $signature.SignerCertificate.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false) -ne 'Microsoft Corporation') { throw "Microsoft WebView2 bootstrapper signature verification failed: $bootstrapper" }
           }
           $artifacts = @(Get-ChildItem src-tauri/target/release/bundle -Recurse -File | Where-Object { $_.Extension -in '.msi','.exe' })
-          if ($artifacts.Count -lt 2) { throw 'Expected MSI and NSIS installer' }
+          if ($artifacts.Count -ne 2) { throw 'Expected exactly MSI and NSIS installer' }
           $dest = "$env:RUNNER_TEMP/freefall-windows-candidate"
           New-Item -ItemType Directory -Force $dest | Out-Null
-          foreach ($artifact in $artifacts) { Copy-Item $artifact.FullName $dest; (Get-FileHash $artifact.FullName -Algorithm SHA256).Hash + "  " + $artifact.Name | Add-Content "$dest/SHA256SUMS-windows.txt" }
+          foreach ($artifact in $artifacts) {
+            $name = if ($artifact.Extension -eq '.msi') { 'Freefall-Desktop-0.5.7-windows-x86_64.msi' } else { 'Freefall-Desktop-0.5.7-windows-x86_64-setup.exe' }
+            Copy-Item $artifact.FullName (Join-Path $dest $name)
+            ((Get-FileHash $artifact.FullName -Algorithm SHA256).Hash.ToLowerInvariant() + "  " + $name) | Add-Content "$dest/SHA256SUMS-windows-0.5.7.txt"
+          }
+          Copy-Item src-tauri/resources/core/CORE-BUILD.txt "$dest/CORE-BUILD-windows.txt"
       - name: Upload Windows verification artifacts (not a release)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: freefall-windows-candidate
+          name: freefall-windows-0.5.7-candidate
           path: ${{ runner.temp }}/freefall-windows-candidate/*
           if-no-files-found: error
           compression-level: 0
@@ -122,7 +161,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          name: freefall-windows-candidate
+          name: freefall-windows-0.5.7-candidate
           path: candidate
       - name: Verify the packaged Windows runtime without running installers
         shell: bash
@@ -130,18 +169,8 @@ jobs:
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends msitools 7zip
-          python3 - <<'PY'
-          from pathlib import Path
-          import hashlib
-          root = Path('candidate')
-          expected = {}
-          for line in (root/'SHA256SUMS-windows.txt').read_text(encoding='utf-8-sig').splitlines():
-              digest, name = line.split(maxsplit=1)
-              assert len(digest) == 64 and name == Path(name).name
-              expected[name] = digest.lower()
-          actual = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in root.iterdir() if p.suffix.lower() in ('.msi','.exe')}
-          assert len(actual) >= 2 and actual == expected
-          PY
+          (cd candidate && sha256sum --strict -c SHA256SUMS-windows-0.5.7.txt)
+          test "$(find candidate -maxdepth 1 -type f | wc -l)" -eq 4
           mkdir unpacked
           for package in candidate/*.msi; do
             dst="unpacked/$(basename "$package")"
@@ -155,63 +184,22 @@ jobs:
           done
           python3 - <<'PY'
           from pathlib import Path
-          import importlib.util
+          import hashlib, importlib.util
           spec=importlib.util.spec_from_file_location('prepare', 'desktop/scripts/prepare-windows-core.py')
           prepare=importlib.util.module_from_spec(spec);spec.loader.exec_module(prepare)
+          provenance=Path('candidate/CORE-BUILD-windows.txt').read_bytes()
+          fields=dict(line.split(': ',1) for line in provenance.decode('ascii').splitlines())
+          assert fields['Core']=='Freefall v0.3.1+desktop-timer.1'
+          assert fields['Timer patch SHA-256']=='78e954c5a5ab084f900990597c459eeaf43274da5607acd8d3d4ad1dabe197d6'
+          assert fields['Upstream commit']=='88520b21c6afdb85ad616d3486ca6cf988a40eeb'
+          expected=fields['Windows core tree SHA-256']
           for package in Path('unpacked').iterdir():
               runtime=[p for p in package.rglob('windows') if p.is_dir() and p.parent.name=='core' and p.parent.parent.name=='resources']
               assert len(runtime)==1,(str(package),runtime)
-              assert prepare.tree_digest(runtime[0])==(prepare.TREE_SHA,prepare.FILE_COUNT),str(package)
+              assert prepare.tree_digest(runtime[0])==(expected,prepare.FILE_COUNT),str(package)
+              assert (runtime[0].parent/'WINDOWS-CORE-SHA256').read_text().strip()==expected
+              assert (runtime[0].parent/'CORE-BUILD.txt').read_bytes()==provenance
+              assert hashlib.sha256((runtime[0]/'client/bin/freefall-windows.exe').read_bytes()).hexdigest()==fields['Windows client SHA-256']
               assert any(p.is_file() for p in package.rglob('freefall-desktop.exe')),str(package)
-              print('Verified installed layout and original runtime:',package.name)
+              print('Verified installed layout and patched runtime:',package.name)
           PY
-
-  preview-release:
-    needs: verify-packages
-    if: github.repository == 'Persik1232155/freefall-UI' && github.ref == 'refs/heads/desktop-windows' && github.event_name == 'push' && github.event.head_commit.message == 'Build and publish verified Windows preview'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: freefall-windows-candidate
-          path: candidate
-      - name: Publish explicitly labeled Windows preview
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          tag=desktop-v0.5.3-windows-preview
-          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "Release already exists; no assets will be overwritten."
-            exit 1
-          fi
-          existing="$(git ls-remote --tags "https://github.com/$GITHUB_REPOSITORY.git" "refs/tags/$tag" | cut -f1)"
-          if [[ -z "$existing" ]]; then
-            gh api "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$tag" -f "sha=$GITHUB_SHA" >/dev/null
-          else
-            test "$existing" = "$GITHUB_SHA"
-          fi
-          cat > "$RUNNER_TEMP/preview-notes.md" <<NOTES
-          # Freefall Desktop 0.5.3 — Windows x64 preview
-
-          Experimental Windows shell built from commit $GITHUB_SHA. The original Freefall Windows runtime is verified and included unchanged. The native Windows build, offline consent/ConPTY, ACL and process-lifetime fixtures, and extracted NSIS/MSI runtime integrity checks passed.
-
-          This is a preview, not a fully validated desktop operation release. The localized interface, compact composer and searchable model profiles are shared with the Linux shell. Setup checks WebView2 and shows Microsoft installation progress when required. No real screen capture, model requests or live engine session was exercised. The original core does not support the Codex account provider on Windows. The separate OpenAI API provider is available. The unsigned installer may prompt Windows SmartScreen; do not disable security protections.
-
-          MITNC-1.0 applies only to original shell modifications; upstream MIT and third-party notices remain in place.
-          NOTES
-          gh release create "$tag" candidate/* --repo "$GITHUB_REPOSITORY" --verify-tag --draft --prerelease --title "Freefall Desktop 0.5.3 (Windows x64 preview)" --notes-file "$RUNNER_TEMP/preview-notes.md"
-          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,assets > "$RUNNER_TEMP/preview-release.json"
-          python3 - <<'PY'
-          import json, os
-          from pathlib import Path
-          info=json.loads(Path(os.environ['RUNNER_TEMP'],'preview-release.json').read_text())
-          assert info['isDraft']
-          assert {a['name']:a['size'] for a in info['assets']}=={p.name:p.stat().st_size for p in Path('candidate').iterdir() if p.is_file()}
-          PY
-          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease
-          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json url,isDraft,isPrerelease

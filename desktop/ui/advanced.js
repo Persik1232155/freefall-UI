@@ -1,7 +1,7 @@
 'use strict';
 let queuedTasks=listLocal('freefall.taskQueue',cleanTask,50),queueDraftId=null;
 let discovery=null,discoveryBusy=false,discoveryAttempt=0,discoveryFilter='';
-let watchTimer=null,watchGeneration=0,watchBusy=false,watchPending=false,watchFingerprint=null,watchChecked='',watchStatus='Watch is off.';
+let watchTimer=null,watchGeneration=0,watchPending=false,watchFingerprint=null,watchChecked='',watchStatus='Watch is off.';
 function queueWrite(next){if(!putLocal('freefall.taskQueue',next)){toast(L.t("Could not update the local queue."));return false}queuedTasks=next;refreshChrome();return true}
 async function enqueueDraft(){
  if(run?.active||trying)return;captureTaskDraft();const item=cleanTask({id:localId(),text:draft,config:snapshotConfig(),created:new Date().toISOString()});
@@ -45,19 +45,10 @@ async function discoverModels(){
  finally{if(attempt===discoveryAttempt){discoveryBusy=false;if(page==='models'){captureForm();render()}}}
 }
 function chooseDiscovered(index){const item=discovery?.key===discoveryKey()?discovery.models?.[index]:null;if(!item)return;captureForm();formSettings.model=item.id;render();$('#provider-model')?.focus();toast(L.t("Model ID filled in. Save & select to use it."))}
-function fingerprintImport(result){return JSON.stringify([Boolean(result?.found),(result?.profiles||[]).map(x=>[x.id,x.model,x.baseUrl||'',Boolean(x.available)]).sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)))])}
-function renderWatcher(){return ("<div class=\"group-box\"><div class=\"group-header\"><h3>"+L.h("Watch OpenCode")+"</h3>")+(watchPending?("<span class=\"badge warm\">"+L.h("Changes found")+"</span>"):'')+("</div><div class=\"setting-row\"><div><h3>"+L.h("Watch local configuration")+"</h3><p>"+L.h("Checks every 15 seconds while this app is open. Changes require manual review; no keys, network or automatic model switches.")+"</p><p id=\"watch-status\" class=\"field-help\">")+L.h(watchStatus)+(watchChecked?' '+L.h('Last checked {time}.',{time:watchChecked}):'')+'</p></div><label class="toggle-option"><input id="watch-opencode" type="checkbox" '+(preferences.watchOpenCode?'checked':'')+' '+(!native?'disabled':'')+("><span>"+L.h("Watch")+"</span></label></div>")+(watchPending?("<div class=\"group-body\"><button class=\"secondary\" id=\"dismiss-opencode-change\">"+L.h("Mark reviewed")+"</button></div>"):'')+'</div>'}
-function updateWatchUI(){refreshChrome();if(page==='opencode'&&!$('#dialog').open)render()}
-async function watchOpenCodeOnce(generation=watchGeneration){
- if(!native||!preferences.watchOpenCode||watchBusy)return;
- watchBusy=true;
- try{const result=await invoke('preview_opencode_import');if(generation!==watchGeneration||!preferences.watchOpenCode)return;const next=fingerprintImport(result),changed=watchFingerprint!==null&&watchFingerprint!==next;watchFingerprint=next;watchChecked=new Date().toLocaleTimeString(L.language(), {hour:'2-digit',minute:'2-digit'});watchStatus=result.found?'Watching configuration.':'No OpenCode configuration found; watching for changes.';
- if(changed){watchPending=true;importPreview=result;if(!run?.active)toast(L.t("OpenCode configuration changed. Review before applying."))}
- if(!importPreview||page==='opencode')importPreview=result;
- updateWatchUI();
- }catch{if(generation===watchGeneration){watchStatus='Local scan failed. Use Rescan to retry.';updateWatchUI()}}
- finally{watchBusy=false}
-}
+function fingerprintImport(result){return JSON.stringify([Boolean(result?.found),(result?.profiles||[]).map(x=>[x.originalProvider,x.originalModel,x.modelName,x.name,x.sources||[],x.id,x.model,x.baseUrl||'',Boolean(x.available)]).sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)))])}
+function renderWatcher(){return ("<div class=\"group-box\" id=\"opencode-watch-panel\"><div class=\"group-header\"><h3>"+L.h("Watch OpenCode")+"</h3>")+(watchPending?("<span class=\"badge warm\">"+L.h("Changes found")+"</span>"):'')+("</div><div class=\"setting-row\"><div><h3>"+L.h("Watch local configuration")+"</h3><p>"+L.h("Checks every 15 seconds while this app is open. Changes require manual review; no keys, network or automatic model switches.")+"</p><p id=\"watch-status\" class=\"field-help\">")+L.h(watchStatus)+(watchChecked?' '+L.h('Last checked {time}.',{time:watchChecked}):'')+'</p></div><label class="toggle-option"><input id="watch-opencode" type="checkbox" '+(preferences.watchOpenCode?'checked':'')+' '+(!native?'disabled':'')+("><span>"+L.h("Watch")+"</span></label></div>")+(watchPending?("<div class=\"group-body\"><button class=\"secondary\" id=\"dismiss-opencode-change\">"+L.h("Mark reviewed")+"</button></div>"):'')+'</div>'}
+function updateWatchUI(){refreshChrome();if(page==='opencode'){const dialog=$('#dialog');if(dialog?.open){dialog.addEventListener('close',updateWatchUI,{once:true});return}const panel=$('#opencode-watch-panel');if(panel){const focused=document.activeElement?.id;panel.outerHTML=renderWatcher();if(focused==='watch-opencode'||focused==='dismiss-opencode-change')document.getElementById(focused)?.focus({preventScroll:true})}}}
+async function watchOpenCodeOnce(generation=watchGeneration){if(!native||!preferences.watchOpenCode||generation!==watchGeneration)return;await importOpenCode()}
 function configureWatcher(){clearInterval(watchTimer);watchTimer=null;watchGeneration++;watchFingerprint=null;watchPending=false;watchChecked='';watchStatus=preferences.watchOpenCode?'Waiting for local scan…':'Watch is off.';if(native&&preferences.watchOpenCode){const generation=watchGeneration;watchTimer=setInterval(()=>watchOpenCodeOnce(generation),15000);watchOpenCodeOnce(generation)}updateWatchUI()}
 function markWatchReviewed(){watchPending=false;updateWatchUI()}
 function commandItems(){return [

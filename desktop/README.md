@@ -1,6 +1,6 @@
-# Freefall Desktop 0.5.3
+# Freefall Desktop 0.5.7
 
-A Tauri 2 shell for the original Freefall v0.3.1 engine on Linux x86-64.
+A Tauri 2 shell for Freefall v0.3.1 with a narrow task timer-only modification on Linux x86-64.
 
 ## Build from source
 
@@ -15,7 +15,7 @@ cargo test --release --locked --features tauri/custom-protocol
 cargo build --release --locked --features tauri/custom-protocol
 ```
 
-The fetch script only downloads the original official release and validates its pinned SHA-256. It does not execute the engine. The binary resource is intentionally untracked in git. For a graphical package, install the official Tauri CLI and use `cargo tauri build --bundles appimage`; packaging may require the additional Tauri Linux bundling tools. The published thin AppImage and Arch package are Linux x86-64 builds.
+The core build script checks out the pinned upstream commit, verifies and applies the timer-only source patch, runs offline tests and builds the AppImage with the upstream packaging script. The artifact SHA-256 and source provenance are generated and included in each package. It does not execute live tasks. The binary resource is intentionally untracked in git. For a graphical package, install the official Tauri CLI and use `cargo tauri build --bundles appimage`; packaging may require the additional Tauri Linux bundling tools. The published thin AppImage and Arch package are Linux x86-64 builds.
 
 UI tests run in Chromium with mock IPC instead of real capture/model calls. Install Playwright in a local development environment, set `FREEFALL_CHROME` to an installed Chromium executable and run the test scripts:
 

@@ -6,6 +6,8 @@
     ],
     "resources": [
       "resources/core/windows/",
+      "resources/core/WINDOWS-CORE-SHA256",
+      "resources/core/CORE-BUILD.txt",
       "../LICENSE-UPSTREAM",
       "../LICENSE",
       "../THIRD_PARTY_NOTICES.md"

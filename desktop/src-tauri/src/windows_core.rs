@@ -3,7 +3,7 @@ use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-const TREE_SHA: &str = "249292097f254ee40cfac701254f55bb8682cc7696e8f6b759e9f3ad41486e2a";
+const TREE_SHA: &str = include_str!("../resources/core/WINDOWS-CORE-SHA256");
 const FILE_COUNT: usize = 2545;
 pub const CLIENT: &str = "client/bin/freefall-windows.exe";
 pub const PYTHON: &str = "runtime/brain/python/python.exe";
@@ -67,7 +67,7 @@ pub fn verify(root: &Path) -> Result<(), String> {
         tree.update(size.to_be_bytes());
         tree.update(sha.finalize());
     }
-    if format!("{:x}", tree.finalize()) != TREE_SHA {
+    if format!("{:x}", tree.finalize()) != TREE_SHA.trim() {
         return Err("Windows runtime integrity check failed. Reinstall this build.".into());
     }
     if !root.join(CLIENT).is_file() || !root.join(PYTHON).is_file() || root.join("client/brain").exists() {
