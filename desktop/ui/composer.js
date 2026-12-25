@@ -39,7 +39,7 @@ const Composer=(()=>{
    if(glyph.width<1||glyph.height<1||x<0||y<0||y+glyph.height>el.clientHeight||x+glyph.width>el.clientWidth)return;
    Object.assign(mark.style,{left:x+'px',top:y+'px',width:glyph.width+'px',height:glyph.height+'px',lineHeight:glyph.height+'px'});
    const cell=mark,character=letter;scrollX=el.scrollLeft;scrollY=el.scrollTop;character.textContent=text;cell.hidden=false;
-   window.gsap.fromTo(character,{y:9,opacity:.35,filter:'blur(2.5px)'},{y:0,opacity:1,filter:'blur(0px)',duration:.24,ease:'power3.out',overwrite:true,onComplete:()=>{cell.hidden=true}});
+   window.gsap.fromTo(character,{y:9,opacity:.35},{y:0,opacity:1,duration:.24,ease:'power3.out',overwrite:true,onComplete:()=>{cell.hidden=true}});
   };
   if(el.scrollHeight>el.clientHeight)frame=requestAnimationFrame(play);else play();
  }

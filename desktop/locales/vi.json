@@ -579,7 +579,7 @@
   "Verified": "Đã xác minh",
   "Reachable": "Có thể kết nối",
   "Disconnected": "Đã ngắt kết nối",
-  "Each new letter rises into place and sharpens as you type. Off by default; follows your motion settings.": "Mỗi chữ cái mới trượt lên vị trí và rõ dần khi bạn gõ. Tắt theo mặc định; tuân theo chế độ chuyển động.",
+  "Each new letter rises into place as you type. Off by default; follows your motion settings.": "Mỗi chữ cái mới trượt lên vị trí khi bạn gõ. Tắt theo mặc định; tuân theo chế độ chuyển động.",
   "No time limit": "Không giới hạn thời gian",
   "No time limit until the task ends or you stop it. Other safety and model limits still apply.": "Không giới hạn thời gian cho đến khi tác vụ kết thúc hoặc bạn dừng lại. Các giới hạn an toàn và mô hình khác vẫn áp dụng.",
   "OpenCode profiles": "Hồ sơ OpenCode",

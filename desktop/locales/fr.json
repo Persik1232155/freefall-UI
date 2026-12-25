@@ -579,7 +579,7 @@
   "Verified": "Vérifié",
   "Reachable": "Accessible",
   "Disconnected": "Déconnecté",
-  "Each new letter rises into place and sharpens as you type. Off by default; follows your motion settings.": "Chaque lettre remonte à sa place et devient nette lorsque vous tapez. Désactivé par défaut ; suit vos réglages d’animation.",
+  "Each new letter rises into place as you type. Off by default; follows your motion settings.": "Chaque lettre remonte à sa place lorsque vous tapez. Désactivé par défaut ; suit vos réglages d’animation.",
   "No time limit": "Sans limite de temps",
   "No time limit until the task ends or you stop it. Other safety and model limits still apply.": "Aucune limite de temps jusqu’à la fin ou l’arrêt de la tâche. Les autres limites de sécurité et du modèle restent applicables.",
   "OpenCode profiles": "Profils OpenCode",

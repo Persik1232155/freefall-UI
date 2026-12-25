@@ -579,7 +579,7 @@
   "Verified": "Terverifikasi",
   "Reachable": "Terjangkau",
   "Disconnected": "Terputus",
-  "Each new letter rises into place and sharpens as you type. Off by default; follows your motion settings.": "Setiap huruf baru naik ke tempatnya dan menjadi tajam saat diketik. Nonaktif secara bawaan; mengikuti pengaturan gerakan.",
+  "Each new letter rises into place as you type. Off by default; follows your motion settings.": "Setiap huruf baru naik ke tempatnya saat diketik. Nonaktif secara bawaan; mengikuti pengaturan gerakan.",
   "No time limit": "Tanpa batas waktu",
   "No time limit until the task ends or you stop it. Other safety and model limits still apply.": "Tanpa batas waktu hingga tugas selesai atau dihentikan. Batas keamanan dan model lainnya tetap berlaku.",
   "OpenCode profiles": "Profil OpenCode",

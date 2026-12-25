@@ -579,7 +579,7 @@
   "Verified": "Verified",
   "Reachable": "Reachable",
   "Disconnected": "Disconnected",
-  "Each new letter rises into place and sharpens as you type. Off by default; follows your motion settings.": "Each new letter rises into place and sharpens as you type. Off by default; follows your motion settings.",
+  "Each new letter rises into place as you type. Off by default; follows your motion settings.": "Each new letter rises into place as you type. Off by default; follows your motion settings.",
   "No time limit": "No time limit",
   "No time limit until the task ends or you stop it. Other safety and model limits still apply.": "No time limit until the task ends or you stop it. Other safety and model limits still apply.",
   "OpenCode profiles": "OpenCode profiles",
