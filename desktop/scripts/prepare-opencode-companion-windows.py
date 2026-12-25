@@ -69,7 +69,7 @@ with tempfile.TemporaryDirectory(prefix='freefall-node-') as name:
             files[p.relative_to(staged).as_posix()]=sha(p)
         else:
             assert p.is_dir()
-    assert len(files) > 7000
+    assert len(files) == 7549
     manifest.parent.mkdir(parents=True,exist_ok=True)
     manifest.write_text(''.join(f'{digest}  {path}\n' for path,digest in sorted(files.items())),encoding='utf-8',newline='\n')
     resource.parent.mkdir(parents=True,exist_ok=True)

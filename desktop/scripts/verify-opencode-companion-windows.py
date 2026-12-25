@@ -16,7 +16,7 @@ for line in manifest.read_text(encoding='utf-8').splitlines():
     digest, rel = match.groups()
     assert len(rel) <= 512 and all(p not in ('', '.', '..') for p in rel.split('/')) and rel not in expected
     expected[rel] = digest
-assert len(expected) > 7000
+assert len(expected) == 7549
 actual = {}
 for directory, dirs, files in os.walk(root, followlinks=False):
     for name in dirs + files:

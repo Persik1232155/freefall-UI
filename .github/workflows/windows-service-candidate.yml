@@ -148,6 +148,7 @@ jobs:
           $resource = (Resolve-Path 'desktop/src-tauri/resources/opencode-companion').Path
           python desktop/scripts/verify-opencode-companion-windows.py $resource $manifest
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:FREEFALL_SERVICE_COMPANION_TEST_PATH = "$resource/service-companion.mjs"
           & "$resource/runtime/node.exe" desktop/opencode-companion-source/service-companion-test.mjs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           "FREEFALL_OPENCODE_MANIFEST=$manifest" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
@@ -307,7 +308,7 @@ jobs:
               assert len(companions)==1,(str(package),companions)
               expected_files={line.split('  ',1)[1]:line.split('  ',1)[0] for line in Path('candidate/opencode-companion.manifest').read_text().splitlines()}
               actual={p.relative_to(companions[0]).as_posix():hashlib.file_digest(p.open('rb'),'sha256').hexdigest() for p in companions[0].rglob('*') if p.is_file()}
-              assert len(actual)>7000 and actual==expected_files,(str(package),len(actual),len(expected_files))
+              assert len(actual)==7549 and actual==expected_files,(str(package),len(actual),len(expected_files))
               assert 'runtime/node.exe' in actual and 'service-companion.mjs' in actual
               print('Verified installed layout, patched core and',len(actual),'exact companion files:',package.name)
           PY
