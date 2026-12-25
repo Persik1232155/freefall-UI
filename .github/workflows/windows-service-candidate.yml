@@ -58,6 +58,12 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
+          foreach ($script in @('desktop/windows-service-probe/uia-driver.ps1','desktop/windows-service-probe/ghost-proof.ps1','desktop/windows-service-probe/fixture-editor.ps1')) {
+            $tokens=$null; $errors=$null
+            [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script).Path,[ref]$tokens,[ref]$errors) | Out-Null
+            if ($errors.Count -ne 0) { $errors | Format-List; throw "PowerShell syntax failed: $script" }
+            Write-Host "PASS native PowerShell parser: $script"
+          }
           New-Item -ItemType Directory -Force desktop/src-tauri/resources/core | Out-Null
           tar -xf "$env:RUNNER_TEMP/freefall-core/windows-core.tar" -C desktop/src-tauri/resources/core
           if ($LASTEXITCODE -ne 0) { throw 'Windows runtime unpack failed' }
