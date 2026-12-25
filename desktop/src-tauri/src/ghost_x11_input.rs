@@ -1,6 +1,6 @@
 use std::cell::RefCell;
 use gtk::prelude::*;
-use x11rb::{connection::Connection,protocol::{shape::{ConnectionExt as ShapeExt,SK},xproto::{ConnectionExt as XprotoExt,Rectangle}},rust_connection::RustConnection};
+use x11rb::{connection::Connection,protocol::{shape::{ConnectionExt as ShapeExt,SK,SO},xproto::{ClipOrdering,ConnectionExt as XprotoExt,Rectangle}},rust_connection::RustConnection};
 
 struct DisplayConnection{display:String,connection:RustConnection,screen:usize}
 thread_local!{static X11:RefCell<Option<DisplayConnection>>=const{RefCell::new(None)};}
@@ -82,9 +82,37 @@ fn native_snapshot(native:&gtk::gdk::Window)->Option<NativeSnapshot>{
         result
     })
 }
+
+fn set_server_bounding(native:&gtk::gdk::Window,hidden:bool)->bool{
+    if native.is_destroyed()||!native.has_native()||native.window_type()!=gtk::gdk::WindowType::Toplevel{return false;}
+    let Some(xid)=native.clone().downcast::<gdkx11::X11Window>().ok().and_then(|w|owned_xid(w.xid() as u64))else{return false;};
+    let display=native.display();let name=display.name().to_string();
+    if !display.supports_shapes()||!display.supports_input_shapes(){return false;}
+    display.sync();
+    X11.with(|slot|{
+        let mut slot=slot.borrow_mut();
+        if slot.as_ref().is_none_or(|existing|existing.display!=name){
+            let Ok((connection,screen))=x11rb::connect(Some(&name))else{return false;};
+            *slot=Some(DisplayConnection{display:name,connection,screen});
+        }
+        let result=slot.as_ref().and_then(|own|{
+            let root=own.connection.setup().roots.get(own.screen)?.root;
+            let geo=own.connection.get_geometry(xid).ok()?.reply().ok()?;
+            if geo.root!=root||geo.border_width!=0||geo.width==0||geo.height==0{return None;}
+            if hidden{own.connection.shape_rectangles(SO::SET,SK::BOUNDING,ClipOrdering::UNSORTED,xid,0,0,&[]).ok()?.check().ok()?;}
+            else{own.connection.shape_mask(SO::SET,SK::BOUNDING,xid,0,0,x11rb::NONE).ok()?.check().ok()?;}
+            let bounds=own.connection.shape_get_rectangles(xid,SK::BOUNDING).ok()?.reply().ok()?.rectangles;
+            let input=own.connection.shape_get_rectangles(xid,SK::INPUT).ok()?.reply().ok()?.rectangles;
+            Some(input.is_empty()&&if hidden{bounds.is_empty()}else{matches!(bounds.as_slice(),[r] if r.x==0&&r.y==0&&r.width==geo.width&&r.height==geo.height)})
+        });
+        if result.is_none(){*slot=None;}
+        result==Some(true)
+    })
+}
 fn mask(window:&gtk::Window,native:&gtk::gdk::Window)->bool{
     let empty=gtk::cairo::Region::create();if !empty.is_empty(){return false;}
-    window.shape_combine_region(Some(&empty));native.shape_combine_region(Some(&empty),0,0);
+    window.set_opacity(0.0);window.shape_combine_region(Some(&empty));native.shape_combine_region(Some(&empty),0,0);
+    if !set_server_bounding(native,true){return false;}
     native_snapshot(native).is_some_and(|s|s.bounding.is_empty()&&s.empty_input)
 }
 pub(crate) fn prepare(window:&tauri::WebviewWindow)->bool{
@@ -115,7 +143,9 @@ pub(crate) fn present(window:&tauri::WebviewWindow,x:i32,y:i32,n:u32,scale:f64,p
         if !snap.at(x,y,n){return Some(false);}
     }
     if !snap.empty_input||gtk.is_active()||!allowed()||window.emit("freefall:ghost-phase",phase).is_err(){return None;}
-    if !snap.full(n){gtk.shape_combine_region(None);native.shape_combine_region(None,0,0);}
+    if !snap.full(n){gtk.shape_combine_region(None);native.shape_combine_region(None,0,0);if !set_server_bounding(&native,false){return None;}}
+    if !allowed(){return None;}
+    gtk.set_opacity(1.0);
     let verified=native_snapshot(&native)?;
     if !verified.at(x,y,n)||!verified.full(n)||!verified.empty_input||gtk.is_active()||!allowed(){return None;}
     Some(true)
