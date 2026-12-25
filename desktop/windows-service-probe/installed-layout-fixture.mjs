@@ -13,7 +13,7 @@ const probe=path.resolve(process.env.FREEFALL_WIN_PROBE),oldCLI=path.resolve(pro
 const hostHome=await realpath(process.env.USERPROFILE),hostTemp=await realpath(path.join(process.env.LOCALAPPDATA,'Temp'));
 assert(hostTemp.toLowerCase().startsWith(hostHome.toLowerCase()+path.sep),'Diagnostic host temp is not under current disposable Windows profile');
 const fixture=spawnSync(probe,['--fixture-root'],{encoding:'utf8',windowsHide:true,timeout:10000,env:{...process.env,TEMP:hostTemp,TMP:hostTemp}});assert.equal(fixture.status,0,fixture.stderr);
-const {root,home,project,managed:shortManaged}=JSON.parse(fixture.stdout);
+const {root,home,project}=JSON.parse(fixture.stdout);
 let realCliRoot=null;
 const cli=path.join(home,'.opencode','bin','opencode.exe');
 for(const d of ['config','data','cache','state','appdata','localappdata','temp','.opencode/bin'].map(x=>path.join(home,x)))await mkdir(d,{recursive:true});
@@ -84,7 +84,7 @@ async function model(s,d){for(let i=0;i<60;i++){let inv;try{inv=await s.request(
 function counts(dbPath){const db=new DatabaseSync(dbPath,{readOnly:true});try{return {credentials:db.prepare('SELECT COUNT(*) AS n FROM credential').get().n,sessions:db.prepare('SELECT COUNT(*) AS n FROM session_v2').get().n}}finally{db.close();}}
 try{
  legacyLocation=newPrivateRoot();managed=newPrivateRoot();managedLocation=newPrivateRoot();
- console.log('Diagnostic installed layout UTF16 lengths',JSON.stringify({host:hostHome.length,source:home.length,legacy:legacyLocation.length,managed:managed.length,managedLocation:managedLocation.length,node:node.length,cli:localCLI.length,helper:helper.length}));
+ const journalLength=path.join(managed,'data','opencode','opencode.db-journal').length;assert(legacyLocation.length<=180&&managed.length<=180&&managedLocation.length<=180&&journalLength<235,'Compact private path budget insufficient');console.log('PASS compact installed layout UTF16 lengths',JSON.stringify({host:hostHome.length,source:home.length,legacy:legacyLocation.length,managed:managed.length,managedLocation:managedLocation.length,journal:journalLength,headroom:260-journalLength,node:node.length,cli:localCLI.length,helper:helper.length}));
  await copyFile(oldCLI,cli);
  const hostDir=path.join(hostHome,'.opencode');try{await access(hostDir);throw Error('Diagnostic host already has OpenCode directory');}catch(e){if(e.code!=='ENOENT')throw e;}
  await mkdir(hostDir);realCliRoot=hostDir;await mkdir(path.join(hostDir,'bin'));const hostCli=path.join(hostDir,'bin','opencode.exe');await copyFile(oldCLI,hostCli);
@@ -107,25 +107,13 @@ try{
  const control={consent:true,nativeWindows:true,home:managed,cli:localCLI,provider,model:original,expected:{providerID,modelAlias,modelID:wireID,package:original.package,recipient,maxOutputTokens:original.limit.output},...(mode==='saved'?{sourceDB:database(home),credentialID,integrationID:providerID}:mode==='inline'?{inlineKey:key}:{envName})};
  const request={node,helper,home:managed,sourceHome:hostHome,control};
  const denied=spawnSync(probe,['--fixture-prepare'],{input:JSON.stringify({...request,control:{...control,consent:false}}),encoding:'utf8',timeout:30000,windowsHide:true,env});assert.notEqual(denied.status,0);assert.equal(calls,0);
- const longPrepared=spawnSync(probe,['--fixture-prepare'],{input:JSON.stringify(request),encoding:'utf8',timeout:45000,windowsHide:true,env});
- assert.notEqual(longPrepared.status,0,'Expected long private profile rejection not reproduced');
- assert(longPrepared.stderr.includes('Portable helper diagnostic: portable_profile_failed.source_attach.ERR_SQLITE_ERROR.14.'),'Unexpected original long-profile diagnostic: '+longPrepared.stderr);
- assert.equal(await digest(database(home)),oldDigest,'Source DB changed during long failure');
- assert.equal(await digest(configPath),configDigest,'Source config changed during long failure');
- console.log('PASS controlled long profile failure, same live source unchanged; length '+managed.length);
- const shortRequest={...request,home:shortManaged,control:{...control,home:shortManaged}};
- const prepared=spawnSync(probe,['--fixture-prepare'],{input:JSON.stringify(shortRequest),encoding:'utf8',timeout:45000,windowsHide:true,env});
- if(prepared.status!==0)throw Error('SHORT private profile failed with same live source: '+prepared.stderr);
- assert.deepEqual(JSON.parse(prepared.stdout),{type:'prepared'});managed=shortManaged;
- assert.equal(await digest(database(home)),oldDigest,'Source DB changed during short preparation');
- assert.equal(await digest(configPath),configDigest,'Source config changed during short preparation');
- console.log('PASS controlled SHORT profile same live legacy source/helper/CLI and equivalent native ACL profile; length '+managed.length);
+ const prepared=spawnSync(probe,['--fixture-prepare'],{input:JSON.stringify(request),encoding:'utf8',timeout:45000,windowsHide:true,env});if(prepared.status!==0)throw Error('native profile helper failed: '+prepared.stderr);assert.deepEqual(JSON.parse(prepared.stdout),{type:'prepared'});console.log('PASS actual installed resource helper prepared nested private profile while legacy service remains alive');
  assert.deepEqual(counts(database(managed)),{credentials:mode==='saved'?1:0,sessions:0});
  const clone=JSON.parse(await readFile(path.join(managed,'config/opencode/opencode.json'),'utf8'));assert.deepEqual(Object.keys(clone.providers),[providerID]);assert(!JSON.stringify(clone).includes('synthetic-unrelated-never-copy'));
  if(mode!=='inline')assert(!JSON.stringify(clone).includes(key));
  const newer=await launch(localCLI,managed,'2.6.7',true,mode==='env'?[envName,key]:null,managedLocation);
  const resolved=await model(newer,managedLocation);assert.equal(resolved.modelID,wireID);console.log('PASS actual installed managed service selected exact model at owned root');
- const task=exactChild();console.log('PASS actual nested private task child creation UTF16 length '+task.length);
+ const task=exactChild();assert(task.length<260,'Private child exceeds safe task pathname budget');console.log('PASS actual nested private task child creation UTF16 length '+task.length);
  const selected=await model(newer,task);assert.equal(selected.modelID,wireID);assert.equal(selected.package,original.package);
  const rp=await newer.request('GET','/api/provider/'+providerID+q(task));assert.equal(rp.location.directory,await realpath(task));assert.equal(rp.data.settings.baseURL,recipient);
  if(mode==='saved'){const connection=(await newer.request('GET','/api/integration/'+providerID+q(task))).data.connections[0];assert.equal(connection.id,credentialID);}

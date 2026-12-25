@@ -173,12 +173,7 @@ fn directory_descriptor() -> io::Result<LocalAllocation> {
     }
 }
 
-fn open_security(path: &Path) -> io::Result<File> {
-    use std::os::windows::fs::MetadataExt;
-    let metadata = std::fs::symlink_metadata(path)?;
-    if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-        return Err(io::Error::other("Reparse points are not trusted executable or workspace paths."));
-    }
+fn local_drive_wide(path:&Path)->io::Result<Vec<u16>> {
     let text=path.to_str().ok_or_else(||io::Error::other("Invalid local Unicode security path."))?;
     let plain=text.strip_prefix(r"\\?\").unwrap_or(text).replace('/',"\\");
     let bytes=plain.as_bytes();
@@ -186,7 +181,16 @@ fn open_security(path: &Path) -> io::Result<File> {
         return Err(io::Error::other("Only an absolute local drive security path is accepted."));
     }
     let extended=format!(r"\\?\{plain}");
-    let name:Vec<u16>=extended.encode_utf16().chain([0]).collect();
+    Ok(extended.encode_utf16().chain([0]).collect())
+}
+
+fn open_security(path: &Path) -> io::Result<File> {
+    use std::os::windows::fs::MetadataExt;
+    let metadata = std::fs::symlink_metadata(path)?;
+    if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return Err(io::Error::other("Reparse points are not trusted executable or workspace paths."));
+    }
+    let name=local_drive_wide(path)?;
     let handle = unsafe {
         CreateFileW(name.as_ptr(), READ_CONTROL, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
             null(), OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, null_mut())
@@ -217,7 +221,7 @@ pub fn create_private_dir(path: &Path) -> io::Result<std::path::PathBuf> {
     if !trusted_directory(parent) { return Err(io::Error::other("Private directory parent is not trusted.")); }
     let _parent = open_security(parent)?;
     let sd = directory_descriptor()?;
-    let name: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    let name=local_drive_wide(path)?;
     unsafe {
         let attrs = SECURITY_ATTRIBUTES { nLength: size_of::<SECURITY_ATTRIBUTES>() as u32, lpSecurityDescriptor: sd.0, bInheritHandle: 0 };
         if CreateDirectoryW(name.as_ptr(), &attrs) == 0 { return Err(io::Error::last_os_error()); }
@@ -411,21 +415,62 @@ pub fn read_opencode_version(binary:&Path,home:&Path)->Result<String,String>{
     result
 }
 
-pub fn private_workspace(prefix:&str)->io::Result<std::path::PathBuf>{
+fn private_path_suffix()->io::Result<String>{
     use rand::RngCore;
-    if !matches!(prefix,"freefall-opencode-"|"freefall-opencode-service-"){return Err(io::Error::other("Invalid private directory prefix."));}
-    let parent=canonical_local_path(&std::env::temp_dir())?;
-    if !trusted_directory(&parent){return Err(io::Error::other("Windows temporary parent is not trusted."));}
+    const ALPHABET:&[u8;32]=b"abcdefghijklmnopqrstuvwxyz234567";
     let mut bytes=[0u8;32];
     rand::rngs::OsRng.try_fill_bytes(&mut bytes).map_err(|_|io::Error::other("Could not generate private directory identity."))?;
-    let suffix:String=bytes.iter().map(|b|format!("{b:02x}")).collect();
-    create_private_dir(&parent.join(format!("{prefix}{suffix}")))
+    let mut suffix=String::with_capacity(52);
+    let mut acc=0u32;
+    let mut bits=0u32;
+    for byte in bytes{
+        acc=(acc<<8)|u32::from(byte);
+        bits+=8;
+        while bits>=5{bits-=5;suffix.push(ALPHABET[((acc>>bits)&31) as usize] as char);}
+        acc&=(1u32<<bits)-1;
+    }
+    if bits!=0{suffix.push(ALPHABET[((acc<<(5-bits))&31) as usize] as char);}
+    Ok(suffix)
+}
+
+pub const PRIVATE_WORKSPACE_TOO_LONG:&str="Windows temporary folder path is too long for a private OpenCode workspace.";
+
+pub fn private_workspace_error(error:io::Error)->String{
+    if error.kind()==io::ErrorKind::InvalidInput&&error.to_string()==PRIVATE_WORKSPACE_TOO_LONG{PRIVATE_WORKSPACE_TOO_LONG.into()}else{"Cannot create protected Windows OpenCode workspace.".into()}
+}
+
+fn bounded_private_workspace_path(parent:&Path,label:&str,suffix:&str)->io::Result<std::path::PathBuf>{
+    let path=parent.join(format!("{label}{suffix}"));
+    if path.to_string_lossy().encode_utf16().count()>180{return Err(io::Error::new(io::ErrorKind::InvalidInput,PRIVATE_WORKSPACE_TOO_LONG));}
+    Ok(path)
+}
+
+pub fn private_workspace(prefix:&str)->io::Result<std::path::PathBuf>{
+    let label=match prefix{"freefall-opencode-"=>"ffo-","freefall-opencode-service-"=>"ffs-",_=>return Err(io::Error::other("Invalid private directory prefix."))};
+    let parent=canonical_local_path(&std::env::temp_dir())?;
+    if !trusted_directory(&parent){return Err(io::Error::other("Windows temporary parent is not trusted."));}
+    let suffix=private_path_suffix()?;
+    let path=bounded_private_workspace_path(&parent,label,&suffix)?;
+    create_private_dir(&path)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::{io::Write, time::{Duration, Instant}};
+
+    #[test]
+    fn compact_private_workspace_names_keep_full_random_identity(){
+        let mut seen=std::collections::BTreeSet::new();
+        for _ in 0..64{let suffix=private_path_suffix().unwrap();assert_eq!(suffix.len(),52);assert!(suffix.bytes().all(|b|b.is_ascii_lowercase()||matches!(b,b'2'..=b'7')));assert!(seen.insert(suffix));}
+        let suffix=private_path_suffix().unwrap();
+        let too_long=std::path::PathBuf::from(format!(r"C:\{}", "x".repeat(150)));
+        assert_eq!(private_workspace_error(bounded_private_workspace_path(&too_long,"ffs-",&suffix).unwrap_err()),PRIVATE_WORKSPACE_TOO_LONG);
+        let root=private_workspace("freefall-opencode-service-").unwrap();
+        assert_eq!(root.file_name().unwrap().to_string_lossy().len(),56);
+        assert!(private_directory_verified(&root));
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn protected_private_directories_and_local_paths() {
@@ -445,7 +490,7 @@ mod tests {
         let mut deep=root.clone();
         while deep.to_string_lossy().encode_utf16().count()<280 {
             deep=deep.join("resource-component-012345678901234567890123456789");
-            std::fs::create_dir(&deep).unwrap();
+            deep=create_private_dir(&deep).unwrap();
         }
         let valid=deep.join("verified.txt");
         std::fs::write(&valid,b"synthetic resource").unwrap();
