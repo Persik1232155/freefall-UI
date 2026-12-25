@@ -1,5 +1,6 @@
 import os,sys,pathlib,subprocess,time,socket,urllib.request,json,base64,secrets,threading,http.server,re
 from urllib.parse import quote
+from verify_task_terminal import classify_terminal,is_success
 
 root=pathlib.Path(os.environ['FREEFALL_VERIFY_ROOT'])
 home=pathlib.Path(os.environ['HOME'])
@@ -43,7 +44,7 @@ def access_connection():
     return Gio.DBusConnection.new_for_address_sync(addr,Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT|Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION,None,None)
 def inspect_target(conn,pid,extra_names=()):
     from gi.repository import Gio,GLib
-    known_names={'Add one','QA entry','QA editor','Unrelated reference','Unrelated flag','File','Edit','View','Go','Help'} | set(extra_names)
+    known_names={'Add one','QA entry','QA editor','Unrelated reference','Unrelated flag','File','Edit','View','Go','Help','New Folder','Folder name','Create'} | set(extra_names)
     def call(dest,path,iface,method,args=None):return conn.call_sync(dest,path,iface,method,args,None,Gio.DBusCallFlags.NONE,1500,None).unpack()
     def pid_of(bus):return call('org.freedesktop.DBus','/org/freedesktop/DBus','org.freedesktop.DBus','GetConnectionUnixProcessID',GLib.Variant('(s)',(bus,)))[0]
     def children(ref):return call(*ref,'org.a11y.atspi.Accessible','GetChildren')[0]
@@ -260,7 +261,7 @@ A11Y_CODE=r"""
 import sys,json,time,re
 from gi.repository import Gio,GLib
 norm=lambda x:re.sub(r'[^a-z0-9]','',str(x).lower())
-needle=norm(sys.argv[1])
+needle=norm(sys.argv[1]);include_offscreen=len(sys.argv)>2 and sys.argv[2]=='offscreen'
 bus=Gio.bus_get_sync(Gio.BusType.SESSION,None)
 reply=bus.call_sync('org.a11y.Bus','/org/a11y/bus','org.a11y.Bus','GetAddress',None,None,Gio.DBusCallFlags.NONE,450,None)
 connection=Gio.DBusConnection.new_for_address_sync(reply.unpack()[0],Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT|Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION,None,None)
@@ -284,10 +285,10 @@ while queue and len(seen)<180 and time.monotonic()<deadline:
     try:
         name=norm(prop(ref,'Name'))
         role=None
-        if needle.startswith(('tasktimeout','provider','opencodemodel','resolvedmodel','declaredrecipient','appmanagedprivatecompatible','installedopencoderuntime')) and needle not in name:
+        if needle.startswith(('sessionfinished','stopped','ended','error','taskoutput','tasktimeout','provider','opencodemodel','resolvedmodel','declaredrecipient','appmanagedprivatecompatible','installedopencoderuntime')) and needle not in name:
             role=call(ref,'org.a11y.atspi.Accessible','GetRoleName')[0]
             if role in ('paragraph','text','static','section','label'):
-                try:name+=' '+norm(call(ref,'org.a11y.atspi.Text','GetText',GLib.Variant('(ii)',(0,-1)))[0])
+                try:name=norm(call(ref,'org.a11y.atspi.Text','GetText',GLib.Variant('(ii)',(0,-1)))[0])
                 except Exception:pass
         if needle and (needle in name):
             if role is None:role=call(ref,'org.a11y.atspi.Accessible','GetRoleName')[0]
@@ -295,19 +296,74 @@ while queue and len(seen)<180 and time.monotonic()<deadline:
             if len(box)==1 and isinstance(box[0],(list,tuple)):box=box[0]
             if len(box)==4:
                 x,y,w,h=box
-                if 0<=x<1280 and 0<=y<1024 and 0<w<=1240 and 0<h<=810:
+                if include_offscreen or (0<=x<1280 and 0<=y<1024 and 0<w<=1240 and 0<h<=810):
                     states=call(ref,'org.a11y.atspi.Accessible','GetState')[0]
-                    hits.append({'x':x+w//2,'y':y+h//2,'role':role,'checked':bool(states and states[0]&16),'name_exact':name==needle})
+                    hits.append({'x':x+w//2,'y':y+h//2,'role':role,'checked':bool(states and states[0]&16),'name_exact':name==needle,'focused':bool(states and states[0]&(1<<12)),'enabled':bool(states and states[0]&(1<<8)),'showing':bool(states and states[0]&(1<<25)),'editable':bool(states and states[0]&(1<<7))})
         queue.extend(children(ref))
     except Exception:pass
 print(json.dumps(hits))
 """
-def a11y_find(phrase):
+def a11y_find(phrase,include_offscreen=False):
     try:
         label={'App or process name':'Application name','60 seconds':'Task timeout','Paste your API key':'API key'}.get(phrase,phrase)
-        r=subprocess.run([sys.executable,'-c',A11Y_CODE,label],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,timeout=4)
+        r=subprocess.run([sys.executable,'-c',A11Y_CODE,label]+(['offscreen'] if include_offscreen else []),stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,timeout=4)
         return json.loads(r.stdout) if r.returncode==0 else []
     except Exception:return []
+def task_terminal():
+    return classify_terminal(lambda label:a11y_find(label,include_offscreen=True))
+def await_terminal(timeout=30,allow_stop=False):
+    end=time.monotonic()+timeout
+    while time.monotonic()<end:
+        status=task_terminal()
+        if status:
+            print('Actual inactive transcript terminal state='+status,flush=True)
+            return status
+        # Called only after re-raising the actual app window, not while the
+        # target is active. The inactive-only Export control corroborates OCR.
+        f=screen('terminal-current')
+        if phrase_visible('Task output',f) and phrase_visible('Export',f):
+            if phrase_visible('Ended',f) and phrase_visible('Session finished',f):return 'finished'
+            if phrase_visible('Stopped.',f) and phrase_visible('Ended',f):return 'stopped'
+            if any(h.get('name_exact') for h in a11y_find('Error',include_offscreen=True)):return 'error'
+        time.sleep(.5)
+    if allow_stop:
+        stop_hits=[h for h in a11y_find('Stop') if h['name_exact'] and h['role'] in ('push button','button') and h['enabled'] and h['showing']]
+        if len(stop_hits)==1:
+            h=stop_hits[0];click(h['x'],h['y'])
+            return await_terminal(25,allow_stop=False)
+    # A missing Stop label is not evidence. Use the actual, credential-free
+    # diagnostic UI report to independently prove that no task remains active.
+    try:
+        clickphrase('Diagnostics',timeout=6);wait('System check',15);clickphrase('Copy report',timeout=8)
+        report=subprocess.run(['xclip','-o','-selection','clipboard'],check=True,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,timeout=4).stdout
+        active=re.findall(r'^Task active:\s*(yes|no)\s*$',report,re.M)
+        clickphrase('Assistant',timeout=8)
+        if active==['no']:
+            status=task_terminal()
+            if not status:
+                f=screen('terminal-after-inactive-report')
+                if phrase_visible('Ended',f) and phrase_visible('Session finished',f):status='finished'
+                elif phrase_visible('Ended',f) and phrase_visible('Stopped.',f):status='stopped'
+                elif any(h.get('name_exact') for h in a11y_find('Error',include_offscreen=True)):status='error'
+            print('Actual diagnostic report independently attested Task active: no; terminal='+str(status or 'inactive_unknown'),flush=True)
+            return status or 'inactive_unknown'
+    except Exception:pass
+    raise RuntimeError('No independently attested terminal transcript state')
+def keyboard_control(names,roles,timeout=20):
+    end=time.monotonic()+timeout
+    def exact():
+        return [h for name in names for h in a11y_find(name,include_offscreen=True) if h['name_exact'] and h['role'] in roles and h['enabled']]
+    while time.monotonic()<end:
+        hits=exact()
+        if any(h['focused'] for h in hits):return
+        visible=[h for name in names for h in a11y_find(name) if h['name_exact'] and h['role'] in roles and h['enabled'] and h['showing']]
+        if len(visible)==1:
+            h=visible[0];click(h['x'],h['y'])
+            if any(h['focused'] for h in exact()):return
+        xdo('key','--clearmodifiers','Tab');time.sleep(.12)
+        if any(h['focused'] for h in exact()):return
+    print('Synthetic direct control diagnostics: label='+names[0]+'; exact states='+json.dumps([{'role':h['role'],'focused':h['focused'],'showing':h['showing'],'enabled':h['enabled']} for h in exact()]),flush=True)
+    raise RuntimeError('Could not independently focus exact direct setup control: '+names[0])
 def crop_ocr(f,box,psm='6',tsv=False):
     x,y,w,h=box;p=proof/'ocr-crop.png';scale=4
     cmd('convert',str(f),'-crop',f'{w}x{h}+{x}+{y}','+repage','-resize',f'{scale*100}%','-colorspace','gray','-contrast-stretch','1%x1%',str(p),stderr=subprocess.DEVNULL)
@@ -477,15 +533,18 @@ try:
     if geometry(wid)!=(0,0,1240,810):raise RuntimeError('Main actual window does not match fixed click geometry')
     wait_home();screen('actual-home')
     if direct:
-        clickphrase('Models & providers');wait('Direct providers');wait('OpenAI compatible');wait('Model ID');wait('API endpoint')
-        def fill(label,value):
-            clickphrase(label);xdo('key','--clearmodifiers','ctrl+a');xdo('type','--clearmodifiers',value)
-        fill('Model ID',wire);fill('API endpoint',endpoint);fill('Paste your API key',key)
-        for _ in range(5):
-            try:clickphrase('Save & select',timeout=5);break
-            except RuntimeError:xdo('mousemove',1030,685,'click','--repeat','4','5');time.sleep(.4)
-        else:raise RuntimeError('Actual direct provider Save & select unavailable after bounded pane scrolling')
-        wait('Selected');assert not any(h.get('name_exact') for h in a11y_find('Not selected')),'Direct provider settings did not save';clickphrase('Assistant');wait_home()
+        clickphrase('Models & providers');wait('Direct providers')
+        keyboard_control(('OpenAI compatible',),{'push button','button'});xdo('key','Return');wait('OpenAI compatible')
+        def fill(names,value):
+            keyboard_control(names,{'entry','text','password text','editbar'})
+            xdo('key','--clearmodifiers','ctrl+a');xdo('type','--clearmodifiers',value)
+        fill(('Model ID',),wire);fill(('API endpoint',),endpoint);fill(('API key','API key (optional)','Paste your API key'),key)
+        keyboard_control(('Save & select',),{'push button','button'});xdo('key','Return')
+        for _ in range(12):
+            if any(h.get('name_exact') for h in a11y_find('Selected',include_offscreen=True)) and not any(h.get('name_exact') for h in a11y_find('Not selected',include_offscreen=True)):break
+            time.sleep(.5)
+        else:raise RuntimeError('Actual direct provider selection status not attested')
+        clickphrase('Assistant');wait_home()
         print('Actual AppImage direct model selected from authenticated local provider report; no OpenCode route',flush=True)
     else:
         click(93,396)
@@ -505,19 +564,19 @@ try:
         print('Actual AppImage exact OpenCode reported alias selected; route='+route+'; installed='+expected_cli,flush=True)
     if qa:
         from verify_qa_batch import run_batch
-        run_batch({'root':root,'wid':wid,'click':click,'wait':wait,'clickphrase':clickphrase,'primary_button':primary_button,'screen':screen,'xdo':xdo,'geometry':geometry,'cmd':cmd,'stop':stop,'a11y_find':a11y_find,'phrase_visible':phrase_visible,'regions':regions,'wait_home':wait_home,'verify_modal_timeout':verify_modal_timeout,'access_connection':access_connection,'inspect_target':inspect_target,'alias':alias,'wire':wire,'route':route,'direct':direct,'legacy':legacy,'recipient':endpoint,'app_pid':app.pid})
+        run_batch({'root':root,'wid':wid,'click':click,'wait':wait,'clickphrase':clickphrase,'primary_button':primary_button,'screen':screen,'xdo':xdo,'geometry':geometry,'cmd':cmd,'stop':stop,'a11y_find':a11y_find,'phrase_visible':phrase_visible,'regions':regions,'wait_home':wait_home,'task_terminal':task_terminal,'await_terminal':await_terminal,'verify_modal_timeout':verify_modal_timeout,'access_connection':access_connection,'inspect_target':inspect_target,'alias':alias,'wire':wire,'route':route,'direct':direct,'legacy':legacy,'recipient':endpoint,'app_pid':app.pid})
         raise SystemExit(0)
     if private:
         editor_file=root/'editor-value.txt';editor_file.write_text('')
         if folder:
-            editor=subprocess.Popen([sys.executable,str(pathlib.Path(__file__).with_name('verify-filemanager.py')),str(folder_path),str(folder_ready)],cwd=root,stdout=subprocess.DEVNULL,stderr=None)
+            editor=subprocess.Popen([sys.executable,str(pathlib.Path(__file__).with_name('verify-filemanager.py')),str(folder_path),str(folder_ready)],cwd=root,stdout=None,stderr=None)
             for _ in range(80):
-                if editor.poll() is not None:raise RuntimeError('Confined Thunar fixture failed to launch')
+                if editor.poll() is not None:raise RuntimeError('Confined GTK directory browser fixture failed to launch')
                 if folder_ready.is_file():break
                 time.sleep(.25)
-            else:raise RuntimeError('Confined Thunar fixture not ready')
+            else:raise RuntimeError('Confined GTK directory browser fixture not ready')
             info=json.loads(folder_ready.read_text());assert info['initial_empty'] is True and list(folder_path.iterdir())==[]
-            ed=info['wid'];target_pid=info['pid'];fixture_class='Thunar';height,width=600,850
+            ed=info['wid'];target_pid=info['pid'];fixture_class='FreefallFixtureFileManager';height,width=600,850
         elif controls:
             editor=subprocess.Popen([sys.executable,str(pathlib.Path(__file__).with_name('verify-background-controls.py')),str(control_state)],cwd=root,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,env={**os.environ,'NO_AT_BRIDGE':'0','GTK_A11Y':'atspi'})
             ed=window('^FreefallFixtureControls$');fixture_class='FreefallFixtureControls';height,width=430,650;target_pid=editor.pid
@@ -532,10 +591,10 @@ try:
         connection=access_connection()
         for _ in range(30):
             roots,hits=inspect_target(connection,target_pid)
-            if roots and any(x['name'] in ({'File','Edit','View','Go'} if folder else {'Add one'} if controls else {'QA editor'}) and x['showing'] and x['enabled'] for x in hits):break
+            if roots and any(x['name'] in ({'New Folder'} if folder else {'Add one'} if controls else {'QA editor'}) and x['showing'] and x['enabled'] for x in hits):break
             time.sleep(.25)
         names={x['name'] for x in hits if x['showing'] and x['enabled'] and len(x['rect'])==4 and x['rect'][2]>0 and x['rect'][3]>0}
-        assert roots and (bool(names&{'File','Edit','View','Go'}) if folder else names>=({'Add one','QA entry'} if controls else {'QA editor'})),'Actual synthetic target AT-SPI tree not registered'
+        assert roots and ('New Folder' in names if folder else names>=({'Add one','QA entry'} if controls else {'QA editor'})),'Actual synthetic target AT-SPI tree not registered'
         print('Independent managed target AT-SPI roots='+str(roots)+' known widget bounds='+json.dumps(hits,separators=(',',':')),flush=True)
         if ghost_mode:
             boxes={name:[x['rect'] for x in hits if x['name']==name and x['role'] in roles and x['showing'] and x['enabled']] for name,roles in (('Add one',{'push button','button'}),('QA entry',{'text','entry','editbar'}))}
@@ -600,15 +659,20 @@ try:
             if not controls:return editor_file.read_text()=='FREEFALL TEST OK'
             state=json.loads(control_state.read_text())
             return state['count']==(2 if ghost_mode else 1) and state['reference']=='UNCHANGED' and state['flag'] is False and (state['text']=='SYNTHETIC OK' and state['entry_changes']>=1 if mock_action else state['text']=='' and state['entry_changes']==0)
-        end=time.monotonic()+240;next_ui=0
+        end=time.monotonic()+240;next_ui=0;terminal=None;first_oracle_at=None
         while time.monotonic()<end:
-            if actual_oracle():break
+            if actual_oracle() and first_oracle_at is None:first_oracle_at=time.monotonic()
             if time.monotonic()>=next_ui:
                 next_ui=time.monotonic()+8
-                if a11y_find('Task failed') or a11y_find('Session finished') or any(h.get('name_exact') for h in a11y_find('Error')):break
+                terminal=task_terminal()
+                if terminal:break
                 if mock_action and len(calls)>=6 and all(x['action']=='wait' for x in calls):break
+            # Preserve the target's focus while the model completes. We do not
+            # count the intermediate success; only terminal state + final oracle.
+            if first_oracle_at is not None and time.monotonic()-first_oracle_at>=90:break
             time.sleep(.5)
         xdo('windowraise',wid);xdo('windowfocus',wid)
+        if terminal is None:terminal=await_terminal(18,allow_stop=True)
         if folder:
             paths=list(folder_path.iterdir());print('Independent actual confined file-manager outcome: path_count='+str(len(paths))+'; exact_empty_folder='+str(actual_oracle()),flush=True)
         elif controls:
@@ -618,7 +682,7 @@ try:
         if not actual_oracle() and real_ghost_probe:print('Actual supplemental model ghost evidence: '+json.dumps(real_ghost_probe.finish(False),separators=(',',':')),flush=True)
         assert actual_oracle(),'Actual independent synthetic control oracle failed'
         screen('actual-control-result');action_at=time.monotonic()
-        wait('Session finished',45)
+        assert is_success(terminal),'Task reached terminal but did not attest successful completion: '+terminal
         assert actual_oracle(),'Independent fixture changed before session completion'
         if ghost_mode:ghost.finish()
         if real_ghost_probe:print('Actual supplemental model ghost evidence: '+json.dumps(real_ghost_probe.finish(True),separators=(',',':')),flush=True)

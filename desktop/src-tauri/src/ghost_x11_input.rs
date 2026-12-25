@@ -1,9 +1,9 @@
-use std::cell::RefCell;
+use std::{cell::{Cell,RefCell},time::{Duration,Instant}};
 use gtk::prelude::*;
-use x11rb::{connection::Connection,protocol::{shape::{ConnectionExt as ShapeExt,SK},xproto::{ConnectionExt as XprotoExt,Rectangle}},rust_connection::RustConnection};
+use x11rb::{connection::Connection,protocol::{shape::{ConnectionExt as ShapeExt,SK,SO},xproto::{ClipOrdering,ConnectionExt as XprotoExt,Rectangle}},rust_connection::RustConnection};
 
 struct DisplayConnection{display:String,connection:RustConnection,screen:usize}
-thread_local!{static X11:RefCell<Option<DisplayConnection>>=const{RefCell::new(None)};}
+thread_local!{static X11:RefCell<Option<DisplayConnection>>=const{RefCell::new(None)};static SIZE_ACK:Cell<Option<(u32,Instant)>>=const{Cell::new(None)};}
 
 fn owned_xid(xid:u64)->Option<u32>{u32::try_from(xid).ok().filter(|id|*id!=0)}
 fn is_entirely_empty(rectangles:&[Rectangle])->bool{rectangles.is_empty()}
@@ -53,6 +53,123 @@ pub(crate) fn ensure(window:&tauri::WebviewWindow)->bool{
     empty_native_input(native.upcast_ref::<gtk::Window>())
 }
 
+struct NativeSnapshot{mapped:bool,rect:(i32,i32,u32,u32),empty_input:bool,bounding:Vec<Rectangle>}
+impl NativeSnapshot{
+    fn at(&self,x:i32,y:i32,n:u32)->bool{self.mapped&&self.rect.0.abs_diff(x)<=1&&self.rect.1.abs_diff(y)<=1&&self.rect.2==n&&self.rect.3==n}
+    fn full(&self,n:u32)->bool{matches!(self.bounding.as_slice(),[r] if r.x==0&&r.y==0&&u32::from(r.width)==n&&u32::from(r.height)==n)}
+}
+fn native_snapshot(native:&gtk::gdk::Window)->Option<NativeSnapshot>{
+    use x11rb::protocol::xproto::MapState;
+    if native.is_destroyed()||!native.has_native()||native.window_type()!=gtk::gdk::WindowType::Toplevel{return None;}
+    let xid=owned_xid(native.clone().downcast::<gdkx11::X11Window>().ok()?.xid() as u64)?;
+    let display=native.display();let name=display.name().to_string();
+    if !display.supports_input_shapes()||!display.supports_shapes(){return None;}
+    display.sync();
+    X11.with(|slot|{
+        let mut slot=slot.borrow_mut();
+        if slot.as_ref().is_none_or(|existing|existing.display!=name){let (connection,screen)=x11rb::connect(Some(&name)).ok()?;*slot=Some(DisplayConnection{display:name,connection,screen});}
+        let result=slot.as_ref().and_then(|own|{
+            let root=own.connection.setup().roots.get(own.screen)?.root;
+            let geo=own.connection.get_geometry(xid).ok()?.reply().ok()?;
+            let pos=own.connection.translate_coordinates(xid,root,0,0).ok()?.reply().ok()?;
+            let attr=own.connection.get_window_attributes(xid).ok()?.reply().ok()?;
+            if geo.root!=root||!pos.same_screen||geo.border_width!=0||geo.width==0||geo.height==0{return None;}
+            let input=own.connection.shape_get_rectangles(xid,SK::INPUT).ok()?.reply().ok()?.rectangles;
+            let bounding=own.connection.shape_get_rectangles(xid,SK::BOUNDING).ok()?.reply().ok()?.rectangles;
+            Some(NativeSnapshot{mapped:attr.map_state==MapState::VIEWABLE,rect:(i32::from(pos.dst_x),i32::from(pos.dst_y),u32::from(geo.width),u32::from(geo.height)),empty_input:input.is_empty(),bounding})
+        });
+        if result.is_none(){*slot=None;}
+        result
+    })
+}
+
+fn set_server_bounding(native:&gtk::gdk::Window,hidden:bool)->bool{
+    if native.is_destroyed()||!native.has_native()||native.window_type()!=gtk::gdk::WindowType::Toplevel{return false;}
+    let Some(xid)=native.clone().downcast::<gdkx11::X11Window>().ok().and_then(|w|owned_xid(w.xid() as u64))else{return false;};
+    let display=native.display();let name=display.name().to_string();
+    if !display.supports_shapes()||!display.supports_input_shapes(){return false;}
+    display.sync();
+    X11.with(|slot|{
+        let mut slot=slot.borrow_mut();
+        if slot.as_ref().is_none_or(|existing|existing.display!=name){
+            let Ok((connection,screen))=x11rb::connect(Some(&name))else{return false;};
+            *slot=Some(DisplayConnection{display:name,connection,screen});
+        }
+        let result=slot.as_ref().and_then(|own|{
+            let root=own.connection.setup().roots.get(own.screen)?.root;
+            let geo=own.connection.get_geometry(xid).ok()?.reply().ok()?;
+            if geo.root!=root||geo.border_width!=0||geo.width==0||geo.height==0{return None;}
+            if hidden{own.connection.shape_rectangles(SO::SET,SK::BOUNDING,ClipOrdering::UNSORTED,xid,0,0,&[]).ok()?.check().ok()?;}
+            else{own.connection.shape_mask(SO::SET,SK::BOUNDING,xid,0,0,x11rb::NONE).ok()?.check().ok()?;}
+            let bounds=own.connection.shape_get_rectangles(xid,SK::BOUNDING).ok()?.reply().ok()?.rectangles;
+            let input=own.connection.shape_get_rectangles(xid,SK::INPUT).ok()?.reply().ok()?.rectangles;
+            Some(input.is_empty()&&if hidden{bounds.is_empty()}else{matches!(bounds.as_slice(),[r] if r.x==0&&r.y==0&&r.width==geo.width&&r.height==geo.height)})
+        });
+        if result.is_none(){*slot=None;}
+        result==Some(true)
+    })
+}
+fn mask(window:&gtk::Window,native:&gtk::gdk::Window)->bool{
+    let empty=gtk::cairo::Region::create();if !empty.is_empty(){return false;}
+    window.set_opacity(0.0);window.shape_combine_region(Some(&empty));native.shape_combine_region(Some(&empty),0,0);
+    if !set_server_bounding(native,true){return false;}
+    native_snapshot(native).is_some_and(|s|s.bounding.is_empty()&&s.empty_input)
+}
+
+fn reset_size_ack(){SIZE_ACK.with(|s|s.set(None));}
+fn constrain_size(window:&gtk::Window,logical:i32){
+    let none:Option<&gtk::Window>=None;
+    window.set_size_request(logical,logical);
+    window.set_default_size(logical,logical);
+    window.set_geometry_hints(none,Some(&gtk::gdk::Geometry::new(logical,logical,logical,logical,0,0,0,0,0.0,0.0,gtk::gdk::Gravity::NorthWest)),gtk::gdk::WindowHints::MIN_SIZE|gtk::gdk::WindowHints::MAX_SIZE);
+    window.resize(logical,logical);
+}
+fn size_ack(window:&tauri::WebviewWindow,gtk:&gtk::Window,snap:&NativeSnapshot,n:u32,logical:i32)->bool{
+    let alloc=gtk.allocation();
+    if !snap.mapped||!gtk.is_mapped()||snap.rect.2!=n||snap.rect.3!=n||alloc.width()!=logical||alloc.height()!=logical||window.inner_size().ok().is_none_or(|s|s.width!=n||s.height!=n){reset_size_ack();return false;}
+    SIZE_ACK.with(|slot|{let now=Instant::now();match slot.get(){Some((size,at)) if size==n=>now.duration_since(at)>=Duration::from_millis(75),_=>{slot.set(Some((n,now)));false}}})
+}
+pub(crate) fn prepare(window:&tauri::WebviewWindow,logical:i32)->bool{
+    if !ensure(window){return false;}
+    let Ok(gtk)=window.gtk_window()else{return false;};let Some(native)=gtk.window()else{return false;};
+    reset_size_ack();constrain_size(gtk.upcast_ref::<gtk::Window>(),logical);
+    mask(gtk.upcast_ref::<gtk::Window>(),&native)&&native_snapshot(&native).is_some_and(|s|!s.mapped)
+}
+pub(crate) fn conceal(window:&tauri::WebviewWindow){
+    if window.label()!="ghost-cursor"{return;}
+    reset_size_ack();
+    if let Ok(gtk)=window.gtk_window(){if let Some(native)=gtk.window(){let _=mask(gtk.upcast_ref::<gtk::Window>(),&native);gtk.hide();native.display().sync();}else{gtk.hide();}}else{let _=window.hide();}
+    let _=tauri::Emitter::emit(window,"freefall:ghost-phase","hidden");
+}
+pub(crate) fn present(window:&tauri::WebviewWindow,x:i32,y:i32,n:u32,scale:f64,phase:&'static str,allowed:impl Fn()->bool)->Option<bool>{
+    use tauri::Emitter;
+    if !allowed()||!ensure(window){return None;}
+    let gtk=window.gtk_window().ok()?;let gtk=gtk.upcast_ref::<gtk::Window>();let native=gtk.window()?;
+    if (f64::from(gtk.scale_factor())-scale).abs()>0.01{return None;}
+    let logical_size=(f64::from(n)/scale).round() as i32;
+    if gtk.size_request()!=(logical_size,logical_size){if !mask(gtk,&native){return None;}reset_size_ack();constrain_size(gtk,logical_size);}
+    let mut snap=native_snapshot(&native)?;
+    let acknowledged=size_ack(window,gtk,&snap,n,logical_size);
+    if !snap.at(x,y,n)||!acknowledged{
+        if !mask(gtk,&native)||window.emit("freefall:ghost-phase","hidden").is_err()||!allowed(){return None;}
+        if !gtk.is_visible(){reset_size_ack();constrain_size(gtk,logical_size);gtk.show_all();}
+        if !empty_native_input(gtk)||!mask(gtk,&native){return None;}
+        if snap.rect.2!=n||snap.rect.3!=n{gtk.resize(logical_size,logical_size);}
+        if snap.rect.0.abs_diff(x)>1||snap.rect.1.abs_diff(y)>1{gtk.move_((f64::from(x)/scale).round() as i32,(f64::from(y)/scale).round() as i32);}
+        snap=native_snapshot(&native)?;
+        if !snap.bounding.is_empty()||!snap.empty_input{return None;}
+        let acknowledged=size_ack(window,gtk,&snap,n,logical_size);
+        if !snap.at(x,y,n)||!acknowledged{return Some(false);}
+    }
+    if !snap.empty_input||gtk.is_active()||!allowed()||window.emit("freefall:ghost-phase",phase).is_err(){return None;}
+    if !snap.full(n){gtk.shape_combine_region(None);native.shape_combine_region(None,0,0);if !set_server_bounding(&native,false){return None;}}
+    if !allowed(){return None;}
+    gtk.set_opacity(1.0);
+    let verified=native_snapshot(&native)?;
+    if !verified.at(x,y,n)||!size_ack(window,gtk,&verified,n,logical_size)||!verified.full(n)||!verified.empty_input||gtk.is_active()||!allowed(){return None;}
+    Some(true)
+}
+
 #[cfg(test)]
 mod tests{
     use super::*;
@@ -88,4 +205,27 @@ mod tests{
         assert!(!own.is_visible());assert!(!other.is_visible());assert!(!own.is_active());
         own.close();other.close();
     }
+}
+
+#[cfg(test)]
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub(crate) struct FixtureSnapshot{pub mapped:bool,pub rect:(i16,i16,u16,u16),pub empty_input:bool,pub empty_bounding:bool,pub pointer:(i16,i16)}
+
+#[cfg(test)]
+pub(crate) fn fixture_snapshot(window:&tauri::WebviewWindow)->Option<FixtureSnapshot>{
+    use x11rb::protocol::xproto::MapState;
+    if window.label()!="ghost-cursor"{return None;}
+    let native=window.gtk_window().ok()?.window()?;
+    let xid=owned_xid(native.clone().downcast::<gdkx11::X11Window>().ok()?.xid() as u64)?;
+    native.display().sync();
+    let (connection,screen)=x11rb::connect(Some(native.display().name().as_str())).ok()?;
+    let root=connection.setup().roots.get(screen)?.root;
+    let geo=connection.get_geometry(xid).ok()?.reply().ok()?;
+    let loc=connection.translate_coordinates(xid,root,0,0).ok()?.reply().ok()?;
+    let attr=connection.get_window_attributes(xid).ok()?.reply().ok()?;
+    let shape=connection.shape_get_rectangles(xid,SK::INPUT).ok()?.reply().ok()?;
+    let bounding=connection.shape_get_rectangles(xid,SK::BOUNDING).ok()?.reply().ok()?;
+    let pointer=connection.query_pointer(root).ok()?.reply().ok()?;
+    if geo.root!=root||!loc.same_screen||!pointer.same_screen{return None;}
+    Some(FixtureSnapshot{mapped:attr.map_state==MapState::VIEWABLE,rect:(loc.dst_x,loc.dst_y,geo.width,geo.height),empty_input:shape.rectangles.is_empty(),empty_bounding:bounding.rectangles.is_empty(),pointer:(pointer.root_x,pointer.root_y)})
 }

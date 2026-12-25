@@ -5,16 +5,16 @@ assert fixture.parent==root and ready.parent==root and not fixture.exists() and 
 assert {l.split(':',1)[0].strip() for l in pathlib.Path('/proc/net/dev').read_text().splitlines()[2:] if ':' in l}=={'lo'}
 fixture.mkdir(mode=0o700);home=root/'filemanager-private-home';home.mkdir(mode=0o700)
 for d in ('config','data','cache','runtime','state'):(home/d).mkdir(mode=0o700)
-helptext=subprocess.check_output(['/usr/bin/thunar','--help'],text=True,stderr=subprocess.STDOUT,timeout=10)
+# A real GTK directory browser avoids Thunar's external service activation.
+# The same filesystem and private network/display confinement remains mandatory.
 conn=Gio.bus_get_sync(Gio.BusType.SESSION,None)
-for service in ('org.xfce.Thunar','org.xfce.FileManager'):
-    owns=conn.call_sync('org.freedesktop.DBus','/org/freedesktop/DBus','org.freedesktop.DBus','NameHasOwner',GLib.Variant('(s)',(service,)),None,Gio.DBusCallFlags.NONE,4000,None).unpack()[0]
-    assert owns is False,'Synthetic private D-Bus already has file-manager instance'
-launch=['/usr/bin/thunar']+(['--new-window'] if '--new-window' in helptext else [])+['/workspace']
-print('Confined actual Thunar starts normal supported '+('new-window' if '--new-window' in helptext else 'path-open')+' command on fresh private session bus',flush=True)
+source=pathlib.Path(__file__).with_name('verify-folder-widget.py').resolve()
+assert source.is_file()
+launch=['/usr/bin/python3','/fixture.py']
+print('Confined synthetic GTK directory browser startup',flush=True)
 a11y=conn.call_sync('org.a11y.Bus','/org/a11y/bus','org.a11y.Bus','GetAddress',None,None,Gio.DBusCallFlags.NONE,4000,None).unpack()[0]
 address=os.environ['DBUS_SESSION_BUS_ADDRESS'];xauth=pathlib.Path(os.environ['XAUTHORITY']).resolve();assert xauth.is_file()
-args=['/usr/bin/bwrap','--die-with-parent','--new-session','--ro-bind','/usr','/usr','--dev','/dev','--proc','/proc','--tmpfs','/tmp','--ro-bind','/tmp/.X11-unix','/tmp/.X11-unix','--dir','/etc','--dir','/home','--bind',str(home),'/home/qa','--bind',str(fixture),'/workspace','--ro-bind',str(xauth),'/xauth']
+args=['/usr/bin/bwrap','--die-with-parent','--new-session','--ro-bind','/usr','/usr','--dev','/dev','--proc','/proc','--tmpfs','/tmp','--ro-bind','/tmp/.X11-unix','/tmp/.X11-unix','--dir','/etc','--dir','/home','--bind',str(home),'/home/qa','--bind',str(fixture),'/workspace','--ro-bind',str(xauth),'/xauth','--ro-bind',str(source),'/fixture.py']
 for base,target in (('/bin','usr/bin'),('/sbin','usr/sbin'),('/lib','usr/lib'),('/lib64','usr/lib64')):
     if pathlib.Path('/'+target).exists():args+=['--symlink',target,base]
 for p in ('/etc/fonts','/etc/ld.so.cache','/etc/passwd','/etc/group','/etc/localtime','/etc/mime.types','/etc/xdg','/etc/gtk-3.0'):
@@ -39,17 +39,17 @@ def child_of(pid,ancestor):
 proc=subprocess.Popen(args,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,text=True,start_new_session=True)
 try:
     for _ in range(90):
-        if proc.poll() is not None:raise RuntimeError('Confined Thunar failed to start (no unsandboxed fallback)')
-        try:windows=subprocess.check_output(['xdotool','search','--onlyvisible','--class','Thunar'],text=True,stderr=subprocess.DEVNULL,timeout=3).split()
+        if proc.poll() is not None:raise RuntimeError('Confined GTK directory browser failed to start (no unsandboxed fallback)')
+        try:windows=subprocess.check_output(['xdotool','search','--onlyvisible','--class','FreefallFixtureFileManager'],text=True,stderr=subprocess.DEVNULL,timeout=3).split()
         except subprocess.CalledProcessError:windows=[]
         hits=[]
         for wid in windows:
             out=subprocess.check_output(['xprop','-id',wid,'_NET_WM_PID','WM_CLASS'],text=True,timeout=3)
             m=re.search(r'_NET_WM_PID\(CARDINAL\) = (\d+)',out)
-            if m and 'Thunar' in out and child_of(int(m[1]),proc.pid):hits.append((wid,int(m[1])))
+            if m and 'FreefallFixtureFileManager' in out and child_of(int(m[1]),proc.pid):hits.append((wid,int(m[1])))
         if len(hits)==1:break
         time.sleep(.2)
-    else:raise RuntimeError('Actual confined Thunar window unavailable or ambiguous')
+    else:raise RuntimeError('Actual confined GTK directory browser window unavailable or ambiguous')
     assert list(fixture.iterdir())==[]
     ready.write_text(json.dumps({'wid':hits[0][0],'pid':hits[0][1],'fixture':str(fixture),'initial_empty':True}));ready.chmod(0o600)
     while proc.poll() is None:time.sleep(.25)
@@ -59,4 +59,4 @@ finally:
     except subprocess.TimeoutExpired:proc.kill();proc.wait()
     if proc.stderr:
         diagnostic=proc.stderr.read(12000).lower();known=['operation not permitted','permission denied','namespace','no such file','not found','cannot open display','failed to connect','failed to create','dbus','at-spi','gtk','error']
-        if diagnostic:print('Confined Thunar static startup signatures='+repr([x for x in known if x in diagnostic]),flush=True)
+        if diagnostic:print('Confined GTK directory browser static startup signatures='+repr([x for x in known if x in diagnostic]),flush=True)

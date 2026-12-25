@@ -17,27 +17,47 @@ def geometry(wid):
     v=dict(re.findall(r'(X|Y|WIDTH|HEIGHT)=(-?\d+)',proc('xdotool','getwindowgeometry','--shell',wid)))
     return tuple(int(v[k]) for k in ('X','Y','WIDTH','HEIGHT'))
 
-def input_shape_empty(wid):
+def shape_rectangles(wid,kind):
     x=C.CDLL('libX11.so.6'); shape=C.CDLL('libXext.so.6')
     x.XOpenDisplay.argtypes=[C.c_char_p];x.XOpenDisplay.restype=C.c_void_p
     x.XCloseDisplay.argtypes=[C.c_void_p];x.XFree.argtypes=[C.c_void_p]
+    x.XSync.argtypes=[C.c_void_p,C.c_int]
+    x.XSetErrorHandler.argtypes=[C.c_void_p];x.XSetErrorHandler.restype=C.c_void_p
     shape.XShapeGetRectangles.argtypes=[C.c_void_p,C.c_ulong,C.c_int,C.POINTER(C.c_int),C.POINTER(C.c_int)];shape.XShapeGetRectangles.restype=C.c_void_p
     display=x.XOpenDisplay(None);assert display
-    count=C.c_int(-1);ordering=C.c_int(-1)
+    count=C.c_int(-1);ordering=C.c_int(-1);failed=False
+    def on_error(_display,_event):
+        nonlocal failed
+        failed=True
+        return 0
+    handler=C.CFUNCTYPE(C.c_int,C.c_void_p,C.c_void_p)(on_error)
+    previous=x.XSetErrorHandler(C.cast(handler,C.c_void_p))
     try:
-        rectangles=shape.XShapeGetRectangles(display,int(wid),2,C.byref(count),C.byref(ordering))
+        rectangles=shape.XShapeGetRectangles(display,int(wid),kind,C.byref(count),C.byref(ordering))
+        first=[]
         if rectangles:
             class XRectangle(C.Structure):
                 _fields_=[('x',C.c_short),('y',C.c_short),('width',C.c_ushort),('height',C.c_ushort)]
-            first=[]
             items=C.cast(rectangles,C.POINTER(XRectangle))
             for i in range(min(max(count.value,0),4)):
                 r=items[i];first.append((r.x,r.y,r.width,r.height))
-            print('Ghost diagnostic: native input region count='+str(count.value)+' first rects='+repr(first),flush=True)
             x.XFree(rectangles)
-        else:print('Ghost diagnostic: native input region count='+str(count.value),flush=True)
-        return count.value==0
-    finally:x.XCloseDisplay(display)
+        x.XSync(display,0)
+        return None if failed or count.value<0 else (count.value,first)
+    finally:
+        x.XSetErrorHandler(previous);x.XCloseDisplay(display)
+
+def input_shape_empty(wid):
+    result=shape_rectangles(wid,2)
+    print('Ghost diagnostic: native input region='+repr(result),flush=True)
+    return result is not None and result[0]==0
+
+def painted_windows():
+    result=[]
+    for wid in windows():
+        bounding=shape_rectangles(wid,0)
+        if bounding is not None and bounding[0]>0:result.append(wid)
+    return result
 
 def matching_pixels(raw):
     return sum(any(max(abs(a-b) for a,b in zip(raw[i:i+3],color))<=8 for color in PALETTE) for i in range(0,len(raw),3))
@@ -101,7 +121,7 @@ class GhostProof:
             self.mark('await-first-native-window-and-count1')
             end=time.monotonic()+45;seen_count=False;seen_window=False;last_geometry=None
             while time.monotonic()<end and not self.cancelled.is_set():
-                current=windows();count=read_state(self.state)['count']
+                current=painted_windows();count=read_state(self.state)['count']
                 if count==1 and not seen_count:
                     seen_count=True;print('Ghost diagnostic: independent real core count1 reached',flush=True)
                 if current and not seen_window:
@@ -130,7 +150,7 @@ class GhostProof:
                     # Wait for an independently captured target-only frame wholly inside verified visibility.
                     cend=time.monotonic()+.35
                     while time.monotonic()<cend:
-                        if windows()!=[wid]:raise AssertionError('Ghost disappeared before capture exclusion proof')
+                        if painted_windows()!=[wid]:raise AssertionError('Ghost disappeared before capture exclusion proof')
                         now=time.time_ns()//1_000_000
                         samples=[s for s in self.samples() if s['begin']>=self.visible and s['end']<=now]
                         if samples:
@@ -142,7 +162,7 @@ class GhostProof:
                     self.mark('explicit-physical-click-through')
                     # Explicit physical fixture click only: point lies within painted body and button.
                     click=(tip[0]+5,tip[1]+5);assert bx<=click[0]<bx+bw and by<=click[1]<by+bh
-                    assert windows()==[wid],'Ghost disappeared before click-through'
+                    assert painted_windows()==[wid],'Ghost disappeared before click-through'
                     subprocess.run(['xdotool','mousemove',str(click[0]),str(click[1]),'click','1'],check=True,timeout=2)
                     until=time.monotonic()+1.2
                     while time.monotonic()<until:
@@ -155,7 +175,7 @@ class GhostProof:
                     self.clicked.set();self.mark('await-second-native-window-and-text')
                     second_end=time.monotonic()+35
                     while time.monotonic()<second_end and not self.cancelled.is_set():
-                        current=windows()
+                        current=painted_windows()
                         if current and read_state(self.state)['text']=='SYNTHETIC OK':
                             assert len(current)==1
                             gx,gy,gw,gh=geometry(current[0]); ex,ey,ew,eh=self.entry

@@ -1,5 +1,5 @@
 import json,pathlib,subprocess,threading,time
-from verify_ghost_overlay import windows,geometry,pointer,proc,input_shape_empty,matching_pixels
+from verify_ghost_overlay import windows,painted_windows,geometry,pointer,proc,input_shape_empty,matching_pixels
 
 class RealGhostEvidence:
     def __init__(self,root,state,label,rect):
@@ -13,7 +13,7 @@ class RealGhostEvidence:
             end=time.monotonic()+300
             bx,by,bw,bh=self.rect;center=(bx+bw/2,by+bh/2)
             while not self.stop.is_set() and time.monotonic()<end:
-                current=windows();snapshot=json.loads(self.state.read_text());value=snapshot['state']['controls'].get(self.label) if 'state' in snapshot else snapshot.get('count') if self.label=='Add one' else None
+                current=painted_windows();snapshot=json.loads(self.state.read_text());value=snapshot['state']['controls'].get(self.label) if 'state' in snapshot else snapshot.get('count') if self.label=='Add one' else None
                 if current and value==1:
                     assert len(current)==1,'Multiple actual native ghosts'
                     wid=current[0];x,y,w,h=geometry(wid)

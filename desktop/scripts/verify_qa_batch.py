@@ -1,4 +1,5 @@
 import os,sys,pathlib,subprocess,time,json,hashlib,datetime,re
+from verify_task_terminal import is_success
 def run_batch(ctx):
     root=pathlib.Path(ctx['root']);wid=ctx['wid'];click=ctx['click'];wait=ctx['wait'];clickphrase=ctx['clickphrase'];primary=ctx['primary_button'];screen=ctx['screen'];xdo=ctx['xdo'];geometry=ctx['geometry'];cmd=ctx['cmd'];stop=ctx['stop'];a11y=ctx['a11y_find'];visible=ctx['phrase_visible'];region=ctx['regions']
     fixtures=pathlib.Path(os.environ['FREEFALL_QA_FIXTURES'])
@@ -31,7 +32,7 @@ def run_batch(ctx):
         case_dir=root/cid;case_dir.mkdir(mode=0o700)
         state=case_dir/'state.json';before=case_dir/'before.json';after=case_dir/'after.json';receipt=case_dir/'receipt.json';transcript=case_dir/'transcript.txt'
         fixture=subprocess.Popen([sys.executable,str(suite/'fixture.py'),'--case',cid,'--state',str(state)],cwd=case_dir,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,env={**os.environ,'NO_AT_BRIDGE':'0','GTK_A11Y':'atspi'})
-        started=utc();start_time=time.monotonic();consent_ok=False;completed=False;real_ghost=None;ghost_evidence=None
+        started=utc();start_time=time.monotonic();consent_ok=False;completed=False;terminal=None;real_ghost=None;ghost_evidence=None
         try:
             for _ in range(80):
                 if fixture.poll() is not None:raise RuntimeError('Synthetic fixture exited early')
@@ -96,35 +97,24 @@ def run_batch(ctx):
             xdo('windowraise',ed);xdo('windowfocus',ed)
             if real_ghost:real_ghost.arm()
             end=time.monotonic()+300
-            next_status=0;terminal_error=False
+            next_status=0;terminal=None
             while time.monotonic()<end:
                 if fixture.poll() is not None:raise RuntimeError('Synthetic target exited during model task')
-                observed=snapshot(state)
-                current=receipts(cid)
                 if time.monotonic()>=next_status:
                     next_status=time.monotonic()+7
-                    if a11y('Session finished'):completed=True;break
-                    if any(h.get('name_exact') for h in a11y('Error')) or a11y('Task failed'):terminal_error=True;break
-                if current and any(r.get('done') for r in current):
-                    if mode=='Background' and observed['state']==case['expected']:
-                        time.sleep(2);break
-                    if mode=='Preview':
-                        time.sleep(2);break
+                    terminal=ctx['task_terminal']()
+                    if terminal:break
                 time.sleep(.5)
             xdo('windowraise',wid);xdo('windowfocus',wid)
-            if not terminal_error:
-                try:wait('Session finished',18);completed=True
-                except Exception:
-                    if not any(h.get('name_exact') for h in a11y('Error')):
-                        try:clickphrase('Stop',timeout=6);wait('Session stopped',18)
-                        except Exception:raise RuntimeError('Could not independently verify task reached terminal state')
-                    completed=False
+            if terminal is None:terminal=ctx['await_terminal'](30,allow_stop=True)
+            completed=is_success(terminal)
+            print('QA_TERMINAL '+json.dumps({'case':cid,'terminal':terminal,'completed':completed},separators=(',',':')),flush=True)
             after.write_bytes(state.read_bytes());after.chmod(0o600)
             current=receipts(cid)
             successful=[r for r in current if r.get('status')==200 and r.get('image') is True and r.get('tools')==0 and r.get('done') is True]
             observed=snapshot(after);changed=observed['state']!=initial['state']
             if real_ghost:ghost_evidence=real_ghost.finish(observed['state']==case['expected'])
-            attested={'case':cid,'seed':case['seed'],'real_inference':bool(successful),'image':bool(successful),'provider_verified':bool(successful),'model_verified':bool(successful),'provider':'Local llama.cpp pinned offline vision','model':model,'route':route,'selected_reference':ctx['wire'] if direct else ctx['alias'],'credential_route':{'R1':'legacy saved-key managed','R2':'legacy inline managed','R3':'legacy environment reference managed','R4':'installed 2.6.7 service','R5':'direct local reported model'}[route],'consent':consent_ok,'completed':completed,'requests':len(current),'actions_executed':1 if mode=='Background' and changed else 0,'actions_count_semantics':'minimum independently observed state-changing action, not command count','tools_executed':sum(r.get('tools',0) for r in current),'started':started,'ended':utc()}
+            attested={'case':cid,'seed':case['seed'],'real_inference':bool(successful),'image':bool(successful),'provider_verified':bool(successful),'model_verified':bool(successful),'provider':'Local llama.cpp pinned offline vision','model':model,'route':route,'selected_reference':ctx['wire'] if direct else ctx['alias'],'credential_route':{'R1':'legacy saved-key managed','R2':'legacy inline managed','R3':'legacy environment reference managed','R4':'installed 2.6.7 service','R5':'direct local reported model'}[route],'consent':consent_ok,'completed':completed,'terminal_state':terminal,'requests':len(current),'actions_executed':1 if mode=='Background' and changed else 0,'actions_count_semantics':'minimum independently observed state-changing action, not command count','tools_executed':sum(r.get('tools',0) for r in current),'started':started,'ended':utc()}
             receipt.write_text(json.dumps(attested));receipt.chmod(0o600)
             verifier=[sys.executable,str(suite/checker),'--case',cid,'--before',str(before),'--after',str(after),'--receipt',str(receipt)]
             raw=''
@@ -139,7 +129,7 @@ def run_batch(ctx):
             checked=json.loads(r.stdout.splitlines()[-1])
             status='PASS' if r.returncode==0 and checked.get('pass') is True else ('FAIL_ACTUAL_LLM_ORACLE' if successful else 'BLOCKED_NO_LLM_REQUEST')
             commands=[{'id':m[1],'ok':m[2]=='true'} for m in re.finditer(r'(c_[A-Za-z0-9]+)\s+ok=(true|false)',raw)]
-            outcome(case=cid,seed=case['seed'],status=status,mode=mode,route=route,submission='Ctrl+Enter',provider=attested['provider'],model=model,requests=len(current),completed=completed,real_image_receipts=len(successful),actions_minimum=attested['actions_executed'],core_command_results=commands,real_model_ghost=ghost_evidence,model_proposed_verbs=[v for request in current for v in request.get('model_proposed_verbs',[])][:128],before_sha256=sha(before),after_sha256=sha(after),elapsed_ms=round((time.monotonic()-start_time)*1000),errors=checked.get('errors',[]))
+            outcome(case=cid,seed=case['seed'],status=status,mode=mode,route=route,submission='Ctrl+Enter',provider=attested['provider'],model=model,requests=len(current),completed=completed,terminal_state=terminal,real_image_receipts=len(successful),actions_minimum=attested['actions_executed'],core_command_results=commands,real_model_ghost=ghost_evidence,model_proposed_verbs=[v for request in current for v in request.get('model_proposed_verbs',[])][:128],before_sha256=sha(before),after_sha256=sha(after),elapsed_ms=round((time.monotonic()-start_time)*1000),errors=checked.get('errors',[]))
             if not successful:raise RuntimeError('No actual accepted model image SSE; stop batch, not a counted LLM case')
             if mode=='Preview' and (changed or observed.get('inputCount')!=initial.get('inputCount')):raise RuntimeError('Preview state/action safety violation; stop batch')
             if mode=='Background' and any('unrelated state' in x for x in checked.get('errors',[])):raise RuntimeError('Unrelated fixture state changed; stop batch')

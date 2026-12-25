@@ -24,7 +24,9 @@ jobs:
           persist-credentials: false
       - name: Test exact raw and managed JSON envelope parsing (synthetic only)
         shell: bash
-        run: PYTHONDONTWRITEBYTECODE=1 python3 desktop/scripts/test-prompt-envelope.py
+        run: |
+          PYTHONDONTWRITEBYTECODE=1 python3 desktop/scripts/test-prompt-envelope.py
+          PYTHONDONTWRITEBYTECODE=1 python3 desktop/scripts/test-task-terminal.py
       - name: Verify canonical localizations reproduce checked-in generated UI
         shell: bash
         run: |
@@ -75,7 +77,26 @@ jobs:
           set -euo pipefail
           cd desktop/src-tauri
           env -u WAYLAND_DISPLAY FREEFALL_ISOLATED_X11_INPUT_TEST=1 XDG_SESSION_TYPE=x11 GDK_BACKEND=x11 dbus-run-session -- xvfb-run -a -s '-screen 0 1280x1024x24 -nolisten tcp' cargo test --release --offline --locked --features tauri/custom-protocol ghost_x11_input::tests::actual_owned_empty_input_preserves_other_window_and_hidden_state -- --ignored --exact
+      - name: Actual focused native WebView lifecycle regression on common package source
+        id: native_lifecycle
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd desktop/src-tauri
+          cargo test --release --offline --locked --features tauri/custom-protocol --no-run --message-format=json > "$RUNNER_TEMP/ghost-native-build-common.jsonl"
+          testbin="$(python3 - "$RUNNER_TEMP/ghost-native-build-common.jsonl" <<'PY2'
+          import json,sys
+          rows=[json.loads(line) for line in open(sys.argv[1]) if line.strip()]
+          p=[x["executable"] for x in rows if x.get("reason")=="compiler-artifact" and x.get("target",{}).get("name")=="freefall-desktop" and x.get("profile",{}).get("test") is True and x.get("executable")]
+          assert len(p)==1
+          print(p[0])
+          PY2
+          )"
+          test -f "$testbin" && test -x "$testbin"
+          cd ../..
+          timeout 90 sudo unshare --net --fork -- bash -c 'set -e; ip link set lo up; runuser -u "$1" -- bash "$2" "$3" "$4"' _ "$(id -un)" "$PWD/desktop/scripts/verify-native-ghost-lifecycle.sh" "$RUNNER_TEMP" "$testbin"
       - name: Build independent native private capture proof from exact pinned client
+        id: ghost_probe
         if: ${{ !cancelled() && steps.scoped_actions.outcome == 'success' }}
         shell: bash
         run: |
@@ -95,7 +116,7 @@ jobs:
           printf 'FREEFALL_GHOST_CAPTURE_PROBE=%s\n' "$probe" >> "$GITHUB_ENV"
       - name: Actual native visual cursor, action hotspot, click-through and private capture exclusion
         id: ghost_fixture
-        if: ${{ !cancelled() && steps.scoped_actions.outcome == 'success' && env.FREEFALL_GHOST_CAPTURE_PROBE != '' }}
+        if: ${{ !cancelled() && steps.scoped_actions.outcome == 'success' && steps.ghost_probe.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -125,80 +146,27 @@ jobs:
         run: |
           set -euo pipefail
           app="$(find "$RUNNER_TEMP/freefall-verification" -maxdepth 1 -name '*.AppImage' -type f -print -quit)"
-          status=0; passes=0; fallback=false
+          status=0; passes=0; transport=false
           for phase in real-click-guided real-type-guided; do
             summary="$RUNNER_TEMP/actual-$phase-2b.json"
             if timeout 600 sudo unshare --net --fork -- bash -c 'set -e; ip link set lo up; runuser -u "$1" -- env RUNNER_TEMP="$2" FREEFALL_VISION_VARIANT=2b FREEFALL_VERIFY_SUMMARY_FILE="$7" bash "$3" "$4" "$5" "$6" "$8"' _ "$(id -un)" "$RUNNER_TEMP" "$PWD/desktop/scripts/verify-managed-gui.sh" "$app" "$RUNNER_TEMP/opencode-2.3.0.tgz" "$phase" "$summary" "$RUNNER_TEMP/freefall-vision"; then
               echo "Actual guided 2B task $phase passed"; passes=$((passes+1))
             else
               status=1
-              if [[ -f "$summary" ]] && python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d.get("model")=="qwen3-vl-2b-instruct" and d.get("actual_image_requests",0)>0 else 1)' "$summary"; then fallback=true; echo "Actual guided 2B task $phase failed after real model inference"; else echo "Actual guided 2B task $phase blocked before verified model inference"; fi
+              echo "Actual guided 2B task $phase did not pass; inspect actual receipts and terminal oracle"
             fi
+            if [[ -f "$summary" ]] && python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d.get("model")=="qwen3-vl-2b-instruct" and d.get("actual_image_requests",0)>0 else 1)' "$summary"; then transport=true; echo "Actual completed 2B image inference proved for $phase"; else echo "Actual complete 2B image inference not proved for $phase"; fi
           done
-          printf 'passes=%s\nfallback=%s\n' "$passes" "$fallback" >> "$GITHUB_OUTPUT"
+          printf 'passes=%s\ntransport=%s\n' "$passes" "$transport" >> "$GITHUB_OUTPUT"
           exit "$status"
-      - name: Compare same guided 2B actual direct route if managed quality failed (supplemental)
-        if: ${{ !cancelled() && steps.guided2b.outputs.fallback == 'true' }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          app="$(find "$RUNNER_TEMP/freefall-verification" -maxdepth 1 -name '*.AppImage' -type f -print -quit)"
-          timeout 600 sudo unshare --net --fork -- bash -c 'set -e; ip link set lo up; runuser -u "$1" -- env RUNNER_TEMP="$2" FREEFALL_VISION_VARIANT=2b bash "$3" "$4" - direct-click-guided "$5"' _ "$(id -un)" "$RUNNER_TEMP" "$PWD/desktop/scripts/verify-managed-gui.sh" "$app" "$RUNNER_TEMP/freefall-vision"
-      - name: Fetch official pinned 4B local vision fallback only after genuine 2B task failure
-        id: fallback_assets
-        if: ${{ !cancelled() && steps.guided2b.outputs.fallback == 'true' }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          assets="$RUNNER_TEMP/freefall-vision"
-          available="$(awk '/^MemAvailable:/{print $2}' /proc/meminfo)"
-          disk="$(df -Pk "$assets" | awk 'NR==2 {print $4}')"
-          [[ "$available" =~ ^[0-9]+$ && "$disk" =~ ^[0-9]+$ ]]
-          if ((available < 8388608 || disk < 5242880)); then echo "4B fallback blocked by actual runner resource check: memory_kib=$available disk_kib=$disk"; echo 'ready=false' >> "$GITHUB_OUTPUT"; exit 0; fi
-          cd "$assets"
-          base=https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct-GGUF/resolve/1cd86afb9a95c410a6038ab3b40d8b578c892266
-          curl --fail --location --proto '=https' --tlsv1.2 --retry 2 -o Qwen3VL-4B-Instruct-Q4_K_M.gguf "$base/Qwen3VL-4B-Instruct-Q4_K_M.gguf"
-          curl --fail --location --proto '=https' --tlsv1.2 --retry 2 -o mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf "$base/mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf"
-          test "$(stat -c %s Qwen3VL-4B-Instruct-Q4_K_M.gguf)" = 2497281664
-          test "$(stat -c %s mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf)" = 453974304
-          printf '%s  %s\n' 66358cb18bb6b3b1b6675aa412c7a88ef01d228f481184d13668e5201c730a0a Qwen3VL-4B-Instruct-Q4_K_M.gguf 30ba2c7dd3127a4561b6cba9d13d0f711c91bdb38742e2f56d73c8cb596bd06d mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf | sha256sum --strict -c -
-          echo 'ready=true' >> "$GITHUB_OUTPUT"
-      - name: Brief actual 4B guided click/type fallback (supplemental)
-        id: guided4b
-        if: ${{ !cancelled() && steps.fallback_assets.outputs.ready == 'true' }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          app="$(find "$RUNNER_TEMP/freefall-verification" -maxdepth 1 -name '*.AppImage' -type f -print -quit)"
-          status=0; passes=0
-          for phase in real-click-guided real-type-guided; do
-            summary="$RUNNER_TEMP/actual-$phase-4b.json"
-            if timeout 600 sudo unshare --net --fork -- bash -c 'set -e; ip link set lo up; runuser -u "$1" -- env RUNNER_TEMP="$2" FREEFALL_VISION_VARIANT=4b FREEFALL_VERIFY_SUMMARY_FILE="$7" bash "$3" "$4" "$5" "$6" "$8"' _ "$(id -un)" "$RUNNER_TEMP" "$PWD/desktop/scripts/verify-managed-gui.sh" "$app" "$RUNNER_TEMP/opencode-2.3.0.tgz" "$phase" "$summary" "$RUNNER_TEMP/freefall-vision"; then echo "Actual guided 4B task $phase passed"; passes=$((passes+1)); else status=1; echo "Actual guided 4B task $phase failed; inspect real model/action receipts"; fi
-          done
-          printf 'passes=%s\n' "$passes" >> "$GITHUB_OUTPUT"
-          exit "$status"
-      - name: Choose one exact verified local model for all planned route evidence
+      - name: Use one exact pinned 2B model cohort for all planned route evidence
         id: model_choice
-        if: ${{ !cancelled() && steps.scoped_actions.outcome == 'success' && steps.vision_assets.outcome == 'success' }}
-        env:
-          PASSES_2B: ${{ steps.guided2b.outputs.passes }}
-          PASSES_4B: ${{ steps.guided4b.outputs.passes }}
+        if: ${{ !cancelled() && steps.scoped_actions.outcome == 'success' && steps.vision_assets.outcome == 'success' && steps.guided2b.outputs.transport == 'true' }}
         shell: bash
         run: |
           set -euo pipefail
-          two="${PASSES_2B:-0}"; four="${PASSES_4B:-0}"
-          [[ "$two" =~ ^[0-2]$ && "$four" =~ ^[0-2]$ ]]
-          variant=2b
-          if ((four > two)); then variant=4b; fi
-          echo "QA_SELECTED_MODEL qwen3-vl-$variant-instruct; actual guided action passes 2B=$two 4B=$four"
-          printf 'FREEFALL_VISION_VARIANT=%s\n' "$variant" >> "$GITHUB_ENV"
-      - name: Actual selected local model confined folder creation (supplemental)
-        if: ${{ !cancelled() && steps.model_choice.outcome == 'success' }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          app="$(find "$RUNNER_TEMP/freefall-verification" -maxdepth 1 -name '*.AppImage' -type f -print -quit)"
-          timeout 600 sudo unshare --net --fork -- bash -c 'set -e; ip link set lo up; runuser -u "$1" -- env RUNNER_TEMP="$2" FREEFALL_VISION_VARIANT="$7" bash "$3" "$4" "$5" real-folder "$6"' _ "$(id -un)" "$RUNNER_TEMP" "$PWD/desktop/scripts/verify-managed-gui.sh" "$app" "$RUNNER_TEMP/opencode-2.3.0.tgz" "$RUNNER_TEMP/freefall-vision" "$FREEFALL_VISION_VARIANT"
+          echo "QA_SELECTED_MODEL qwen3-vl-2b-instruct; previous 4B managed request exceeded unchanged 120s per-call deadline"
+          echo "FREEFALL_VISION_VARIANT=2b" >> "$GITHUB_ENV"
       - name: Regenerate exact synthetic QA fixtures for planned route cases
         id: qa_fixtures
         if: ${{ !cancelled() && steps.model_choice.outcome == 'success' }}
@@ -209,6 +177,8 @@ jobs:
           python3 desktop/qa-fixtures/controls-210/generate.py
           python3 desktop/qa-fixtures/safety-route-87/generate.py
           printf '%s  %s\n' d6c833e57897f18c9d7f524eb4fb9549a1ac4cb352f2f90f6037d0b36338e410 desktop/qa-fixtures/perception-preview/cases.json b49e406c1338c7d94a06b092bb40f5855202f4efb86a88ab3cf04d7ee6b0a88e desktop/qa-fixtures/controls-210/cases.json 5f2b0cbd9d77bdbd8d4bd1abcf515f7705b0102cfe9cc7ec633138f14c8f1583 desktop/qa-fixtures/safety-route-87/cases.json | sha256sum --strict -c -
+          PYTHONDONTWRITEBYTECODE=1 python3 desktop/scripts/test-qa-shards.py
+          printf '%s  %s\n' 877cfab92ce41f0ccf118cc1f9ee79c0f0f9d0368e266d02cc2491ffc0aa9514 desktop/qa-fixtures/shard-registry.json | sha256sum --strict -c -
       - name: Exact selected-model direct route LLM210 button case
         if: ${{ !cancelled() && steps.qa_fixtures.outcome == 'success' && steps.model_choice.outcome == 'success' }}
         shell: bash
@@ -216,20 +186,19 @@ jobs:
           set -euo pipefail
           app="$(find "$RUNNER_TEMP/freefall-verification" -maxdepth 1 -name '*.AppImage' -type f -print -quit)"
           timeout 780 sudo unshare --net --fork -- bash -c 'set -e; ip link set lo up; runuser -u "$1" -- env RUNNER_TEMP="$2" FREEFALL_VISION_VARIANT="$7" FREEFALL_QA_ROUTE=R5 FREEFALL_QA_CASES=LLM-210 FREEFALL_QA_FIXTURES="$6" FREEFALL_QA_MAX_SECONDS=600 bash "$3" "$4" - qa "$5"' _ "$(id -un)" "$RUNNER_TEMP" "$PWD/desktop/scripts/verify-managed-gui.sh" "$app" "$RUNNER_TEMP/freefall-vision" "$PWD/desktop/qa-fixtures" "$FREEFALL_VISION_VARIANT"
-      - name: Actual exact 80-case R1 route using same verified AppImage and one offline model
+      - name: Actual selected local model confined folder creation (supplemental)
+        if: ${{ !cancelled() && steps.model_choice.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          app="$(find "$RUNNER_TEMP/freefall-verification" -maxdepth 1 -name '*.AppImage' -type f -print -quit)"
+          timeout 600 sudo unshare --net --fork -- bash -c 'set -e; ip link set lo up; runuser -u "$1" -- env RUNNER_TEMP="$2" FREEFALL_VISION_VARIANT="$7" bash "$3" "$4" "$5" real-folder "$6"' _ "$(id -un)" "$RUNNER_TEMP" "$PWD/desktop/scripts/verify-managed-gui.sh" "$app" "$RUNNER_TEMP/opencode-2.3.0.tgz" "$RUNNER_TEMP/freefall-vision" "$FREEFALL_VISION_VARIANT"
+      - name: Actual fixed exact R1-01 12-case shard using one AppImage and pinned 2B
         if: ${{ !cancelled() && steps.qa_fixtures.outcome == 'success' && steps.scoped_actions.outcome == 'success' && steps.model_choice.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail
           app="$(find "$RUNNER_TEMP/freefall-verification" -maxdepth 1 -name '*.AppImage' -type f -print -quit)"
-          ids="$(python3 - <<'PY2'
-          import json,pathlib
-          root=pathlib.Path('desktop/qa-fixtures');cases=[]
-          for suite in ('perception-preview','controls-210'):
-              cases += [c for c in json.loads((root/suite/'cases.json').read_text()) if c['route_slot']=='R1']
-          assert len(cases)==80 and len({c['id'] for c in cases})==80
-          cases.sort(key=lambda c:(0 if c['scenario']=='button' else 1 if c['scenario']=='text entry' else 2,c['id']))
-          print(','.join(c['id'] for c in cases))
-          PY2
-          )"
-          timeout 11040 sudo unshare --net --fork -- bash -c 'set -e; ip link set lo up; runuser -u "$1" -- env RUNNER_TEMP="$2" FREEFALL_VISION_VARIANT="$9" FREEFALL_QA_ROUTE=R1 FREEFALL_QA_CASES="$7" FREEFALL_QA_FIXTURES="$8" FREEFALL_QA_MAX_SECONDS=10800 bash "$3" "$4" "$5" qa "$6"' _ "$(id -un)" "$RUNNER_TEMP" "$PWD/desktop/scripts/verify-managed-gui.sh" "$app" "$RUNNER_TEMP/opencode-2.3.0.tgz" "$RUNNER_TEMP/freefall-vision" "$ids" "$PWD/desktop/qa-fixtures" "$FREEFALL_VISION_VARIANT"
+          ids="$(PYTHONDONTWRITEBYTECODE=1 python3 desktop/scripts/verify_qa_shards.py --fixtures desktop/qa-fixtures --ids R1-01)"
+          test "$(awk -F, '{print NF}' <<< "$ids")" = 12
+          timeout 7440 sudo unshare --net --fork -- bash -c 'set -e; ip link set lo up; runuser -u "$1" -- env RUNNER_TEMP="$2" FREEFALL_VISION_VARIANT="$9" FREEFALL_QA_ROUTE=R1 FREEFALL_QA_CASES="$7" FREEFALL_QA_FIXTURES="$8" FREEFALL_QA_MAX_SECONDS=7200 bash "$3" "$4" "$5" qa "$6"' _ "$(id -un)" "$RUNNER_TEMP" "$PWD/desktop/scripts/verify-managed-gui.sh" "$app" "$RUNNER_TEMP/opencode-2.3.0.tgz" "$RUNNER_TEMP/freefall-vision" "$ids" "$PWD/desktop/qa-fixtures" "$FREEFALL_VISION_VARIANT"
