@@ -32,33 +32,18 @@ jobs:
           assert os.environ["GITHUB_REPOSITORY"] == repo
           assert os.environ["GITHUB_REF"] == branch
           targets = {
-            "51742385203": [
-              "eb8b736f1444c6bd17c3b1631ed986f9121f2981",
-              "Freefall Desktop macOS native executor verification",
-              467626323
-            ],
-            "51743053950": [
-              "5228a5d1c6c61ba8811063141525ace35c5332b0",
+            "51745864977": [
+              "fb49212734e35a7530bb8625255e2b28e14d555d",
               "Freefall Desktop Apple silicon cross-build candidate",
               467739629
             ],
-            "51743053869": [
-              "5228a5d1c6c61ba8811063141525ace35c5332b0",
+            "51745865088": [
+              "fb49212734e35a7530bb8625255e2b28e14d555d",
               "Freefall Desktop macOS native executor verification",
               467626323
-            ],
-            "51745374007": [
-              "10d9a13a99e65b070dedc90035a230bba1734a50",
-              "Freefall Desktop macOS native executor verification",
-              467626323
-            ],
-            "51745374015": [
-              "10d9a13a99e65b070dedc90035a230bba1734a50",
-              "Freefall Desktop Apple silicon cross-build candidate",
-              467739629
             ]
           }
-          protected = {51745865088, 51745864977}
+          protected = {51748651261, 51748651220}
           assert not (set(map(int, targets)) & protected)
           headers = {
               "Authorization": "Bearer " + os.environ["GH_TOKEN"],
@@ -78,7 +63,7 @@ jobs:
               assert run["name"] == name and run["workflow_id"] == workflow_id and run["event"] == "push"
               return run
           
-          active = {"queued", "in_progress"}
+          active = {"queued"}
           for run_id in targets:
               run = get(run_id)
               print(f"Verified {run_id} {run['head_sha']} {run['status']}", flush=True)
