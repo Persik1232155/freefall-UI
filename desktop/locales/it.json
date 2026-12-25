@@ -694,5 +694,6 @@
   "· balanced": "· bilanciato",
   "· configured": "· configurato",
   "· detected": "· rilevato",
-  "· unavailable": "· non disponibile"
+  "· unavailable": "· non disponibile",
+  "Private app control requires the Linux accessibility service (at-spi2-core). Check that it is installed and available in your desktop session before retrying.": "Per controllare un’applicazione in modo isolato è necessario il servizio di accessibilità di Linux (at-spi2-core). Prima di riprovare, verifica che sia installato e disponibile nella sessione desktop."
 }

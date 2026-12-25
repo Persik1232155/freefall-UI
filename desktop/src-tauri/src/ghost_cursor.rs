@@ -36,7 +36,12 @@ fn equal(a:&str,b:&str)->bool{a.len()==b.len()&&a.bytes().zip(b.bytes()).fold(0u
 fn decode(raw:&[u8],token:&str,last:u64)->Option<Event>{if raw.len()>MAX_DATAGRAM||token.len()!=64{return None;}let p:Packet=serde_json::from_slice(raw).ok()?;if p.body.len()>768||!equal(&p.proof,&proof(token,&p.body)){return None;}let b:Body=serde_json::from_str(&p.body).ok()?;if b.sequence<=last||b.command>999_999_999_999{return None;}let geometry=match b.phase{Phase::Clear=>{if b.display.is_some()||b.point.is_some()||b.bounds.is_some()||b.scope.is_some()||b.animate.is_some(){return None;}None},_=>{let (display,point,bounds,scope,animate)=(b.display?,b.point?,b.bounds?,b.scope?,b.animate?);if b.command==0||display==0||!rect(bounds)||!rect(scope)||!contained(scope,bounds)||!inside(point,scope){return None;}Some(Geometry{display,point,bounds,scope,animate})}};Some(Event{sequence:b.sequence,command:b.command,phase:b.phase,geometry})}
 fn platform_supported()->bool{if cfg!(target_os="windows"){true}else if cfg!(target_os="linux"){!std::env::var_os("WAYLAND_DISPLAY").is_some_and(|x|!x.is_empty())&&!std::env::var("XDG_SESSION_TYPE").is_ok_and(|s|s.eq_ignore_ascii_case("wayland"))&&std::env::var_os("DISPLAY").is_some_and(|x|!x.is_empty())}else{false}}
 
-pub(crate) fn initialize(app:&tauri::App){if !platform_supported(){return;}let Ok(w)=WebviewWindowBuilder::new(app,LABEL,WebviewUrl::App("ghost-cursor.html".into())).title("Freefall virtual cursor").inner_size(SIDE,SIDE).visible(false).decorations(false).transparent(true).shadow(false).resizable(false).always_on_top(true).skip_taskbar(true).focused(false).focusable(false).build() else{return};if w.set_ignore_cursor_events(true).is_err()||w.set_focusable(false).is_err(){let _=w.hide();return;}READY.store(true,Ordering::Release);app.listen("freefall:ghost-motion",|event|{if let Ok(v)=serde_json::from_str::<bool>(event.payload()){MOTION.store(v,Ordering::Release);}});}
+#[cfg(target_os="linux")]
+fn ignore_input(w:&tauri::WebviewWindow)->bool{crate::ghost_x11_input::ensure(w)}
+#[cfg(not(target_os="linux"))]
+fn ignore_input(w:&tauri::WebviewWindow)->bool{w.set_ignore_cursor_events(true).is_ok()}
+
+pub(crate) fn initialize(app:&tauri::App){if !platform_supported(){return;}let Ok(w)=WebviewWindowBuilder::new(app,LABEL,WebviewUrl::App("ghost-cursor.html".into())).title("Freefall virtual cursor").inner_size(SIDE,SIDE).visible(false).decorations(false).transparent(true).shadow(false).resizable(false).always_on_top(true).skip_taskbar(true).focused(false).focusable(false).build() else{return};if !ignore_input(&w)||w.set_focusable(false).is_err(){let _=w.hide();return;}READY.store(true,Ordering::Release);app.listen("freefall:ghost-motion",|event|{if let Ok(v)=serde_json::from_str::<bool>(event.payload()){MOTION.store(v,Ordering::Release);}});}
 
 pub(crate) struct GhostRun{app:AppHandle,id:u64,alive:Arc<AtomicBool>}
 impl GhostRun{
@@ -52,7 +57,7 @@ fn render(app:&AppHandle,state:&crate::runner::RunnerState,id:u64,phase:Phase,ge
  let Ok(monitors)=w.available_monitors()else{fail();return};let mut matches=monitors.into_iter().filter(|m|{let p=m.position();let s=m.size();geometry.bounds==[p.x as f64,p.y as f64,s.width as f64,s.height as f64]});let Some(m)=matches.next()else{fail();return};if matches.next().is_some(){fail();return;}
  let scale=m.scale_factor();if !scale.is_finite()||!(0.5..=4.0).contains(&scale){fail();return;}
  let x=(position[0]-HOTSPOT*scale).round() as i32;let y=(position[1]-HOTSPOT*scale).round() as i32;let n=(SIDE*scale).round() as u32;
- if w.set_ignore_cursor_events(true).is_err()||w.set_focusable(false).is_err(){fail();return;}
+ if !ignore_input(&w)||w.set_focusable(false).is_err(){fail();return;}
  if w.inner_size().ok().is_none_or(|s|s.width!=n||s.height!=n)&&w.set_size(Size::Physical(PhysicalSize::new(n,n))).is_err(){fail();return;}
  if w.outer_position().ok().is_none_or(|p|p.x!=x||p.y!=y)&&w.set_position(Position::Physical(PhysicalPosition::new(x,y))).is_err(){fail();return;}
  let Ok(p)=w.outer_position()else{fail();return};let Ok(size)=w.inner_size()else{fail();return};if (i64::from(p.x)-i64::from(x)).abs()>1||(i64::from(p.y)-i64::from(y)).abs()>1||size.width.abs_diff(n)>1||size.height.abs_diff(n)>1||w.is_focused().unwrap_or(true){fail();return;}

@@ -9,13 +9,13 @@ assert all(l.split()[0]=='lo' for l in pathlib.Path('/proc/net/route').read_text
 proof=root/'proof'; proof.mkdir(exist_ok=True)
 cli=home/'.local/bin/opencode'
 phase=sys.argv[1]
-qa=phase=='qa';route=os.environ.get('FREEFALL_QA_ROUTE','R1') if qa else 'R1'
+qa=phase=='qa';direct_smoke=phase=='direct-click-guided';route=os.environ.get('FREEFALL_QA_ROUTE','R1') if qa else ('R5' if direct_smoke else 'R1')
 assert route in ('R1','R2','R3','R4','R5')
 direct=route=='R5';legacy=route in ('R1','R2','R3')
 expected_cli='2.3.0' if legacy else '2.6.7'
 if not direct:assert subprocess.check_output([str(cli),'--version'],text=True).strip() in (expected_cli,'opencode v'+expected_cli,'v'+expected_cli)
 else:assert not cli.exists(),'Direct route must not use a synthetic installed OpenCode CLI'
-real=phase in ('real','real-click','real-folder','qa')
+real=phase in ('real','real-click','real-click-guided','real-type-guided','direct-click-guided','real-folder','qa')
 folder=phase=='real-folder'
 folder_path=root/'folder-fixture';folder_ready=root/'folder-ready.json'
 mock_action=phase=='mock-action'
@@ -25,7 +25,7 @@ ghost=None
 if ghost_mode:
     from verify_ghost_overlay import GhostProof
 private=real or mock_action
-controls=phase in ('mock-action','real-click')
+controls=phase in ('mock-action','real-click','real-click-guided','direct-click-guided')
 control_state=root/'control-state.json'
 alias='migration-fixture/claude-fable-5-1@default'
 wire=os.environ['FREEFALL_VISION_MODEL'] if real else 'synthetic-migrated-vision'
@@ -120,7 +120,9 @@ class Gateway(http.server.BaseHTTPRequestHandler):
             for delta,reason in [({'role':'assistant','content':out},None),({},'stop')]:
                 self.wfile.write(('data: '+json.dumps({'id':'synthetic','object':'chat.completion.chunk','created':0,'model':wire,'choices':[{'index':0,'delta':delta,'finish_reason':reason}]})+'\n\n').encode());self.wfile.flush()
             self.wfile.write(b'data: [DONE]\n\n');self.wfile.flush()
-        except Exception:self.send_error(400,'Synthetic fixture rejected')
+        except Exception:
+            if ghost_mode and ghost is not None:ghost.report_failure()
+            self.send_error(400,'Synthetic fixture rejected')
 gateway=None
 if not real:
     gateway=http.server.ThreadingHTTPServer(('127.0.0.1',18085),Gateway)
@@ -202,6 +204,17 @@ def safe_diagnostic():
     if data:
         signatures=['failed to initialize gl','failed to create web process','web process crashed','webprocess','webkit','bwrap','operation not permitted','permission denied','failed to open display','cannot open display','gdk','gtk','dbus','libayatana','missing system packages','needs these system packages','segmentation fault','fatal','panic','no such file or directory','not found','renderer','socket','egl','gpu','no gl implementation','sandbox','failed to establish dbus','failed to connect','unable to get session bus','appimage','web process','failed to launch']
         print('Synthetic app stderr signatures='+repr([x for x in signatures if x in data]),flush=True)
+        locations=[];categories=[];frames=[]
+        for f in logs[:5]:
+            if not f.is_file():continue
+            raw=f.read_bytes()[-100000:].decode('utf-8','replace')
+            for m in re.finditer(r"(?im)^thread [^\n]{1,80} panicked at (?:[^\n]*[/\\])?([A-Za-z0-9_]+\.rs):(\d+):(\d+):?",raw):locations.append({'file':m[1],'line':int(m[2]),'column':int(m[3])})
+            for category in ('called `Option::unwrap()`','called `Result::unwrap()`','already borrowed','not on the main thread','assertion failed','GTK','X11','GDK','deadlock'):
+                if 'panicked at' in raw and category.lower() in raw.lower():categories.append(category)
+            if 'panicked at' in raw:
+                for name in re.findall(r'(?m)^\s*\d+:\s+(?:0x[0-9a-f]+\s+-\s+)?((?:freefall_desktop|tauri|tao|gtk|gdk|glib|std|core)::[A-Za-z0-9_:$<>.-]{1,180})',raw):
+                    if len(frames)<8:frames.append(name)
+        print('Synthetic app panic metadata: sites='+repr(locations[:5])+' categories='+repr(sorted(set(categories)))+' stack_top='+repr(frames),flush=True)
 def wait_home(timeout=80):
     end=time.monotonic()+timeout
     while time.monotonic()<end:
@@ -224,6 +237,11 @@ regions={
     'app-managed private compatible OpenCode runtime':[(390,140,465,470)],
     'installed OpenCode runtime':[(390,140,465,470)],
     'qwen3-vl-2b-instruct':[(390,240,465,200),(390,165,465,400),(800,90,430,700)],
+    'qwen3-vl-4b-instruct':[(390,240,465,200),(390,165,465,400),(800,90,430,700)],
+    'Provider: migration-fixture':[(390,210,465,220),(390,140,465,470)],
+    'OpenCode model: claude-fable-5-1@default':[(390,210,465,220),(390,140,465,470)],
+    'Resolved model: '+wire:[(390,210,465,240),(390,140,465,470)],
+    'Declared recipient: '+endpoint:[(390,210,465,260),(390,140,465,470)],
     'Start task':[(380,180,480,445),(670,540,185,65)],
     'OpenCode service remote consent':[(380,110,480,580),(395,170,445,75)],
     'Runtime: OpenCode 2.6.7':[(400,280,430,155)],
@@ -266,7 +284,7 @@ while queue and len(seen)<180 and time.monotonic()<deadline:
     try:
         name=norm(prop(ref,'Name'))
         role=None
-        if needle.startswith('tasktimeout') and needle not in name:
+        if needle.startswith(('tasktimeout','provider','opencodemodel','resolvedmodel','declaredrecipient','appmanagedprivatecompatible','installedopencoderuntime')) and needle not in name:
             role=call(ref,'org.a11y.atspi.Accessible','GetRoleName')[0]
             if role in ('paragraph','text','static','section','label'):
                 try:name+=' '+norm(call(ref,'org.a11y.atspi.Text','GetText',GLib.Variant('(ii)',(0,-1)))[0])
@@ -434,11 +452,11 @@ def exact_synthetic_error():
         for line in raw.splitlines()[-35:]:
             if any(k.lower() in line.lower() for k in known):print('Synthetic core error: '+line[:500],flush=True)
     except Exception:print('Synthetic exact task error output unavailable',flush=True)
-app=None;editor=None;wid=None
+app=None;editor=None;wid=None;real_ghost_probe=None
 try:
     if private:private_accessibility_ready()
     with (proof/'app.log').open('wb') as log:
-        app=subprocess.Popen([os.environ['FREEFALL_VERIFY_APP']],cwd=root,stdout=log,stderr=subprocess.STDOUT)
+        app=subprocess.Popen([os.environ['FREEFALL_VERIFY_APP']],cwd=root,stdout=log,stderr=subprocess.STDOUT,env={**os.environ,'RUST_BACKTRACE':'1'})
     end=time.monotonic()+65
     while time.monotonic()<end:
         try:
@@ -463,7 +481,11 @@ try:
         def fill(label,value):
             clickphrase(label);xdo('key','--clearmodifiers','ctrl+a');xdo('type','--clearmodifiers',value)
         fill('Model ID',wire);fill('API endpoint',endpoint);fill('Paste your API key',key)
-        clickphrase('Save & select');wait('Selected');assert not any(h.get('name_exact') for h in a11y_find('Not selected')),'Direct provider settings did not save';clickphrase('Assistant');wait_home()
+        for _ in range(5):
+            try:clickphrase('Save & select',timeout=5);break
+            except RuntimeError:xdo('mousemove',1030,685,'click','--repeat','4','5');time.sleep(.4)
+        else:raise RuntimeError('Actual direct provider Save & select unavailable after bounded pane scrolling')
+        wait('Selected');assert not any(h.get('name_exact') for h in a11y_find('Not selected')),'Direct provider settings did not save';clickphrase('Assistant');wait_home()
         print('Actual AppImage direct model selected from authenticated local provider report; no OpenCode route',flush=True)
     else:
         click(93,396)
@@ -483,7 +505,7 @@ try:
         print('Actual AppImage exact OpenCode reported alias selected; route='+route+'; installed='+expected_cli,flush=True)
     if qa:
         from verify_qa_batch import run_batch
-        run_batch({'root':root,'wid':wid,'click':click,'wait':wait,'clickphrase':clickphrase,'primary_button':primary_button,'screen':screen,'xdo':xdo,'geometry':geometry,'cmd':cmd,'stop':stop,'a11y_find':a11y_find,'phrase_visible':phrase_visible,'regions':regions,'wait_home':wait_home,'verify_modal_timeout':verify_modal_timeout,'access_connection':access_connection,'inspect_target':inspect_target,'alias':alias,'wire':wire,'route':route,'direct':direct,'legacy':legacy})
+        run_batch({'root':root,'wid':wid,'click':click,'wait':wait,'clickphrase':clickphrase,'primary_button':primary_button,'screen':screen,'xdo':xdo,'geometry':geometry,'cmd':cmd,'stop':stop,'a11y_find':a11y_find,'phrase_visible':phrase_visible,'regions':regions,'wait_home':wait_home,'verify_modal_timeout':verify_modal_timeout,'access_connection':access_connection,'inspect_target':inspect_target,'alias':alias,'wire':wire,'route':route,'direct':direct,'legacy':legacy,'recipient':endpoint,'app_pid':app.pid})
         raise SystemExit(0)
     if private:
         editor_file=root/'editor-value.txt';editor_file.write_text('')
@@ -519,10 +541,17 @@ try:
             boxes={name:[x['rect'] for x in hits if x['name']==name and x['role'] in roles and x['showing'] and x['enabled']] for name,roles in (('Add one',{'push button','button'}),('QA entry',{'text','entry','editbar'}))}
             assert all(len(v)==1 for v in boxes.values())
             ghost=GhostProof(root,editor.pid,ed,control_state,boxes['Add one'][0],boxes['QA entry'][0])
+        if real and controls:
+            boxes=[x['rect'] for x in hits if x['name']=='Add one' and x['role'] in ('push button','button') and x['showing'] and x['enabled']]
+            if len(boxes)==1:
+                from verify_real_ghost import RealGhostEvidence
+                real_ghost_probe=RealGhostEvidence(proof,control_state,'Add one',boxes[0])
         regions[target]=[(390,270,440,120),(800,90,430,700)]
         print('Actual private target fixture PID/class/geometry independently verified',flush=True)
         xdo('windowraise',wid)
-        click(1150,64);wait('Interaction mode');clickphrase('Background');wait('App or process name')
+        click(1150,64);wait('Interaction mode')
+        if direct:wait(wire)
+        clickphrase('Background');wait('App or process name')
         clickphrase('App or process name')
         xdo('key','--clearmodifiers','ctrl+a');xdo('type','--clearmodifiers',target)
         clickphrase('60 seconds');xdo('key','Home','Down','Down','Down','Return');wait('300 seconds')
@@ -533,12 +562,12 @@ try:
             xdo('type','--clearmodifiers','Create one new folder named QA-FOLDER in the currently open empty file manager folder. Do not open a terminal, execute commands, navigate elsewhere, or change anything else. Stop after the folder exists.')
             assert list(folder_path.iterdir())==[];print('Independent actual confined file-manager initial directory empty',flush=True)
         elif controls:
-            task='Click Add one exactly once. Then type SYNTHETIC OK in QA entry. Leave all other controls unchanged. Then stop.' if mock_action else 'Click the Add one button exactly once. Then stop.'
+            task='Click Add one exactly once. Then type SYNTHETIC OK in QA entry. Leave all other controls unchanged. Then stop.' if mock_action else ('Using the numbered accessibility table, perform the Add one button using press #N, where N is its actual current element id. Press it exactly once, then stop. Do not use coordinate clicks.' if phase in ('real-click-guided','direct-click-guided') else 'Click the Add one button exactly once. Then stop.')
             xdo('type','--clearmodifiers',task)
             before=json.loads(control_state.read_text());assert before=={'count':0,'text':'','reference':'UNCHANGED','flag':False,'entry_changes':0}
             print('Independent synthetic controls initial state verified',flush=True)
         else:
-            xdo('type','--clearmodifiers','Type exactly FREEFALL TEST OK into the open editor. Do not send it anywhere. Then stop.')
+            xdo('type','--clearmodifiers','Use the current numbered accessibility element for QA editor. Type exactly FREEFALL TEST OK with the direct type #N command, replacing N with that actual field id. Do not focus first, use raw keyboard typing, or click coordinates. Then stop.' if phase=='real-type-guided' else 'Type exactly FREEFALL TEST OK into the open editor. Do not send it anywhere. Then stop.')
             assert editor_file.read_text()=='','Synthetic editor must be empty before actual task'
     else:
         click(670,373);xdo('type','--clearmodifiers','Describe the synthetic test screen without clicking or typing.')
@@ -549,6 +578,7 @@ try:
     screen('start-consent')
     if private:
         wait(target)
+        if direct:wait('OpenAI compatible');wait(endpoint)
         try:verify_modal_timeout()
         except RuntimeError:
             # Never approve an unverified timeout. Cancel and change the visible
@@ -557,11 +587,13 @@ try:
             clickphrase('60 seconds');xdo('key','End','Up','Return');wait('300 seconds')
             click(1150,64);click(1036,414);wait('Start task');wait(target);verify_modal_timeout()
     primary_button('Start task',(620,380,235,320),(390,160,450,180))
-    wait('OpenCode service remote consent');wait('Runtime: OpenCode 2.6.7');screen('remote-consent');primary_button('OpenCode service remote consent',(620,530,235,180),(390,145,450,115))
+    if not direct:
+        wait('OpenCode service remote consent');wait('Runtime: OpenCode 2.6.7');screen('remote-consent');primary_button('OpenCode service remote consent',(620,530,235,180),(390,145,450,115))
     wait('Screen sharing consent',80);screen('core-consent');consent_at=time.monotonic();primary_button('Screen sharing consent',(620,380,235,300),(390,205,450,190))
     if private:
         xdo('windowraise',ed);xdo('windowfocus',ed)
         if ghost_mode:ghost.arm()
+        if real_ghost_probe:real_ghost_probe.arm()
         def actual_oracle():
             if folder:
                 paths=list(folder_path.iterdir());return len(paths)==1 and paths[0].name=='QA-FOLDER' and paths[0].is_dir() and not paths[0].is_symlink() and list(paths[0].iterdir())==[]
@@ -573,7 +605,7 @@ try:
             if actual_oracle():break
             if time.monotonic()>=next_ui:
                 next_ui=time.monotonic()+8
-                if a11y_find('Task failed') or a11y_find('Session finished'):break
+                if a11y_find('Task failed') or a11y_find('Session finished') or any(h.get('name_exact') for h in a11y_find('Error')):break
                 if mock_action and len(calls)>=6 and all(x['action']=='wait' for x in calls):break
             time.sleep(.5)
         xdo('windowraise',wid);xdo('windowfocus',wid)
@@ -583,11 +615,13 @@ try:
             final=json.loads(control_state.read_text())
             print('Independent synthetic controls outcome: count='+str(final['count'])+'; exact_text='+str(final['text']=='SYNTHETIC OK')+'; text_empty='+str(final['text']=='')+'; entry_changes='+str(final['entry_changes'])+'; unrelated_unchanged='+str(final['reference']=='UNCHANGED' and not final['flag']),flush=True)
         else:print('Independent editor outcome: exact='+str(editor_file.read_text()=='FREEFALL TEST OK')+'; empty='+str(editor_file.read_text()=='')+'; length='+str(len(editor_file.read_text())),flush=True)
+        if not actual_oracle() and real_ghost_probe:print('Actual supplemental model ghost evidence: '+json.dumps(real_ghost_probe.finish(False),separators=(',',':')),flush=True)
         assert actual_oracle(),'Actual independent synthetic control oracle failed'
         screen('actual-control-result');action_at=time.monotonic()
         wait('Session finished',45)
         assert actual_oracle(),'Independent fixture changed before session completion'
         if ghost_mode:ghost.finish()
+        if real_ghost_probe:print('Actual supplemental model ghost evidence: '+json.dumps(real_ghost_probe.finish(True),separators=(',',':')),flush=True)
         exact_synthetic_error()
         if mock_action:
             assert [x['action'] for x in calls if x['action']!='wait']==['press','type','done'] and all(x['image'] and x['tools']==0 for x in calls)
@@ -598,10 +632,12 @@ try:
         assert len(calls)==1 and calls[0]['image'] and calls[0]['tools']==0
         print('PASS: actual managed 2.3 -> 2.6.7 AppImage Preview complete: one accepted screenshot request, zero tools',flush=True)
 except Exception:
+    if ghost_mode and ghost is not None:ghost.report_failure()
     safe_diagnostic()
     if private:exact_synthetic_error()
     raise
 finally:
     if ghost is not None:ghost.close()
+    if real_ghost_probe and not real_ghost_probe.stop.is_set():real_ghost_probe.finish(False)
     stop(editor);stop(app)
     if gateway:gateway.shutdown();gateway.server_close()

@@ -5,6 +5,8 @@ mod bridge_consent;
 mod opencode_bridge;
 mod desktop_shell;
 mod ghost_cursor;
+#[cfg(target_os="linux")]
+mod ghost_x11_input;
 #[cfg(target_os = "linux")]
 mod hyprland_shortcut;
 mod local_export;

@@ -13,8 +13,8 @@ class RealGhostEvidence:
             end=time.monotonic()+300
             bx,by,bw,bh=self.rect;center=(bx+bw/2,by+bh/2)
             while not self.stop.is_set() and time.monotonic()<end:
-                current=windows();state=json.loads(self.state.read_text())['state']['controls']
-                if current and state.get(self.label)==1:
+                current=windows();snapshot=json.loads(self.state.read_text());value=snapshot['state']['controls'].get(self.label) if 'state' in snapshot else snapshot.get('count') if self.label=='Add one' else None
+                if current and value==1:
                     assert len(current)==1,'Multiple actual native ghosts'
                     wid=current[0];x,y,w,h=geometry(wid)
                     if (w,h)!=(48,48):raise AssertionError('Unexpected ghost native geometry')

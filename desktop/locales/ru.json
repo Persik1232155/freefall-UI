@@ -694,5 +694,6 @@
   "· balanced": "· оптимально",
   "· configured": "· настроено",
   "· detected": "· обнаружено",
-  "· unavailable": "· недоступно"
+  "· unavailable": "· недоступно",
+  "Private app control requires the Linux accessibility service (at-spi2-core). Check that it is installed and available in your desktop session before retrying.": "Для управления отдельным приложением нужна служба специальных возможностей Linux (at-spi2-core). Перед повторной попыткой убедитесь, что она установлена и доступна в текущем сеансе рабочего стола."
 }

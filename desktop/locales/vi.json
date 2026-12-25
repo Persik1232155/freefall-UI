@@ -694,5 +694,6 @@
   "· balanced": "· cân bằng",
   "· configured": "· đã cấu hình",
   "· detected": "· đã phát hiện",
-  "· unavailable": "· không có sẵn"
+  "· unavailable": "· không có sẵn",
+  "Private app control requires the Linux accessibility service (at-spi2-core). Check that it is installed and available in your desktop session before retrying.": "Để điều khiển riêng một ứng dụng, cần có dịch vụ trợ năng của Linux (at-spi2-core). Hãy kiểm tra xem dịch vụ đã được cài đặt và có sẵn trong phiên làm việc trên máy tính của bạn trước khi thử lại."
 }

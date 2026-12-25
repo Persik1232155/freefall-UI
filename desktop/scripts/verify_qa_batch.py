@@ -5,7 +5,7 @@ def run_batch(ctx):
     ids=os.environ.get('FREEFALL_QA_CASES','').split(',')
     if not ids or len(ids)>80 or len(set(ids))!=len(ids) or any(not re.fullmatch(r'LLM-\d{3}',i) for i in ids):raise RuntimeError('A bounded explicit batch of up to 80 exact case IDs is required')
     model=os.environ['FREEFALL_VISION_MODEL'];route=os.environ.get('FREEFALL_QA_ROUTE','R1')
-    assert model=='qwen3-vl-2b-instruct' and route==ctx['route'] and route in ('R1','R2','R3','R4','R5'),'Exact verified route context required'
+    assert model in ('qwen3-vl-2b-instruct','qwen3-vl-4b-instruct') and route==ctx['route'] and route in ('R1','R2','R3','R4','R5'),'Exact verified route context required'
     direct=ctx['direct'];legacy=ctx['legacy'];global_end=time.monotonic()+min(10800,max(300,int(os.environ.get('FREEFALL_QA_MAX_SECONDS','10800'))))
     case_marker=root/'qa-case-id.txt';receipts_path=root/'actual-model-receipts.jsonl';results_path=root/'qa-results.jsonl'
     def utc():return datetime.datetime.now(datetime.timezone.utc).isoformat()
@@ -84,10 +84,13 @@ def run_batch(ctx):
             xdo('type','--clearmodifiers','--delay','1',case['task'])
             assert snapshot(state)['state']==case['initial'],'Harness unexpectedly changed target before task'
             case_marker.write_text(cid);case_marker.chmod(0o600)
-            xdo('key','--clearmodifiers','ctrl+Return');wait('Start task');wait(target);ctx['verify_modal_timeout']();wait(ctx['wire'] if direct else ctx['alias'])
+            xdo('key','--clearmodifiers','ctrl+Return');wait('Start task');wait(target);ctx['verify_modal_timeout']()
+            if direct:wait('OpenAI compatible');wait(ctx['recipient'])
+            else:wait(ctx['alias'])
             primary('Start task',(620,380,235,320),(390,160,450,180))
             if not direct:
-                wait('OpenCode service remote consent');wait('Runtime: OpenCode 2.6.7');wait('app-managed private compatible OpenCode runtime' if legacy else 'installed OpenCode runtime');wait(ctx['alias']);wait(ctx['wire'])
+                wait('OpenCode service remote consent');wait('Runtime: OpenCode 2.6.7');wait('app-managed private compatible OpenCode runtime' if legacy else 'installed OpenCode runtime')
+                provider,model_alias=ctx['alias'].split('/',1);wait('Provider: '+provider);wait('OpenCode model: '+model_alias);wait('Resolved model: '+ctx['wire']);wait('Declared recipient: '+ctx['recipient'])
                 primary('OpenCode service remote consent',(620,530,235,180),(390,145,450,115))
             wait('Screen sharing consent',80);primary('Screen sharing consent',(620,380,235,300),(390,205,450,190));consent_ok=True
             xdo('windowraise',ed);xdo('windowfocus',ed)
