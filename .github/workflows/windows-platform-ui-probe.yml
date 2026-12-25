@@ -37,3 +37,13 @@ jobs:
           $editor=(Resolve-Path 'desktop/windows-service-probe/editor/bin/Release/net8.0-windows/FreefallCoreFixtureEditor.exe').Path
           node desktop/windows-service-probe/editor-proof.mjs $editor
           if($LASTEXITCODE){exit $LASTEXITCODE}
+      - name: Actual observer readiness and pre-consent decoy rejection
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $tokens=$null; $errors=$null
+          [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'desktop/windows-service-probe/ghost-proof.ps1').Path,[ref]$tokens,[ref]$errors)|Out-Null
+          if($errors.Count){$errors|Format-List;throw 'Native ghost observer parser failed'}
+          $editor=(Resolve-Path 'desktop/windows-service-probe/editor/bin/Release/net8.0-windows/FreefallCoreFixtureEditor.exe').Path
+          node desktop/windows-service-probe/ghost-observer-proof.mjs $editor
+          if($LASTEXITCODE){exit $LASTEXITCODE}
