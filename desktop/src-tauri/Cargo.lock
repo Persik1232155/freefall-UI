@@ -934,7 +934,7 @@ dependencies = [
 
 [[package]]
 name = "freefall-desktop"
-version = "0.5.6"
+version = "0.5.7"
 dependencies = [
  "json5",
  "libc",
