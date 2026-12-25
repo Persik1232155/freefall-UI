@@ -40,11 +40,11 @@ jobs:
           $script=(Resolve-Path 'desktop/windows-service-probe/ghost-proof.ps1').Path
           $ps=(Get-Command powershell.exe).Source
           $p=Start-Process $probe -ArgumentList ('"'+$root+'"') -PassThru
-          function Await([string]$path,[int]$seconds){$end=[DateTime]::UtcNow.AddSeconds($seconds);while(!(Test-Path -LiteralPath $path)){if([DateTime]::UtcNow -gt $end){throw 'Native stage timeout'};Start-Sleep -Milliseconds 100}}
+          function Await([string]$path,[int]$seconds,$child=$null){$end=[DateTime]::UtcNow.AddSeconds($seconds);while(!(Test-Path -LiteralPath $path)){if(($child -and $child.HasExited) -or [DateTime]::UtcNow -gt $end){$stageFile=Join-Path $root 'ghost-stage';$stage=if(Test-Path $stageFile){Get-Content $stageFile -Raw}else{'none'};if($stage -notmatch '^[a-z-]{1,60}$'){$stage='unknown'};Write-Host ('Safe native stage='+$stage+' exited='+[bool]($child -and $child.HasExited));throw 'Native stage timeout or exit'};Start-Sleep -Milliseconds 100}}
           try{
             Await (Join-Path $root 'probe-ready') 30
             $o=Start-Process $ps -ArgumentList @('-NoProfile','-NonInteractive','-File',('"'+$script+'"'),'-TargetPid',$p.Id,'-Root',('"'+$root+'"')) -PassThru
-            Await (Join-Path $root 'ghost-ready') 15
+            Await (Join-Path $root 'ghost-ready') 15 $o
             Start-Sleep -Milliseconds 500
             [IO.File]::WriteAllText((Join-Path $root 'ghost-armed'),'armed')
             [IO.File]::WriteAllText((Join-Path $root 'paint-show'),'show')

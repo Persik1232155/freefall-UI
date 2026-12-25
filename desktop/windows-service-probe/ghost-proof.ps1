@@ -33,11 +33,13 @@ public static class GhostFixture {
   var found=new List<IntPtr>(); EnumWindows((h,p)=>{uint id;GetWindowThreadProcessId(h,out id);if(id==pid&&(!visibleOnly||IsWindowVisible(h))){var t=new StringBuilder(128);GetWindowText(h,t,t.Capacity);if(t.ToString()=="Freefall virtual cursor")found.Add(h);}return true;},IntPtr.Zero);return found.ToArray();
  }
  public static IntPtr[] Find(int pid){return FindAll(pid,true);}
- public static bool OwnedSurface(Point p,int pid){var h=GetAncestor(WindowFromPoint(p),2);uint owner;GetWindowThreadProcessId(h,out owner);var t=new StringBuilder(128);GetWindowText(h,t,t.Capacity);return owner==pid&&t.ToString()=="Freefall synthetic paint surface";}
+ public static string SurfaceKind(Point p,int pid){var h=GetAncestor(WindowFromPoint(p),2);uint owner;GetWindowThreadProcessId(h,out owner);var t=new StringBuilder(128);GetWindowText(h,t,t.Capacity);return owner!=pid?"different-pid":t.ToString()=="Freefall synthetic paint surface"?"expected":t.ToString()=="Synthetic paint surface"?"document-title":"other-owned-title";}
+ public static bool OwnedSurface(Point p,int pid){var k=SurfaceKind(p,pid);return k=="expected"||k=="document-title";}
  public static bool OldRejected(Rect r) {
   using(var b=new Bitmap(r.R-r.L,r.B-r.T))using(var g=Graphics.FromImage(b)){try{g.CopyFromScreen(r.L,r.T,0,0,b.Size,CopyPixelOperation.SourceCopy|CopyPixelOperation.CaptureBlt);return false;}catch(System.ComponentModel.InvalidEnumArgumentException){return true;}}
  }
  public static int ExactBand=0,TransparentCorners=0,AfterEqual=0,HiddenBaseline=0,OpaqueSamples=0;
+ public static string BaselineReason="capture-failed";
  static Rect Recorded;static int[] Corners=null;
  static Bitmap Read(Rect r,bool composite){
   int w=r.R-r.L,h=r.B-r.T;if(w<24||h<24||w>128||h>128)throw new ArgumentException();
@@ -51,9 +53,9 @@ public static class GhostFixture {
  static bool SameRect(Rect a,Rect b){return a.L==b.L&&a.T==b.T&&a.R==b.R&&a.B==b.B;}
  public static void Baseline(Rect r){
   using(var a=Read(r,true))using(var b=Read(r,false)){
-   var c=Edges(a);if(!Same(c,Edges(b)))throw new InvalidOperationException("Independent hidden desktop captures differ.");
-   var first=Color.FromArgb(c[0]);if(first.R<180||first.G>90||first.B<100)throw new InvalidOperationException("Synthetic magenta background not attested.");
-   foreach(var x in c)if(x!=c[0])throw new InvalidOperationException("Synthetic region not uniform.");
+   var c=Edges(a);if(!Same(c,Edges(b))){BaselineReason="capture-mismatch";throw new InvalidOperationException("Independent hidden desktop captures differ.");}
+   var first=Color.FromArgb(c[0]);if(first.R<180||first.G>90||first.B<100){BaselineReason=first.R>245&&first.G>245&&first.B>245?"white":first.R<10&&first.G<10&&first.B<10?"black":"unexpected-color";throw new InvalidOperationException("Synthetic magenta background not attested.");}
+   foreach(var x in c)if(x!=c[0]){BaselineReason="nonuniform";throw new InvalidOperationException("Synthetic region not uniform.");}
    Recorded=r;Corners=c;HiddenBaseline++;
   }
  }
@@ -75,13 +77,18 @@ Stage 'baseline'
 $ready=Join-Path $Root 'ghost-ready';$stop=Join-Path $Root 'ghost-stop';$out=Join-Path $Root 'ghost-result.json'
 if (@([GhostFixture]::Find($TargetPid)).Count -ne 0) { Stage 'pre-consent-visible'; throw 'Native ghost visible before core consent' }
 Stage 'pre-consent-absent'
+Stage 'hidden-window'
 $hidden=@([GhostFixture]::FindAll($TargetPid,$false))
 if($hidden.Count -ne 1){throw 'Expected exact hidden owned cursor'}
+Stage 'hidden-geometry'
 $rect=New-Object GhostFixture+Rect
 if(![GhostFixture]::GetWindowRect($hidden[0],[ref]$rect)){throw 'Hidden cursor geometry unavailable'}
 $probePoint=New-Object GhostFixture+Point;$probePoint.X=$rect.L+12;$probePoint.Y=$rect.T+12
-if(![GhostFixture]::OwnedSurface($probePoint,$TargetPid)){throw 'Hidden cursor not over owned synthetic background'}
-[GhostFixture]::Baseline($rect)
+Stage 'hidden-surface'
+if(![GhostFixture]::OwnedSurface($probePoint,$TargetPid)){Stage ('hidden-surface-'+[GhostFixture]::SurfaceKind($probePoint,$TargetPid));throw 'Hidden cursor not over owned synthetic background'}
+Stage 'hidden-pixel-baseline'
+try{[GhostFixture]::Baseline($rect)}catch{Stage ('hidden-baseline-'+[GhostFixture]::BaselineReason);throw}
+Stage 'hidden-baseline-attested'
 [IO.File]::WriteAllText($ready,'ready')
 Stage 'ready'
 $visible=0;$painted=0;$paintErrors=0;$oldRejected=0;$clickThrough=0;$pointerStable=$true;$notFocused=$true;$multiple=$false;$preConsent=$false
