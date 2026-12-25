@@ -112,10 +112,10 @@ try{
  const appEnv={...env,WEBVIEW2_USER_DATA_FOLDER:webData};
  app=spawn(desktop,[],{cwd:path.dirname(desktop),env:appEnv,windowsHide:false,stdio:'ignore'});
  const powershell=path.join(systemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe'),driver=path.resolve('desktop/windows-service-probe/uia-driver.ps1');
- const uia=(operation,name='',type='',match='exact',value='')=>{
+ const uia=(operation,name='',type='',match='exact',value='',automationId='')=>{
    if(app.exitCode!==null)throw Error('Native Freefall app exited: '+app.exitCode);
    const args=['-NoProfile','-STA','-File',driver,'-TargetPid',String(app.pid),'-Operation',operation];
-   if(name)args.push('-Name',name);if(type)args.push('-Type',type);if(match!=='exact')args.push('-Match',match);if(value)args.push('-Value',value);
+   if(name)args.push('-Name',name);if(type)args.push('-Type',type);if(match!=='exact')args.push('-Match',match);if(value)args.push('-Value',value);if(automationId)args.push('-AutomationId',automationId);
    const result=spawnSync(powershell,args,{encoding:'utf8',timeout:15000,windowsHide:true,env:{...process.env,GITHUB_ACTIONS:'true',FREEFALL_CI_LOOPBACK_GUARD:'1'}});
    if(result.status!==0)throw Error('Native UIA '+operation+' '+name+': '+String(result.stderr||result.error||'unavailable').slice(0,200));
    const parsed=JSON.parse(result.stdout.trim().split(/\r?\n/).at(-1));if(operation==='snapshot')lastNativeSnapshot=parsed;return parsed;
@@ -124,53 +124,53 @@ try{
  const controls=()=>snapshot().controls||[];
  const visibleText=()=>norm(controls().map(x=>x.Name).join(' '));
  const hasText=(phrase)=>visibleText().includes(norm(phrase));
- const found=(name,type='Button',match='exact')=>controls().filter(x=>x.Enabled&&x.Type===type&&(match==='contains'?norm(x.Name).includes(norm(name)):x.Name===name));
+ const found=(name,type='Button',match='exact',id='')=>controls().filter(x=>x.Enabled&&x.Type===type&&(!id||x.Id===id)&&(match==='contains'?norm(x.Name).includes(norm(name)):x.Name===name));
  const waitText=(phrase,timeout=40000)=>eventually(()=>hasText(phrase),'Visible native text: '+phrase,timeout);
- const click=async(name,type='Button',match='exact')=>{await eventually(()=>found(name,type,match).length===1,'Unique native control '+name);const result=uia('click',name,type,match);assert(result.ok);};
- const type=async(name,value)=>{await eventually(()=>found(name,'Edit').length===1,'Unique native edit '+name);assert(uia('type',name,'Edit','exact',value).ok);};
+ const click=async(name,type='Button',match='exact',id='')=>{await eventually(()=>found(name,type,match,id).length===1,'Unique native control '+name+(id?' #'+id:''));const result=uia('click',name,type,match,'',id);assert(result.ok&&(!id||result.id===id));};
+ const type=async(name,value,id='')=>{await eventually(()=>found(name,'Edit','exact',id).length===1,'Unique native edit '+name+(id?' #'+id:''));const result=uia('type',name,'Edit','exact',value,id);assert(result.ok&&(!id||result.id===id));};
  const dialog=async(title)=>{await waitText(title);};
  await waitText('Assistant',90000);
  const first=snapshot();assert(/^Freefall(?: Desktop)?$/.test(first.window)&&first.bounds[2]>=500&&first.bounds[3]>=300);
- await click('Select model');
- await click('Connect OpenCode');await dialog('Connect OpenCode?');
+ await click('Select model','Button','exact','model-picker-toggle');
+ await click('Connect OpenCode','Button','exact','picker-service');await dialog('Connect OpenCode?');
  assert(hasText('OpenCode')&&(hasText('temporary')||hasText('compatible')));
- await click('Connect OpenCode');
- await waitText('Synthetic Fable',90000);await click('Synthetic Fable','Button','contains');
- if(hasText('Prepare a compatible OpenCode runtime')){assert(hasText('selected model'));await click('Use OpenCode');}
+ await click('Connect OpenCode','Button','exact','dialog-confirm');
+ await waitText('Synthetic Fable',90000);await click(providerID+'/'+modelAlias,'Button','contains');
+ if(hasText('Prepare a compatible OpenCode runtime')){assert(hasText('selected model'));await click('Use OpenCode','Button','exact','dialog-confirm');}
  await waitText(providerID+'/'+modelAlias,90000);await waitText('configured',90000);assert.equal(calls,0);
  if(phase!=='decline'){
    editor=spawn(path.join(systemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe'),['-NoProfile','-STA','-File',editorScript,editorFile],{cwd:root,env:{...env,GITHUB_ACTIONS:'true',FREEFALL_CI_LOOPBACK_GUARD:'1'},windowsHide:false,stdio:'ignore'});
    await eventually(async()=>{try{return (await readFile(editorFile,'utf8'))==='';}catch{return false;}},'Synthetic WinForms editor');
    await click('Task settings');await click('Background');
-   await type('Application name','pid:'+editor.pid);
-   await eventually(()=>found('Task timeout','ComboBox').length===1,'Native task timeout selector');
-   assert(uia('select','Task timeout','ComboBox','exact','300 seconds').ok);
+   await type('Application name','pid:'+editor.pid,'private-target');
+   await eventually(()=>found('Task timeout','ComboBox','exact','timeout').length===1,'Native task timeout selector');
+   assert(uia('select','Task timeout','ComboBox','exact','300 seconds','timeout').ok);
    await waitText('300 seconds');
  }
- await type('Your task',phase!=='decline'?'Type exactly FREEFALL TEST OK into the open editor. Do not send it anywhere. Then stop.':'Synthetic task; no capture allowed');
- await click('Start');await dialog('Start task?');assert(hasText(providerID+'/'+modelAlias)&&hasText(recipient));assert.equal(calls,0);await click('Start task');
+ await type('Your task',phase!=='decline'?'Type exactly FREEFALL TEST OK into the open editor. Do not send it anywhere. Then stop.':'Synthetic task; no capture allowed','prompt');
+ await click('Start','Button','exact','start-task');await dialog('Start task?');assert(hasText(providerID+'/'+modelAlias)&&hasText(recipient));assert.equal(calls,0);await click('Start task','Button','exact','dialog-confirm');
  await dialog('OpenCode service remote consent');const disclosure=visibleText();assert(disclosure.includes(norm(modelAlias))&&disclosure.includes(norm(wireID))&&disclosure.includes(norm(recipient))&&disclosure.includes('2.6.7')&&disclosure.includes('compatible opencode runtime'));assert.equal(calls,0);
  if(phase==='decline'){
     await click('Cancel');
-    await eventually(()=>!hasText('OpenCode service remote consent')&&found('Stop').length===0,'Native task refusal');
+    await eventually(()=>!hasText('OpenCode service remote consent')&&found('Stop','Button','exact','stop-task').length===0,'Native task refusal');
     assert.equal(calls,0,'Unexpected model call before native consent');
     const clientProcesses=spawnSync(path.join(systemRoot,'System32','tasklist.exe'),['/FI','IMAGENAME eq freefall-windows.exe','/FO','CSV','/NH'],{encoding:'utf8',windowsHide:true});assert.equal(clientProcesses.status,0);assert(!clientProcesses.stdout.toLowerCase().includes('freefall-windows.exe'),'Core capture/client process started before native consent');
     console.log('PASS actual installed Windows WebView2 app using genuine native UIA controls: legacy saved connection, managed 2.6.7 selection, Start, exact native remote sharing consent, refusal, no capture or model call');
  }else{
-    await click('Allow this recipient');await dialog('Screen sharing consent');assert.equal(calls,0);assert.equal(await readFile(editorFile,'utf8'),'');
+    await click('Allow this recipient','Button','exact','dialog-confirm');await dialog('Screen sharing consent');assert.equal(calls,0);assert.equal(await readFile(editorFile,'utf8'),'');
     if(!real){ghostProbe=spawn(powershell,['-NoProfile','-STA','-File',path.resolve('desktop/windows-service-probe/ghost-proof.ps1'),'-TargetPid',String(app.pid),'-Root',root],{cwd:root,env:{...env,GITHUB_ACTIONS:'true',FREEFALL_CI_LOOPBACK_GUARD:'1'},windowsHide:true,stdio:'ignore'});await eventually(async()=>{if(ghostProbe.exitCode!==null)throw Error('Native ghost proof could not initialize');try{return (await readFile(path.join(root,'ghost-ready'),'utf8'))==='ready';}catch{return false;}},'Native ghost observer ready',15000);await writeFile(path.join(root,'ghost-armed'),'consent');}
-    coreApproved=true;await click('Allow this recipient');
+    coreApproved=true;await click('Allow this recipient','Button','exact','dialog-confirm');
     await eventually(async()=>{if(issues.length)throw Error('Synthetic gateway rejected actual screen');return (await readFile(editorFile,'utf8'))===expected;},'Independent native editor action',real?420000:120000);
     assert(calls>=1&&captured.length>=1&&captured.every(c=>c.image&&c.tools===0));
-    if(found('Stop').length===1){try{await eventually(()=>found('Stop').length===0,'Native task completion',real?90000:20000);}catch{if(found('Stop').length===1){await click('Stop');await eventually(()=>found('Stop').length===0,'Native task stop',30000);}}}
+    if(found('Stop','Button','exact','stop-task').length===1){try{await eventually(()=>found('Stop','Button','exact','stop-task').length===0,'Native task completion',real?90000:20000);}catch{if(found('Stop','Button','exact','stop-task').length===1){await click('Stop','Button','exact','stop-task');await eventually(()=>found('Stop','Button','exact','stop-task').length===0,'Native task stop',30000);}}}
     assert.equal(await readFile(editorFile,'utf8'),expected);
     assert.equal(issues.length,0);if(real){assert(receipts.length>=1&&receipts.every(r=>r.done&&r.status===200&&r.image&&r.tools===0));console.log('PASS actual Windows app + real core + actual offline Qwen3-VL native private editor action, genuine UIA controls and both consents, verified screenshot and exact independent editor state',JSON.stringify({calls,captured,receipts}));}else console.log('PASS actual Windows app + real core + native private editor action with deterministic loopback mock model, genuine UIA controls and both consents, verified synthetic screenshot pixels and exact independent editor state',JSON.stringify({calls,captured}));
     if(ghostProbe){await writeFile(path.join(root,'ghost-stop'),'stop');await Promise.race([once(ghostProbe,'exit'),wait(8000)]);assert.equal(ghostProbe.exitCode,0,'Native ghost proof process failed');const ghost=JSON.parse(await readFile(path.join(root,'ghost-result.json'),'utf8'));console.log('Native Windows ghost evidence',JSON.stringify(ghost));assert(ghost.visible>0&&ghost.painted>0&&ghost.clickThrough>0&&ghost.pointerStable&&ghost.notFocused&&!ghost.multiple&&!ghost.preConsent,'Native visual cursor verification incomplete');}
  }
  await click('OpenCode sync');await waitText('Enable synchronization');
- const toggle=found('Enable synchronization','CheckBox');assert.equal(toggle.length,1);assert.equal(toggle[0].Toggle,'On');
- await click('Enable synchronization','CheckBox');
- await eventually(()=>{const items=found('Enable synchronization','CheckBox');return items.length===1&&items[0].Toggle==='Off';},'Native synchronization disabled');
+ const toggle=found('Enable synchronization','CheckBox','exact','opencode-sync');assert.equal(toggle.length,1);assert.equal(toggle[0].Toggle,'On');
+ await click('Enable synchronization','CheckBox','exact','opencode-sync');
+ await eventually(()=>{const items=found('Enable synchronization','CheckBox','exact','opencode-sync');return items.length===1&&items[0].Toggle==='Off';},'Native synchronization disabled');
  assert.equal(await digest(configPath),oldConfigDigest);
  const db=new DatabaseSync(database,{readOnly:true});try{assert.equal(db.prepare('SELECT id FROM credential WHERE integration_id=? ORDER BY active DESC,time_created DESC,id DESC LIMIT 1').get(providerID).id,oldCredential);}finally{db.close();}
  const paths=[cli,managedCLI,...(realCliRoot?[path.join(realCliRoot,'bin','opencode.exe')]:[])].map(p=>path.resolve(p).toLowerCase());
@@ -178,5 +178,5 @@ try{
  if(query.status!==0)throw Error('Could not independently verify owned runtime shutdown');
  assert.equal(Number(query.stdout.trim()),0,'Owned synthetic OpenCode process survived disconnect');
 
-}catch(e){console.error(String(e));console.error('Native app exit code',app?.exitCode,'last visible fixture labels',JSON.stringify((lastNativeSnapshot?.controls||[]).filter(c=>/error|consent|start|stop|open.?code|configured|compatible|model|task|runtime/i.test(c.Name)).map(c=>({name:c.Name.slice(0,200),type:c.Type,enabled:c.Enabled})).slice(0,35)));process.exitCode=1;}
+}catch(e){console.error(String(e));console.error('Native app exit code',app?.exitCode,'last visible fixture labels',JSON.stringify((lastNativeSnapshot?.controls||[]).filter(c=>/error|consent|start|stop|open.?code|configured|compatible|model|task|runtime/i.test(c.Name)).map(c=>({name:c.Name.slice(0,200),id:c.Id,type:c.Type,enabled:c.Enabled})).slice(0,35)));process.exitCode=1;}
 finally{if(ghostProbe&&ghostProbe.exitCode===null){ghostProbe.kill();await Promise.race([once(ghostProbe,'exit'),wait(4000)]);}if(app&&app.exitCode===null){app.kill();await Promise.race([once(app,'exit'),wait(10000)]);}if(legacy&&legacy.exitCode===null){legacy.stdin.end();await Promise.race([once(legacy,'exit'),wait(5000)]);}if(editor&&editor.exitCode===null){editor.kill();await Promise.race([once(editor,'exit'),wait(5000)]);}if(llama&&llama.exitCode===null){llama.kill();await Promise.race([once(llama,'exit'),wait(10000)]);}gateway.closeAllConnections();gateway.close();removeFirewall();if(realCliRoot){await rm(realCliRoot,{recursive:true,force:true});}await rm(root,{recursive:true,force:true});}
