@@ -41,10 +41,12 @@ def main():
     parser.add_argument("--shell", type=Path, required=True)
     parser.add_argument("--work", type=Path, required=True)
     parser.add_argument("--arch", choices=("arm64",), required=True)
+    parser.add_argument("--cross", action="store_true")
     a = parser.parse_args()
     for name in ("root", "upstream", "executor", "shell", "work"):
         setattr(a, name, getattr(a, name).resolve())
-    assert os.uname().sysname == "Darwin" and os.uname().machine == a.arch
+    assert os.uname().sysname == "Darwin"
+    assert os.uname().machine == ("x86_64" if a.cross else a.arch)
     assert architecture(a.executor) == architecture(a.shell) == a.arch
     patch = a.root / "desktop/core-patches/upstream-no-time-limit.patch"
     assert sha(patch) == TIMER_HASH
@@ -70,7 +72,11 @@ def main():
     module = importlib.util.spec_from_file_location("dmg_brain", a.upstream / "scripts/dmg_brain.py")
     brain = importlib.util.module_from_spec(module)
     module.loader.exec_module(brain)
-    brain.stage(app, a.work / "cache")
+    if a.cross:
+        from stage_cross import stage_cross, verify_macho
+        stage_cross(brain, app, a.work / "cross", a.upstream)
+    else:
+        brain.stage(app, a.work / "cache")
     assert architecture(app / brain.BRAIN_DIR / brain.PY_REL) == a.arch
     run("codesign", "--force", "--options", "runtime", "--entitlements", resources / "Freefall.entitlements", "--sign", "-", helper)
     brain.sign(app, None, a.work)
@@ -78,11 +84,13 @@ def main():
     if found:
         raise SystemExit("Build path or user home path found in app: " + "\n".join(found[:20]))
     run("codesign", "--verify", "--strict", "--deep", "--all-architectures", app)
-    run(app / "Contents/MacOS/freefall-desktop", "--desktop-self-test")
+    if not a.cross:
+        run(app / "Contents/MacOS/freefall-desktop", "--desktop-self-test", timeout=60)
     (stage / "Applications").symlink_to("/Applications")
     dist = a.work / "artifacts"
     dist.mkdir()
-    dmg = dist / f"Freefall-Desktop-0.5.7-macos-{a.arch}-candidate.dmg"
+    suffix = "cross-built-candidate" if a.cross else "candidate"
+    dmg = dist / f"Freefall-Desktop-0.5.7-macos-{a.arch}-{suffix}.dmg"
     run("hdiutil", "create", "-quiet", "-volname", "Freefall Desktop 0.5.7", "-srcfolder", stage,
         "-fs", "APFS", "-format", "ULMO", dmg)
     run("hdiutil", "verify", "-quiet", dmg)
@@ -92,13 +100,21 @@ def main():
     try:
         mounted = mount / "Freefall Desktop.app"
         run("codesign", "--verify", "--strict", "--deep", "--all-architectures", mounted)
-        run(mounted / "Contents/MacOS/freefall-desktop", "--desktop-self-test", timeout=60)
-        run(mounted / "Contents/MacOS/freefall-desktop", "--desktop-ui-test", timeout=60)
+        assert architecture(mounted / "Contents/MacOS/freefall-desktop") == a.arch
+        assert architecture(mounted / "Contents/Helpers/Freefall Executor.app/Contents/MacOS/FreefallExecutor") == a.arch
+        assert architecture(mounted / brain.BRAIN_DIR / brain.PY_REL) == a.arch
+        assert plistlib.loads((mounted / "Contents/Info.plist").read_bytes())["CFBundleShortVersionString"] == "0.5.7"
+        if a.cross:
+            verify_macho(brain, mounted / brain.BRAIN_DIR)
+        else:
+            run(mounted / "Contents/MacOS/freefall-desktop", "--desktop-self-test", timeout=60)
+            run(mounted / "Contents/MacOS/freefall-desktop", "--desktop-ui-test", timeout=60)
     finally:
         run("hdiutil", "detach", mount)
     (dist / "SHA256SUMS").write_text(f"{sha(dmg)}  {dmg.name}\n")
     head = subprocess.check_output(["git", "-C", a.root, "rev-parse", "HEAD"], text=True).strip()
-    (dist / "BUILD.txt").write_text(f"Freefall Desktop 0.5.7\nArchitecture: {a.arch}\nSource: {head}\nCore: 88520b21c6afdb85ad616d3486ca6cf988a40eeb + timer patch {TIMER_HASH}\nRuntime: {brain.RUNTIME['asset']} ({brain.RUNTIME['sha256']})\nAd hoc signed CI candidate only, not notarized. Mounted app integrity, native metadata and WKWebView UI-load checks passed. No capture, model call, or TCC UI exercised.\n")
+    scope = "Cross-built on Intel. ARM64 runtime, helper, app and mounted DMG architecture/signatures were checked statically. ARM code was not executed: native app launch, WKWebView, runtime imports and TCC remain unverified." if a.cross else "Mounted app integrity, native metadata and WKWebView UI-load checks passed."
+    (dist / "BUILD.txt").write_text(f"Freefall Desktop 0.5.7\nArchitecture: {a.arch}\nSource: {head}\nCore: 88520b21c6afdb85ad616d3486ca6cf988a40eeb + timer patch {TIMER_HASH}\nRuntime: {brain.RUNTIME['asset']} ({brain.RUNTIME['sha256']})\nAd hoc signed CI candidate only, not notarized. {scope} No capture, model call, or TCC UI exercised.\n")
 
 if __name__ == "__main__":
     main()
