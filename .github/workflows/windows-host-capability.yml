@@ -34,7 +34,7 @@ jobs:
           Write-Host ("Official signed WebView2 SDK SHA256: "+(Get-FileHash $nupkg -Algorithm SHA256).Hash)
           dotnet build desktop/windows-host-probe/HostProbe.csproj -c Release --no-restore
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - name: Actual synthetic WinForms and WebView2 loopback capability
+      - name: Actual synthetic WinForms and WebView2 visible UIA capability
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -47,10 +47,6 @@ jobs:
           $results = @()
           try {
             foreach ($mode in @('normal','isolated')) {
-              $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
-              $listener.Start()
-              $port = $listener.LocalEndpoint.Port
-              $listener.Stop()
               $profile = Join-Path $work "$mode-profile"
               $status = Join-Path $work "$mode.json"
               $info = [Diagnostics.ProcessStartInfo]::new($exe)
@@ -72,24 +68,24 @@ jobs:
               }
               $info.Environment['FREEFALL_HOST_PROBE'] = '1'
               $info.Environment['WEBVIEW2_USER_DATA_FOLDER'] = $profile
-              $info.Environment['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'] = "--remote-debugging-address=127.0.0.1 --remote-debugging-port=$port"
               $proc = [Diagnostics.Process]::Start($info)
               $deadline = (Get-Date).AddSeconds(65)
               $native = $null
-              $cdp = $false
+              $uia = $false
               try {
                 while ((Get-Date) -lt $deadline) {
                   if (Test-Path -LiteralPath $status) { try { $native = Get-Content -LiteralPath $status -Raw | ConvertFrom-Json } catch {} }
-                  try {
-                    $targets = Invoke-RestMethod -Uri "http://127.0.0.1:$port/json/list" -TimeoutSec 2 -NoProxy
-                    if (@($targets | Where-Object { $_.title -eq 'Freefall synthetic local marker' -and $_.webSocketDebuggerUrl -match '^ws://(127\.0\.0\.1|localhost):' }).Count -eq 1) { $cdp = $true }
-                  } catch {}
-                  if ($native -and ($cdp -or $native.error)) { break }
+                  if ($native) { break }
                   if ($proc.HasExited) { break }
                   Start-Sleep -Milliseconds 250
                 }
-                Write-Host ("Host probe mode "+$mode+" native="+($native | ConvertTo-Json -Compress)+" cdp="+$cdp+" exited="+$proc.HasExited)
-                $results += [bool]($native -and $native.interactive -and $native.windowVisible -and $native.pixel -and $native.version -and $native.marker -eq '"FREEFALL HOST PROBE"' -and !$native.error -and $cdp)
+                if ($native -and $native.interactive -and $native.windowVisible -and $native.pixel -and $native.version -and $native.marker -eq '"FREEFALL HOST PROBE"' -and !$native.error) {
+                  $env:FREEFALL_HOST_PROBE = '1'
+                  & "$env:SystemRoot/System32/WindowsPowerShell/v1.0/powershell.exe" -NoProfile -STA -File desktop/windows-host-probe/verify-uia.ps1 $native.windowHandle $status
+                  $uia = ($LASTEXITCODE -eq 0)
+                }
+                Write-Host ("Host probe mode "+$mode+" native="+($native | ConvertTo-Json -Compress)+" uia="+$uia+" exited="+$proc.HasExited)
+                $results += [bool]($native -and $native.interactive -and $native.windowVisible -and $native.pixel -and $native.version -and $native.marker -eq '"FREEFALL HOST PROBE"' -and !$native.error -and $uia)
               } finally {
                 if (!$proc.HasExited) { $proc.Kill($true); $proc.WaitForExit(10000) | Out-Null }
                 $proc.Dispose()
@@ -99,7 +95,7 @@ jobs:
             Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
           }
           Write-Host ("HOST_CAPABILITY normal="+$results[0]+" isolated="+$results[1])
-          if (!$results[0]) { Write-Error 'Native normal Windows GUI/WebView2 host capability did not pass.' }
+          if (!$results[0] -or !$results[1]) { Write-Error 'Native Windows UIA host capability did not pass in both environment modes.' }
       - name: Read-only native MSI cabinet fixture without installing anything
         if: always()
         shell: pwsh

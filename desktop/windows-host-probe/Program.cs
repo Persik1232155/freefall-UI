@@ -38,9 +38,11 @@ internal static class Program
                     version=CoreWebView2Environment.GetAvailableBrowserVersionString();
                     var environment=await CoreWebView2Environment.CreateAsync(null,profile);
                     await web.EnsureCoreWebView2Async(environment);
+                    bool clicked=false;string typed="";
+                    web.CoreWebView2.WebMessageReceived+=(_,eventArgs)=>{try{var value=JsonSerializer.Deserialize<Dictionary<string,string>>(eventArgs.TryGetWebMessageAsString());if(value==null)return;if(value.TryGetValue("kind",out var kind)&&kind=="click")clicked=true;else if(kind=="input"&&value.TryGetValue("value",out var v)&&v.Length<=128)typed=v;File.WriteAllText(status+".action",JsonSerializer.Serialize(new{clicked,typed}));}catch{}};
                     var completion=new TaskCompletionSource<bool>();
                     web.NavigationCompleted+=(_,e)=>completion.TrySetResult(e.IsSuccess);
-                    web.NavigateToString("<html><title>Freefall synthetic local marker</title><body><p id='proof'>FREEFALL HOST PROBE</p></body></html>");
+                    web.NavigateToString("<html><title>Freefall synthetic local marker</title><body><p id='proof'>FREEFALL HOST PROBE</p><button aria-label='Synthetic host action' onclick=\"chrome.webview.postMessage(JSON.stringify({kind:\'click\'}))\">Synthetic host action</button><input aria-label='Synthetic text input' oninput=\"chrome.webview.postMessage(JSON.stringify({kind:\'input\',value:this.value}))\"></body></html>");
                     if(!await completion.Task.WaitAsync(TimeSpan.FromSeconds(20)))throw new InvalidOperationException("Local navigation failed.");
                     marker=await web.CoreWebView2.ExecuteScriptAsync("document.querySelector('#proof').textContent");
                 }catch(Exception e){error=e.GetType().Name+" HRESULT "+e.HResult.ToString("X8");}
