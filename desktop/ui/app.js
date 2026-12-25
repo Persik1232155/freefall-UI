@@ -38,7 +38,8 @@ function plainOpenCodeError(error){
  if(/inline environment configuration/i.test(detail))return 'OpenCode uses an inline environment configuration. Connect from your normal OpenCode installation, or choose a manual provider.';
  if(/not report compatible image-capable models/i.test(detail))return 'No compatible OpenCode models were reported. Check your OpenCode setup and try again.';
  if(/timed out|timeout|did not settle/i.test(detail))return 'OpenCode took too long to start. Open OpenCode and check that your models load, then retry.';
- if(/not verified for this build|not packaged in this build|not verified on this platform/i.test(detail))return 'This build cannot connect OpenCode. Install the verified Linux build.';
+ if(/not verified on this platform|not supported on this platform/i.test(detail))return 'The OpenCode service is not supported on this platform in this build.';
+ if(/not verified for this build|not packaged in this build|(?:companion|bundled Node runtime).*(?:integrity|permissions|unsafe|not trusted|not canonical|missing|symbolic link|not executable)|(?:cannot locate|cannot inspect|could not inspect|could not verify|could not enumerate|unexpected|invalid).*(?:companion|bundled Node runtime)/i.test(detail))return 'The bundled OpenCode runtime could not be verified. Reinstall the verified build for your operating system.';
  if(/Owned OpenCode service stopped|service exited|runtime changed|identity or version changed/i.test(detail))return 'OpenCode stopped. Connect it again.';
  if(/not disclosed a resolved recipient|declared endpoint.*invalid|recipient.*not.*resolved/i.test(detail))return "OpenCode did not report the model's recipient. For safety, no task was started.";
  if(/model list changed|model changed|recipient disagree|model or declared recipient changed|provider.*changed/i.test(detail))return 'OpenCode model or endpoint changed. Rescan and select it again.';

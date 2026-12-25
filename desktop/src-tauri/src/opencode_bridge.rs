@@ -297,7 +297,13 @@ fn start_verified(bundle:VerifiedBundle,db:&Path,selection:&BackendSelection,_pe
 }
 
 pub fn service_packaging_declared()->bool{packaging_declared()&&PACKAGED_MANIFEST.is_some_and(|m|m.lines().any(|line|line.split_once("  ").is_some_and(|(_,name)|name=="service-companion.mjs")))}
-pub fn service_packaged_available(root:&Path)->bool{service_packaging_declared()&&packaged_available(root)}
+pub fn service_packaged_available(root:&Path)->bool{verify_service_packaged(root).is_ok()}
+pub fn verify_service_packaged(root:&Path)->Result<(),String>{
+    if !cfg!(all(target_arch="x86_64",any(target_os="linux",windows))){return Err("The OpenCode service is not supported on this platform in this build.".into());}
+    if !service_packaging_declared(){return Err("The bundled OpenCode runtime is not packaged in this build.".into());}
+    let manifest=PACKAGED_MANIFEST.ok_or("The bundled OpenCode runtime is not packaged in this build.")?;
+    verified_bundle_from_manifest(root,manifest).map(|_|())
+}
 #[cfg(windows)] const PORTABLE_CLI_SHA:&str=crate::windows_service_process::PORTABLE_CLI_SHA_WINDOWS;
 #[cfg(not(windows))] const PORTABLE_CLI_SHA:&str="e92f7128630d206bd32ae5a8e9adfed106b1c97082ffdc591e742ae6a396d34f";
 #[cfg(windows)] const PORTABLE_CLI_RESOURCE:&str="runtime/opencode.exe";
