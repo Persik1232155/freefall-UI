@@ -134,7 +134,8 @@ regions={
     'Background':[(800,90,430,700)],
     'App or process name':[(800,90,430,700)],
     '60 seconds':[(800,90,430,700)],
-    '300 seconds':[(800,90,430,700)],
+    '300 seconds':[(800,90,430,700),(390,240,465,170),(390,180,465,350)],
+    'Task timeout: 300 seconds':[(390,240,465,170),(390,180,465,350),(390,140,465,470)],
 }
 A11Y_CODE=r"""
 import sys,json,time,re
@@ -163,8 +164,14 @@ while queue and len(seen)<180 and time.monotonic()<deadline:
     seen.add(ref)
     try:
         name=norm(prop(ref,'Name'))
-        if needle and (needle in name):
+        role=None
+        if needle.startswith('tasktimeout') and needle not in name:
             role=call(ref,'org.a11y.atspi.Accessible','GetRoleName')[0]
+            if role in ('paragraph','text','static','section','label'):
+                try:name+=' '+norm(call(ref,'org.a11y.atspi.Text','GetText',GLib.Variant('(ii)',(0,-1)))[0])
+                except Exception:pass
+        if needle and (needle in name):
+            if role is None:role=call(ref,'org.a11y.atspi.Accessible','GetRoleName')[0]
             box=call(ref,'org.a11y.atspi.Component','GetExtents',GLib.Variant('(u)',(0,)))
             if len(box)==1 and isinstance(box[0],(list,tuple)):box=box[0]
             if len(box)==4:
@@ -204,6 +211,15 @@ def wait(phrase,timeout=45):
             print('Actual GUI stage verified via accessible visible bounds: '+phrase,flush=True);return
         time.sleep(.5)
     raise RuntimeError('Visible text absent: '+phrase)
+def verify_modal_timeout():
+    try:wait('Task timeout: 300 seconds',24)
+    except RuntimeError:
+        f=screen('start-timeout-diagnostic')
+        crops=[crop_ocr(f,r,psm) for r in regions['Task timeout: 300 seconds'] for psm in ('6','11','7')]
+        visible=' '.join(crops)
+        exact=re.findall(r'(?i)task\s+time[o0]ut\s*[:;]?\s*(\d{1,4}\s*(?:seconds?|s)\b|no time limit)',visible)
+        print('Actual synthetic Start modal timeout OCR matches='+repr(sorted(set(exact)))+'; crop geometry='+repr(regions['Task timeout: 300 seconds']),flush=True)
+        raise
 def checkbox_mean(name):
     f=screen(name)
     return float(cmd('convert',str(f),'-crop','12x12+384+150','+repage','-colorspace','gray','-format','%[fx:mean]','info:',stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True).stdout)
@@ -375,7 +391,15 @@ try:
     else:
         click(670,373);xdo('type','--clearmodifiers','Describe the synthetic test screen without clicking or typing.')
     task_started=time.monotonic();click(1036,414);wait('Start task');screen('start-consent')
-    if real:wait(target);wait('300 seconds')
+    if real:
+        wait(target)
+        try:verify_modal_timeout()
+        except RuntimeError:
+            # Never approve an unverified timeout. Cancel and change the visible
+            # native select by the alternative bounded keyboard path.
+            clickphrase('Cancel');wait_home();click(1150,64);wait('Interaction mode')
+            clickphrase('60 seconds');xdo('key','End','Up','Return');wait('300 seconds')
+            click(1150,64);click(1036,414);wait('Start task');wait(target);verify_modal_timeout()
     primary_button('Start task',(620,380,235,320),(390,160,450,180))
     wait('OpenCode service remote consent');wait('Runtime: OpenCode 2.6.7');screen('remote-consent');primary_button('OpenCode service remote consent',(620,530,235,180),(390,145,450,115))
     wait('Screen sharing consent',80);screen('core-consent');consent_at=time.monotonic();primary_button('Screen sharing consent',(620,380,235,300),(390,205,450,190))
