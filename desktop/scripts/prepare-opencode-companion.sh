@@ -12,7 +12,9 @@ work="$(mktemp -d)"
 trap 'rm -rf -- "$work"' EXIT
 export HOME="$work/home" XDG_CONFIG_HOME="$work/config" XDG_CACHE_HOME="$work/cache" XDG_DATA_HOME="$work/data" XDG_STATE_HOME="$work/state"
 mkdir -p "$HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$XDG_DATA_HOME" "$XDG_STATE_HOME"
-export NPM_CONFIG_USERCONFIG=/dev/null NPM_CONFIG_GLOBALCONFIG=/dev/null NPM_CONFIG_CACHE="$work/npm-cache" NPM_CONFIG_REGISTRY=https://registry.npmjs.org NPM_CONFIG_IGNORE_SCRIPTS=true
+: > "$work/user.npmrc"
+: > "$work/global.npmrc"
+export NPM_CONFIG_USERCONFIG="$work/user.npmrc" NPM_CONFIG_GLOBALCONFIG="$work/global.npmrc" NPM_CONFIG_CACHE="$work/npm-cache" NPM_CONFIG_REGISTRY=https://registry.npmjs.org NPM_CONFIG_IGNORE_SCRIPTS=true
 unset NODE_OPTIONS NODE_PATH
 curl_args=(--fail --location --proto '=https' --tlsv1.2 --retry 2)
 curl "${curl_args[@]}" -o "$work/node.tar.xz" 'https://nodejs.org/dist/v24.24.0/node-v24.24.0-linux-x64.tar.xz'
