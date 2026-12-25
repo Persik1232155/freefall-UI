@@ -10,7 +10,21 @@ mod windows_core;
 #[cfg(windows)]
 mod windows_terminal;
 use tauri::{Manager, menu::{Menu, MenuItem}, tray::{TrayIconBuilder, TrayIconEvent, MouseButton, MouseButtonState}};
+#[cfg(windows)]
+fn windows_runtime_available() -> bool {
+    if tauri::webview_version().is_ok_and(|version| !version.trim().is_empty()) {
+        return true;
+    }
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
+    let text: Vec<u16> = "Microsoft Edge WebView2 Runtime is missing or unavailable. Run the official Freefall Desktop setup again to install the runtime. No task or screen access has started.".encode_utf16().chain([0]).collect();
+    let title: Vec<u16> = "Freefall Desktop".encode_utf16().chain([0]).collect();
+    unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), MB_OK | MB_ICONERROR); }
+    false
+}
+
 fn main() {
+    #[cfg(windows)]
+    if !windows_runtime_available() { return; }
     let app = tauri::Builder::default()
         .manage(runner::RunnerState::default())
         .manage(desktop_shell::DesktopState::default())

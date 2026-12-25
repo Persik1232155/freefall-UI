@@ -12,6 +12,16 @@
     ],
     "icon": [
       "icons/icon.ico"
-    ]
+    ],
+    "windows": {
+      "webviewInstallMode": {
+        "type": "embedBootstrapper",
+        "silent": false
+      },
+      "nsis": {
+        "installMode": "currentUser"
+      }
+    },
+    "useLocalToolsDir": true
   }
 }

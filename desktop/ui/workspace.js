@@ -1,6 +1,6 @@
 'use strict';
 const WORKSPACE_KEYS={tasks:'freefall.savedTasks',profiles:'freefall.modelProfiles',history:'freefall.taskHistory'};
-const APP_VERSION='0.5.1';
+const APP_VERSION='0.5.3';
 function readLocal(key){try{const data=JSON.parse(localStorage.getItem(key)||'[]');return Array.isArray(data)?data:[]}catch{return []}}
 function putLocal(key,items){try{localStorage.setItem(key,JSON.stringify(items));return true}catch{return false}}
 function localId(){return globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)}
@@ -24,7 +24,7 @@ function cleanProfile(raw){if(!raw||typeof raw.id!=='string'||raw.id.length>120)
 function cleanHistory(raw){const task=cleanTask(raw);return task?{...task,status:typeof raw.status==='string'?raw.status.slice(0,40):'finished',active:false,output:'',stored:true,ended:validDate(raw.ended),exitCode:validExit(raw.exitCode),durationMs:validDuration(raw.durationMs)}:null}
 function listLocal(key,clean,max){return readLocal(key).map(clean).filter(Boolean).slice(-max)}
 function taskTitle(text){return text.trim().split(/\r?\n/)[0].slice(0,100)}
-function formatWhen(value){const time=new Date(value);return Number.isNaN(time.getTime())?'Previous session':time.toLocaleString([], {month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'})}
+function formatWhen(value){const time=new Date(value);return Number.isNaN(time.getTime())?L.t("Previous session"):time.toLocaleString(L.language(), {month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'})}
 
 function validDate(value){return typeof value==='string'&&value.length<=40&&Number.isFinite(Date.parse(value))?value:null}
 function validExit(value){return Number.isSafeInteger(value)&&value>=0&&value<=4294967295?value:null}

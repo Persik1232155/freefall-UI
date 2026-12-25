@@ -59,6 +59,12 @@ jobs:
           $ErrorActionPreference = 'Stop'
           tar -xf "$env:RUNNER_TEMP/freefall-core/windows-core.tar" -C desktop/src-tauri/resources/core
           if ($LASTEXITCODE -ne 0) { throw 'Windows runtime unpack failed' }
+          node desktop/build-locales.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Localization validation failed' }
+          git diff --exit-code -- desktop/ui/locales
+          if ($LASTEXITCODE -ne 0) { throw 'Locale scripts are stale' }
+          python desktop/scripts/generate-windows-icon.py
+          if ($LASTEXITCODE -ne 0) { throw 'Windows icon generation failed' }
           rustup toolchain install 1.101.0 --profile minimal
           if ($LASTEXITCODE -ne 0) { throw 'Rust setup failed' }
           rustup override set 1.101.0
@@ -80,6 +86,18 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Tauri CLI install failed' }
           & "$env:RUNNER_TEMP/freefall-tauri/node_modules/.bin/tauri.cmd" build --ci --bundles nsis,msi -- --locked
           if ($LASTEXITCODE -ne 0) { throw 'Windows packaging failed' }
+          $bootstrapperPaths = @(
+            'src-tauri/target/.tauri/MicrosoftEdgeWebview2Setup.exe',
+            'src-tauri/target/release/wix/x64/MicrosoftEdgeWebview2Setup.exe'
+          )
+          foreach ($bootstrapper in $bootstrapperPaths) {
+            if (!(Test-Path -LiteralPath $bootstrapper -PathType Leaf)) { throw "Missing embedded WebView2 bootstrapper: $bootstrapper" }
+            $signature = Get-AuthenticodeSignature -LiteralPath $bootstrapper
+            if ($signature.Status -ne 'Valid' -or !$signature.SignerCertificate -or $signature.SignerCertificate.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false) -ne 'Microsoft Corporation') {
+              throw "Microsoft WebView2 bootstrapper signature verification failed: $bootstrapper"
+            }
+            Get-FileHash -LiteralPath $bootstrapper -Algorithm SHA256
+          }
           $artifacts = @(Get-ChildItem src-tauri/target/release/bundle -Recurse -File | Where-Object { $_.Extension -in '.msi','.exe' })
           if ($artifacts.Count -lt 2) { throw 'Expected MSI and NSIS installer' }
           $dest = "$env:RUNNER_TEMP/freefall-windows-candidate"
@@ -166,7 +184,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          tag=desktop-v0.5.1-windows-preview
+          tag=desktop-v0.5.3-windows-preview
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "Release already exists; no assets will be overwritten."
             exit 1
@@ -178,15 +196,15 @@ jobs:
             test "$existing" = "$GITHUB_SHA"
           fi
           cat > "$RUNNER_TEMP/preview-notes.md" <<NOTES
-          # Freefall Desktop 0.5.1 — Windows x64 preview
+          # Freefall Desktop 0.5.3 — Windows x64 preview
 
           Experimental Windows shell built from commit $GITHUB_SHA. The original Freefall Windows runtime is verified and included unchanged. The native Windows build, offline consent/ConPTY, ACL and process-lifetime fixtures, and extracted NSIS/MSI runtime integrity checks passed.
 
-          This is a preview, not a fully validated desktop operation release. No real screen capture, model requests or live engine session was exercised. The original core does not support the Codex account provider on Windows. The separate OpenAI API provider is available. The unsigned installer may prompt Windows SmartScreen; do not disable security protections.
+          This is a preview, not a fully validated desktop operation release. The localized interface, compact composer and searchable model profiles are shared with the Linux shell. Setup checks WebView2 and shows Microsoft installation progress when required. No real screen capture, model requests or live engine session was exercised. The original core does not support the Codex account provider on Windows. The separate OpenAI API provider is available. The unsigned installer may prompt Windows SmartScreen; do not disable security protections.
 
           MITNC-1.0 applies only to original shell modifications; upstream MIT and third-party notices remain in place.
           NOTES
-          gh release create "$tag" candidate/* --repo "$GITHUB_REPOSITORY" --verify-tag --draft --prerelease --title "Freefall Desktop 0.5.1 (Windows x64 preview)" --notes-file "$RUNNER_TEMP/preview-notes.md"
+          gh release create "$tag" candidate/* --repo "$GITHUB_REPOSITORY" --verify-tag --draft --prerelease --title "Freefall Desktop 0.5.3 (Windows x64 preview)" --notes-file "$RUNNER_TEMP/preview-notes.md"
           gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,assets > "$RUNNER_TEMP/preview-release.json"
           python3 - <<'PY'
           import json, os

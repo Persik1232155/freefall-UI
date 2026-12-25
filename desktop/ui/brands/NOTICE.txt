@@ -1,1 +1,7 @@
-Provider logos sourced from Simple Icons (https://github.com/simple-icons/simple-icons), distributed under CC0-1.0; individual marks remain subject to their owners' trademark rights. Used solely for provider identification. Freefall Desktop is independent of all providers.
+Provider logos are shown for identification only. All marks belong to their respective owners; no endorsement or affiliation is claimed.
+
+OpenAI Blossom (black and white): original files from https://cdn.openai.com/brand/openai-logos.zip, governed by https://openai.com/brand/. OpenAI artwork is not licensed under MITNC.
+
+Claude, DeepSeek, Kimi, Gemini, Vertex AI, Grok, Codex, OpenRouter, Ollama, LM Studio, vLLM, Vercel and OpenCode brand artwork: @lobehub/icons-static-svg 1.107.0 (https://github.com/lobehub/lobe-icons), distributed under the MIT license (LobeIcons-LICENSE.txt); trademarks remain subject to the respective owners’ rights. Source SVGs are included unchanged. The registry tarball integrity was verified.
+
+Unused legacy Anthropic and Moonshot AI marks are from Simple Icons (https://github.com/simple-icons/simple-icons), CC0-1.0; trademark rights remain with their owners.

@@ -12,16 +12,18 @@ Freefall Desktop adds a native graphical shell to the original Freefall engine. 
 
 | Platform | Status |
 | --- | --- |
-| Linux x86-64 | Desktop 0.5.1: Arch/CachyOS package and AppImage (see Releases for published assets) |
+| Linux x86-64 | Desktop 0.5.3: Arch/CachyOS package and AppImage (see Releases for published assets) |
 | Windows x64 | Desktop port pending; [original upstream Windows installer](https://github.com/walidboulanouar/freefall/releases/tag/v0.3.1) is separate |
 | macOS Apple Silicon | Desktop port pending; [original upstream macOS installer](https://github.com/walidboulanouar/freefall/releases/tag/v0.3.1) is separate |
 
-The Linux AppImage needs glibc 2.39 or newer, a graphical session, WebKitGTK 4.1, GTK 3, PipeWire and FUSE support. Make it executable in your file manager and open it. On Arch/CachyOS, the package declares the system dependencies; open it in your graphical package manager if available.
+The installed app appears as Freefall Desktop. Startup failures produce a private diagnostic report, and compatible Wayland rendering is tried once if an early graphics error is detected. The Linux AppImage needs glibc 2.39 or newer, a graphical session, WebKitGTK 4.1, GTK 3, PipeWire and FUSE support. The launcher offers installation of missing runtime packages on supported distributions, using normal package-manager authorization and signature verification. Make it executable in your file manager and open it. On Arch/CachyOS, the package declares the system dependencies; open it in your graphical package manager if available.
 
 ## What's included
 
 - Preview, Guide, and named-application Background tasks; explicit start and screen consent.
-- Model-provider settings, model catalogue, OpenCode profile import and optional local configuration watch.
+- Model-provider settings, model catalogue, searchable OpenCode profile import and optional local configuration watch.
+- Ten offline interface languages with a persistent language selector; original engine disclosures and user data remain untouched.
+- Auto-growing task composer with optional typing animation, disabled by default.
 - Saved tasks with labels and pins, manual task queue, session history and local workspace import/export.
 - Global shortcut on supported Linux sessions, visible Stop and separate activity panel.
 - Light and black themes, four six-tone palettes, GSAP and Flip transitions, reduced-motion support.

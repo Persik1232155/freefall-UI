@@ -1,18 +1,3 @@
-# Freefall Desktop 0.5.1 — Linux x86-64
+# Freefall Desktop 0.5.3 — Windows x64 preview
 
-License-only patch release: MITNC-1.0 for original desktop additions; upstream and third-party licenses preserved. Based on the unchanged official Freefall v0.3.1 engine.
-
-- Native workspace, model configuration and local OpenCode profile import.
-- Four coordinated palettes, light and black modes, GSAP/Flip layout and navigation transitions.
-- Saved tasks, queue, searchable activity, model profiles, workspace JSON import/export, diagnostic reports and integrity checks.
-- Explicit consent, visible stop controls, and no automatic capture at startup.
-
-## Assets
-
-- `Freefall-Desktop-0.5.1-linux-x86_64.AppImage` — Ubuntu-compatible thin AppImage, requires glibc >= 2.39 and system GTK3, WebKitGTK 4.1, PipeWire and FUSE.
-- `freefall-desktop-bin-0.5.1-1-x86_64.pkg.tar.zst` — Arch/CachyOS package.
-- `SHA256SUMS-desktop-0.5.1.txt` — checksums.
-
-Release checksums are generated with each release build. The separately named local-build checksums refer only to the independently verified pre-publication packages.
-
-The preceding 0.5.0 build passed 16/16 native tests and six mock Chromium UI scenarios. This patch is verified by its own CI run before publishing. Original engine checksum verified. Real desktop capture and provider calls were not run. Windows desktop port is not yet a release asset; the upstream Windows MSI is a separate product.
+Experimental Windows desktop shell using the unchanged pinned upstream Freefall v0.3.1 runtime. This candidate includes the shared multilingual interface and runtime checks. Windows installers are published only after native offline tests, build, Authenticode bootstrapper checks and package extraction verification succeed. Live model requests and capture are not exercised by CI. The original Windows engine does not support Codex account mode; OpenAI API and other available providers remain separate.
