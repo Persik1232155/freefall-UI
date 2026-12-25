@@ -1,0 +1,36 @@
+import hashlib
+import importlib.util
+import pathlib
+import sys
+import subprocess
+
+extract, candidate, manifest = map(pathlib.Path, sys.argv[1:])
+script = pathlib.Path(__file__).resolve().parent
+spec = importlib.util.spec_from_file_location('prepare', script/'prepare-windows-core.py')
+prepare = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(prepare)
+provenance = (candidate/'CORE-BUILD-windows.txt').read_bytes()
+fields = dict(line.split(': ',1) for line in provenance.decode('ascii').splitlines())
+assert fields['Core'] == 'Freefall v0.3.1+desktop-timer.1'
+assert fields['Upstream commit'] == '88520b21c6afdb85ad616d3486ca6cf988a40eeb'
+assert fields['Timer patch SHA-256'] == '78e954c5a5ab084f900990597c459eeaf43274da5607acd8d3d4ad1dabe197d6'
+for line in (candidate/'SHA256SUMS-windows-0.5.7.txt').read_text().splitlines():
+    digest, filename = line.split('  ',1)
+    assert pathlib.Path(filename).name == filename
+    with (candidate/filename).open('rb') as f:
+        assert hashlib.file_digest(f,'sha256').hexdigest() == digest
+for package in (extract/'msi',extract/'nsis'):
+    runtimes = [p for p in package.rglob('windows') if p.is_dir() and p.parent.name=='core' and p.parent.parent.name=='resources']
+    assert len(runtimes) == 1
+    core = runtimes[0]
+    assert prepare.tree_digest(core) == (fields['Windows core tree SHA-256'],int(fields['Windows core files']))
+    assert (core.parent/'WINDOWS-CORE-SHA256').read_text().strip() == fields['Windows core tree SHA-256']
+    assert (core.parent/'CORE-BUILD.txt').read_bytes() == provenance
+    with (core/'client/bin/freefall-windows.exe').open('rb') as f:
+        assert hashlib.file_digest(f,'sha256').hexdigest() == fields['Windows client SHA-256']
+    companions = [p for p in package.rglob('opencode-companion') if p.is_dir() and p.parent.name=='resources']
+    assert len(companions) == 1
+    subprocess.run([sys.executable,str(script/'verify-opencode-companion-windows.py'),str(companions[0].resolve()),str(manifest)],check=True)
+    apps = list(package.rglob('freefall-desktop.exe'))
+    assert len(apps) == 1 and apps[0].is_file()
+    print('Verified extracted candidate, original core and all companion hashes:',package.name)
