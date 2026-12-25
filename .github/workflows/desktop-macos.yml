@@ -1,0 +1,43 @@
+name: Freefall Desktop macOS adapter verification
+
+on:
+  push:
+    branches:
+      - desktop-macos
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-macos-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  adapter:
+    if: github.repository == 'Persik1232155/freefall-UI' && github.ref == 'refs/heads/desktop-macos'
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: walidboulanouar/freefall
+          ref: 88520b21c6afdb85ad616d3486ca6cf988a40eeb
+          path: upstream-pinned
+          persist-credentials: false
+      - name: Compile the candidate against real upstream macOS APIs
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          swift --version
+          test ! -e upstream-pinned/app/Sources/FreefallApp/DesktopShellAdapter.swift
+          cp desktop/ports/macos/DesktopShellAdapter.swift upstream-pinned/app/Sources/FreefallApp/
+          swift build --package-path upstream-pinned/app --configuration release --product FreefallApp
+      - name: Record scope of verification
+        shell: bash
+        run: |
+          printf '%s\n' 'Adapter compiled against the real upstream Swift target. The Tauri/AppKit lifecycle is not integrated or runtime-tested. No DMG or release is published.'
