@@ -1,0 +1,30 @@
+name: Release maintenance
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/remove-desktop-releases.yml'
+permissions:
+  contents: write
+jobs:
+  remove-releases:
+    if: github.repository == 'Persik1232155/freefall-UI' && github.event.head_commit.message == 'Remove GitHub releases'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Remove releases without deleting tags
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = 'Persik1232155/freefall-UI'
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | [.id, .tag_name] | @tsv' > "$RUNNER_TEMP/releases-to-remove.tsv"
+          while IFS=$'\t' read -r id tag; do
+            [[ "$id" =~ ^[0-9]+$ ]]
+            printf 'Removing release %s (%s)\n' "$id" "$tag"
+            gh api --method DELETE "repos/$GITHUB_REPOSITORY/releases/$id"
+          done < "$RUNNER_TEMP/releases-to-remove.tsv"
+          remaining="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].id')"
+          test -z "$remaining"
+          echo "Verified: zero GitHub releases remain; tags were not deleted."
