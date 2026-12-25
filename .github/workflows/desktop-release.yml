@@ -1,0 +1,205 @@
+name: Freefall Desktop Linux release
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: Publish verified Linux packages to GitHub Releases (main only)
+        type: boolean
+        default: false
+  push:
+    branches:
+      - main
+    tags:
+      - 'desktop-v*'
+    paths:
+      - 'desktop/**'
+      - '.github/workflows/desktop-release.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-linux-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  RUST_TOOLCHAIN: '1.101.0'
+  PLAYWRIGHT_VERSION: '1.62.1'
+
+jobs:
+  build:
+    if: github.repository == 'Persik1232155/freefall-UI' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/desktop-v'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      artifact: ${{ steps.version.outputs.artifact }}
+
+    steps:
+      - name: Checkout the selected commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Validate version and desktop tag
+        id: version
+        env:
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(python3 - <<'PY'
+          import json, pathlib, re, tomllib
+          p = pathlib.Path('desktop/src-tauri')
+          v = tomllib.loads((p / 'Cargo.toml').read_text())['package']['version']
+          assert re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', v)
+          assert v == json.loads((p / 'tauri.conf.json').read_text())['version']
+          assert [x['version'] for x in tomllib.loads((p / 'Cargo.lock').read_text())['package'] if x['name'] == 'freefall-desktop'] == [v]
+          print(v)
+          PY
+          )"
+          if [[ "$REF_TYPE" == tag && "$REF_NAME" != "desktop-v$version" ]]; then
+            echo "::error::Desktop tag must equal desktop-v$version"
+            exit 1
+          fi
+          printf 'version=%s\nartifact=freefall-desktop-linux-%s-%s\n' "$version" "$version" "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+
+      - name: Install Linux build and packaging prerequisites
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build pkg-config curl ca-certificates \
+            libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
+            libdbus-1-dev libpipewire-0.3-dev libx11-dev libxdo-dev \
+            libarchive-tools squashfs-tools desktop-file-utils zstd
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+          rustup override set "$RUST_TOOLCHAIN"
+          rustc --version
+          cargo --version
+
+      - name: Mock Chromium tests with the sandbox enabled
+        shell: bash
+        working-directory: desktop
+        run: |
+          set -euo pipefail
+          pw="$RUNNER_TEMP/freefall-ui-test"
+          npm install --prefix "$pw" --ignore-scripts --no-audit --no-fund --save-exact "playwright@$PLAYWRIGHT_VERSION"
+          "$pw/node_modules/.bin/playwright" install --with-deps chromium
+          export NODE_PATH="$pw/node_modules"
+          export FREEFALL_CHROME="$(node -p "require('playwright').chromium.executablePath()")"
+          test -x "$FREEFALL_CHROME"
+          mkdir -p screenshots
+          for script in integration-test.cjs workspace-test.cjs advanced-test.cjs palette-test.cjs utilities-test.cjs motion-test.cjs; do
+            timeout 180 node "$script"
+          done
+
+      - name: Verify original core, test and package Linux x86-64
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash desktop/scripts/package-linux.sh "$RUNNER_TEMP/freefall-release"
+          cd "$RUNNER_TEMP/freefall-release"
+          sha256sum -c SHA256SUMS-desktop-*.txt
+
+      - name: Upload verified build artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ${{ steps.version.outputs.artifact }}
+          path: ${{ runner.temp }}/freefall-release/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  release:
+    needs: build
+    if: github.repository == 'Persik1232155/freefall-UI' && (startsWith(github.ref, 'refs/tags/desktop-v') || (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Build and publish Freefall Desktop v0.5.0 on Linux' && needs.build.outputs.version == '0.5.0') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish_release))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download the verified packages from this run only
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: ${{ needs.build.outputs.artifact }}
+          path: release
+
+      - name: Check packages and publish the desktop release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+          REF_TYPE: ${{ github.ref_type }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag="desktop-v$VERSION"
+          if [[ "$REF_TYPE" == tag ]]; then
+            test "$GITHUB_REF_NAME" = "$tag"
+          fi
+          app="Freefall-Desktop-$VERSION-linux-x86_64.AppImage"
+          arch="freefall-desktop-bin-$VERSION-1-x86_64.pkg.tar.zst"
+          sums="SHA256SUMS-desktop-$VERSION.txt"
+          cd release
+          test "$(find . -maxdepth 1 -type f | wc -l)" -eq 3
+          test -f "$app" && test -f "$arch" && test -f "$sums"
+          expected="$(printf '%s\n' "$app" "$arch" | sort)"
+          actual="$(awk '{print $2}' "$sums" | sort)"
+          test "$actual" = "$expected"
+          sha256sum --strict -c "$sums"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::Release $tag already exists (possibly a draft). Review it manually; no assets will be overwritten."
+            exit 1
+          fi
+
+          remote="https://github.com/$GITHUB_REPOSITORY.git"
+          tag_commit() {
+            local refs peeled plain
+            refs="$(git ls-remote --tags "$remote" "refs/tags/$tag" "refs/tags/$tag^{}")"
+            peeled="$(awk -v ref="refs/tags/$tag^{}" '$2 == ref {print $1}' <<<"$refs")"
+            plain="$(awk -v ref="refs/tags/$tag" '$2 == ref {print $1}' <<<"$refs")"
+            printf '%s' "${peeled:-$plain}"
+          }
+          existing="$(tag_commit)"
+          args=(--repo "$GITHUB_REPOSITORY" --draft --title "Freefall Desktop $VERSION (Linux x86-64)")
+          if [[ -n "$existing" ]]; then
+            test "$existing" = "$GITHUB_SHA" || { echo "::error::Existing desktop tag points to a different commit"; exit 1; }
+            args+=(--verify-tag)
+          else
+            test "$REF_TYPE" != tag
+            args+=(--target "$GITHUB_SHA")
+          fi
+
+          cat > "$RUNNER_TEMP/desktop-release-notes.md" <<NOTES
+          # Freefall Desktop $VERSION
+
+          Linux x86-64 desktop shell for the unchanged Freefall v0.3.1 engine.
+
+          - Arch/CachyOS: open the .pkg.tar.zst using your graphical package manager when available.
+          - Thin AppImage: mark executable in your file manager. Requires glibc 2.39 or newer, GTK 3, WebKitGTK 4.1, PipeWire and a FUSE-capable Linux desktop.
+          - SHA-256 checksums in $sums.
+
+          Native release tests and mock Chromium UI scenarios passed. The original engine checksum and embedded UI assets were verified in both packages. No live engine, screen capture, model providers or native desktop sessions were exercised in CI.
+
+          Windows and macOS desktop shell builds are not included. The original upstream installers are distinct from this project.
+
+          Built from commit $GITHUB_SHA.
+          NOTES
+          gh release create "$tag" "$app" "$arch" "$sums" "${args[@]}" --notes-file "$RUNNER_TEMP/desktop-release-notes.md"
+          test "$(tag_commit)" = "$GITHUB_SHA"
+          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,assets > "$RUNNER_TEMP/desktop-release.json"
+          python3 - "$RUNNER_TEMP/desktop-release.json" "$app" "$arch" "$sums" <<'PY'
+          import json, pathlib, sys
+          release = json.loads(pathlib.Path(sys.argv[1]).read_text())
+          assert release['isDraft']
+          actual = {a['name']: a['size'] for a in release['assets']}
+          expected = {p: pathlib.Path(p).stat().st_size for p in sys.argv[2:]}
+          assert actual == expected, (actual, expected)
+          PY
+          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false
+          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json url,isDraft
