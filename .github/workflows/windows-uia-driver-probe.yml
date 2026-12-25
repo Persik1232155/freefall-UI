@@ -1,4 +1,4 @@
-name: Verify exact Windows native model consent dialog (no desktop build)
+name: Verify exact Windows native timeout selection (no desktop build)
 on:
   push:
     branches:
@@ -123,18 +123,22 @@ jobs:
                   Write-Host ('PASS native form-method=dialog confirmation action method='+($confirm|ConvertFrom-Json).method)
                   & $ps -NoProfile -STA -File $driver -TargetPid $proc.Id -Operation type -Name 'Synthetic text input' -Type Edit -Value 'FREEFALL NATIVE PROBE' -AutomationId 'prompt'
                   if ($LASTEXITCODE -ne 0) {throw 'Corrected driver native typing failed'}
-                  & $ps -NoProfile -STA -File $driver -TargetPid $proc.Id -Operation select -Name 'Task timeout' -Type ComboBox -Value '300 seconds' -AutomationId 'timeout'
-                  if ($LASTEXITCODE -ne 0) {throw 'Corrected driver native select failed'}
+                  $selection=& $ps -NoProfile -STA -File $driver -TargetPid $proc.Id -Operation select -Name 'Task timeout' -Type ComboBox -Value '300 seconds' -AutomationId 'timeout'
+                  if ($LASTEXITCODE -ne 0 -or ($selection|ConvertFrom-Json).selectedValue -cne '300 seconds') {throw 'Corrected driver native select failed'}
+                  Start-Sleep -Milliseconds 500
+                  $selected=& $ps -NoProfile -STA -File $driver -TargetPid $proc.Id -Operation selected -Name 'Task timeout' -Type ComboBox -Value '300 seconds' -AutomationId 'timeout'
+                  if ($LASTEXITCODE -ne 0 -or ($selected|ConvertFrom-Json).selectedValue -cne '300 seconds') {throw 'Collapsed native timeout choice was not retained'}
+                  Write-Host 'PASS native collapsed exact selected timeout 300 seconds'
                   $sync=& $ps -NoProfile -STA -File $driver -TargetPid $proc.Id -Operation click -Name 'Enable synchronization' -Type CheckBox -AutomationId 'opencode-sync'
                   if ($LASTEXITCODE -ne 0) {throw 'Native checkbox toggle failed'}
                   Write-Host ('PASS native checkbox method='+($sync|ConvertFrom-Json).method)
                   $until=(Get-Date).AddSeconds(10);$action=$null
                   while((Get-Date) -lt $until) {
                     if(Test-Path ($status+'.action')) {try {$action=Get-Content ($status+'.action') -Raw | ConvertFrom-Json}catch{}}
-                    if($action -and $action.clicked -and $action.opened -and $action.row -and $action.confirmed -and $action.uncheckedSync -and !$action.wrong -and $action.typed -eq 'FREEFALL NATIVE PROBE' -and $action.choice -eq '300 seconds'){break}
+                    if($action -and $action.clicked -and $action.opened -and $action.row -and $action.confirmed -and $action.uncheckedSync -and !$action.wrong -and $action.typed -eq 'FREEFALL NATIVE PROBE' -and $action.choice -eq '300'){break}
                     Start-Sleep -Milliseconds 100
                   }
-                  $uia=[bool]($action -and $action.clicked -and $action.opened -and $action.row -and $action.confirmed -and $action.uncheckedSync -and !$action.wrong -and $action.typed -eq 'FREEFALL NATIVE PROBE' -and $action.choice -eq '300 seconds')
+                  $uia=[bool]($action -and $action.clicked -and $action.opened -and $action.row -and $action.confirmed -and $action.uncheckedSync -and !$action.wrong -and $action.typed -eq 'FREEFALL NATIVE PROBE' -and $action.choice -eq '300')
                   if(!$uia){throw 'Independent WebView2 click, type and select event marker mismatch'}
                   Write-Host ("PASS exact corrected PowerShell driver genuine native click, typing and select: "+($action | ConvertTo-Json -Compress))
                 }
