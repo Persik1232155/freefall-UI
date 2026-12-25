@@ -54,7 +54,8 @@
       "resources/core/Freefall-linux-x86_64.AppImage",
       "resources/core/SHA256SUMS",
       "resources/core/CORE-BUILD.txt",
-      "../LICENSE-UPSTREAM"
+      "../LICENSE-UPSTREAM",
+      "../LICENSE-OPENCODE"
     ],
     "category": "Utility",
     "shortDescription": "Desktop workspace for Freefall",

@@ -35,6 +35,7 @@ const PROVIDERS: &[ProviderInfo] = &[
     ProviderInfo { id: "vllm", name: "vLLM", description: "Local or self-hosted OpenAI-compatible server", default_model: "", default_base_url: Some("http://localhost:8000/v1"), auth: "optional", available: true },
     ProviderInfo { id: "vercel", name: "Vercel AI Gateway", description: "Vercel gateway · API key", default_model: "", default_base_url: Some("https://ai-gateway.vercel.sh/v1"), auth: "api-key", available: true },
     ProviderInfo { id: "openai-compatible", name: "OpenAI compatible", description: "Custom Chat Completions endpoint · HTTPS or local HTTP", default_model: "", default_base_url: Some("http://localhost:8000/v1"), auth: "optional", available: true },
+    ProviderInfo { id: "openai-compatible-key", name: "OpenAI compatible", description: "Custom Chat Completions endpoint · HTTPS or local HTTP", default_model: "", default_base_url: None, auth: "api-key", available: true },
 ];
 
 #[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
@@ -85,7 +86,7 @@ pub struct OpenCodeImport {
 fn info(id: &str) -> Option<&'static ProviderInfo> { PROVIDERS.iter().find(|p| p.id == id) }
 
 fn core_vendor(id: &str) -> &str {
-    match id { "grok" | "kimi" | "vertex" => "openai-compatible", other => other }
+    match id { "grok" | "kimi" | "vertex" | "openai-compatible-key" => "openai-compatible", other => other }
 }
 
 fn key_vendor(id: &str) -> &str {
@@ -217,6 +218,30 @@ pub fn provider_settings(app: AppHandle) -> Result<ProviderSettings, String> {
 #[tauri::command]
 pub fn save_provider_settings(app: AppHandle, settings: ProviderSettings) -> Result<ProviderSettings, String> { write_settings(&settings_path(&app)?, settings) }
 
+#[derive(Deserialize)]
+#[serde(rename_all="camelCase")]
+struct OpenCodeChatPackage {package:String,provider:String,api:String,kind:String,auth:String,base_url:Option<String>,#[serde(default)] legacy_packages:Vec<String>}
+fn upstream_chat_package(package:&str)->Option<&'static OpenCodeChatPackage>{
+    static PACKAGES:OnceLock<Vec<OpenCodeChatPackage>>=OnceLock::new();
+    let package=package.strip_prefix("aisdk:").unwrap_or(package);
+    PACKAGES.get_or_init(||serde_json::from_str(include_str!("providers/opencode-chat-packages.json")).expect("pinned OpenCode package data")).iter().find(|p|p.api=="chat-completions"&&p.kind=="language"&&p.auth=="api-key"&&p.base_url.is_some()&&(p.package==package||p.legacy_packages.iter().any(|alias|alias==package)))
+}
+fn source_chat_route(id:&str,def:Option<&Value>,model:Option<&Value>)->Option<(&'static str,String)>{
+    let canonical=model.and_then(|d|d.get("canonical")).or_else(||def.and_then(|d|d.get("canonical"))).and_then(Value::as_str).unwrap_or(id);
+    let package=model.and_then(|d|d.get("package").or_else(||d.get("npm")).or_else(||d.pointer("/api/npm"))).or_else(||def.and_then(|d|d.get("package").or_else(||d.get("npm")))).and_then(Value::as_str)?;
+    let driver=upstream_chat_package(package)?;
+    let default=driver.base_url.as_deref()?;
+    let explicit=[model,def].into_iter().flatten().any(|v|v.pointer("/settings/baseURL").or_else(||v.pointer("/options/baseURL")).or_else(||v.pointer("/api/url").filter(|v|v.as_str()!=Some(""))).or_else(||v.get("api").filter(|v|v.is_string())).is_some());
+    let mut url=if explicit{import_endpoint(def,model,"openai-compatible").ok().flatten()?}else if canonical==driver.provider{default.to_owned()}else{return None;};
+    if driver.provider=="deepinfra"&&!url.ends_with("/openai"){url.push_str("/openai");}
+    let parsed=checked_url(&url).ok()?;
+    if !safe_opencode_path(parsed.path())||url.ends_with("/chat/completions")||url.contains("/inference/go/"){return None;}
+    if driver.provider=="opencode"&&(id=="opencode-go"||canonical=="opencode-go"){return None;}
+    let direct=match driver.provider.as_str(){"deepseek" if url==default||url=="https://api.deepseek.com"=>Some("deepseek"),"moonshotai" if url==default=>Some("kimi"),"openrouter" if url==default=>Some("openrouter"),_=>None};
+    if let Some(native)=direct{if native=="deepseek"{url="https://api.deepseek.com".into();}return Some((native,url));}
+    Some((if loopback(parsed.host_str()?){"openai-compatible"}else{"openai-compatible-key"},url))
+}
+
 fn map_opencode(id: &str, definition: Option<&Value>, model: Option<&Value>) -> Option<&'static str> {
     let canonical=model.and_then(|d|d.get("canonical")).or_else(||definition.and_then(|d|d.get("canonical"))).and_then(Value::as_str).unwrap_or(id);
     let known = match canonical {
@@ -258,7 +283,7 @@ fn safe_opencode_path(path:&str)->bool {
 }
 
 fn import_endpoint(def: Option<&Value>, model: Option<&Value>, mapped: &str) -> Result<Option<String>, ()> {
-    fn endpoint(v:&Value)->Option<&Value>{v.pointer("/settings/baseURL").or_else(||v.pointer("/options/baseURL")).or_else(||v.pointer("/api/url")).or_else(||v.get("api").filter(|a|a.is_string()))}
+    fn endpoint(v:&Value)->Option<&Value>{v.pointer("/settings/baseURL").or_else(||v.pointer("/options/baseURL")).or_else(||v.pointer("/api/url").filter(|v|v.as_str()!=Some(""))).or_else(||v.get("api").filter(|a|a.is_string()))}
     let base = model.and_then(endpoint).or_else(||def.and_then(endpoint));
     let Some(base) = base else {
         return if mapped == "openai-compatible" || mapped == "vertex" { Err(()) } else { Ok(None) };
@@ -291,21 +316,22 @@ fn profile_from(model_ref: &str, map: &serde_json::Map<String, Value>) -> Result
     if !metadata_id(provider) || !metadata_id(model_id) { return Err(()); }
     let def = map.get(provider);
     let model_def = def.and_then(|v| v.get("models")).and_then(|v| v.get(model_id));
-    let mapped = map_opencode(provider, def, model_def);
+    let source_route=source_chat_route(provider,def,model_def);
+    let mapped=source_route.as_ref().map(|(id,_)|*id).or_else(||map_opencode(provider, def, model_def));
     let model = model_def.and_then(|v| v.get("modelID").or_else(||v.pointer("/api/id")).or_else(|| v.get("id"))).and_then(Value::as_str).unwrap_or(model_id);
     if !metadata_id(model) { return Err(()); }
     let normalized = if mapped == Some("vertex") && model.starts_with("gemini-") { format!("google/{model}") } else { model.to_owned() };
     let p = mapped.and_then(info);
     let settings = mapped.and_then(|id| {
-        let base_url = import_endpoint(def, model_def, id).ok()?;
+        let base_url=if let Some((_,url))=&source_route{Some(url.clone())}else{import_endpoint(def, model_def, id).ok()?};
         validate(ProviderSettings { provider:id.into(), model:normalized.clone(), base_url, open_code_sync:true }).ok()
     });
     let base_url = settings.as_ref().and_then(|s| s.base_url.clone()).or_else(|| import_endpoint(def,model_def,"openai-compatible").ok().flatten());
     let custom_request=[def,model_def].into_iter().flatten().any(|d|d.get("manualSetup").and_then(Value::as_bool)==Some(true));
     let enabled = [def,model_def].into_iter().flatten().all(|d|d.get("enabled").and_then(Value::as_bool)!=Some(false)&&d.get("disabled").and_then(Value::as_bool)!=Some(true)&&d.get("activation").and_then(Value::as_str)!=Some("disabled")&&d.get("manualSetup").and_then(Value::as_bool)!=Some(true));
     let vision=model_def.and_then(model_vision);
-    let unavailable_reason=if vision==Some(false){Some("Image input required")}else if custom_request{Some("OpenCode requires custom request settings")}else if !enabled{Some("Model disabled in OpenCode")}else if provider=="opencode"&&(model_id.ends_with("-free")||model_def.and_then(|d|d.get("openCodeFree")).and_then(Value::as_bool)==Some(true)){Some("Free model restricted to OpenCode")}else if mapped.is_none(){Some("Unsupported provider protocol")}else if settings.is_none(){Some("Model endpoint missing or unsupported")}else if p.is_none_or(|p|!p.available){Some("Provider unavailable on this platform")}else{None};
-    let fallback_name = if mapped == Some("openai-compatible") && provider != "openai-compatible" { provider.to_owned() } else { p.map(|x| x.name.to_owned()).unwrap_or_else(|| provider.to_owned()) };
+    let unavailable_reason=if vision==Some(false)||(source_route.is_some()&&vision.is_none()){Some("Image input required")}else if custom_request{Some("OpenCode requires custom request settings")}else if !enabled{Some("Model disabled in OpenCode")}else if provider=="opencode"&&(model_id.ends_with("-free")||model_def.and_then(|d|d.get("openCodeFree")).and_then(Value::as_bool)==Some(true)){Some("Free model restricted to OpenCode")}else if mapped.is_none(){Some("Unsupported provider protocol")}else if settings.is_none(){Some("Model endpoint missing or unsupported")}else if p.is_none_or(|p|!p.available){Some("Provider unavailable on this platform")}else{None};
+    let fallback_name = if matches!(mapped,Some("openai-compatible"|"openai-compatible-key")) && provider != "openai-compatible" { provider.to_owned() } else { p.map(|x| x.name.to_owned()).unwrap_or_else(|| provider.to_owned()) };
     Ok(ImportedProfile { id: mapped.map(str::to_owned).unwrap_or_else(|| provider.to_owned()), name: metadata_name(def.and_then(|d|d.get("name"))).unwrap_or(fallback_name), model: settings.as_ref().map(|s|s.model.clone()).unwrap_or(normalized), base_url, auth:p.map(|p|p.auth).unwrap_or("manual").into(), available:unavailable_reason.is_none(), original_provider:provider.into(), original_model:model_id.into(), model_name:metadata_name(model_def.and_then(|d|d.get("name"))), sources:vec![], listed_live:false, vision, catalog_only:false, unavailable_reason:unavailable_reason.map(str::to_owned) })
 }
 

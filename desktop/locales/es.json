@@ -635,5 +635,7 @@
   "Free model restricted to OpenCode": "Modelo gratuito exclusivo de OpenCode",
   "Unsupported provider protocol": "Protocolo del proveedor no compatible",
   "Model endpoint missing or unsupported": "Falta el endpoint o no es compatible",
-  "Provider unavailable on this platform": "Proveedor no disponible en esta plataforma"
+  "Provider unavailable on this platform": "Proveedor no disponible en esta plataforma",
+  "Sign in to Codex before starting.": "Inicia sesión en Codex antes de empezar.",
+  "Credential format is invalid.": "El formato de las credenciales no es válido."
 }

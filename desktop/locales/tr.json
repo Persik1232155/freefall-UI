@@ -635,5 +635,7 @@
   "Free model restricted to OpenCode": "Ücretsiz model yalnızca OpenCode içinde kullanılabilir",
   "Unsupported provider protocol": "Sağlayıcı protokolü desteklenmiyor",
   "Model endpoint missing or unsupported": "Model uç noktası eksik veya desteklenmiyor",
-  "Provider unavailable on this platform": "Sağlayıcı bu platformda kullanılamıyor"
+  "Provider unavailable on this platform": "Sağlayıcı bu platformda kullanılamıyor",
+  "Sign in to Codex before starting.": "Başlamadan önce Codex’te oturum aç.",
+  "Credential format is invalid.": "Kimlik bilgisi biçimi geçersiz."
 }

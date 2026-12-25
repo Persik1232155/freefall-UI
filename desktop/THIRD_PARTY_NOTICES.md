@@ -6,6 +6,7 @@ Original desktop additions: MIT + NO CLAUDE (MITNC-1.0). The following material 
 - GSAP and Flip 3.15.1: original distribution and notices in [ui/vendor](ui/vendor/NOTICE.txt), subject to the [GSAP Standard No Charge license](https://gsap.com/standard-license/). They are not relicensed under MIT.
 - DM Sans, Lora and Inter: license files in [ui/fonts](ui/fonts).
 - Provider brand artwork: [ui/brands/NOTICE.txt](ui/brands/NOTICE.txt). The marks identify providers; no endorsement or affiliation is claimed.
+- OpenCode transport package metadata, MIT: [pinned generated capability table](https://github.com/anomalyco/opencode/blob/16cf4bee32b7d609fbd7e6116464d10e2fff60dc/packages/core/src/provider-packages.generated.ts), filtered to language/Chat Completions/API-key declarations; verified direct endpoint defaults and legacy SDK aliases are Freefall adapter metadata. Upstream license retained in [LICENSE-OPENCODE](LICENSE-OPENCODE).
 - Rust dependencies: license terms remain those declared by their respective packages; versions are pinned in [Cargo.lock](src-tauri/Cargo.lock).
 
 ## Hyprland global shortcuts protocol

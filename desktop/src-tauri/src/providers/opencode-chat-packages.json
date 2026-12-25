@@ -1,0 +1,238 @@
+[
+  {
+    "package": "@opencode/ai/providers/alibaba",
+    "provider": "alibaba",
+    "api": "chat-completions",
+    "kind": "language",
+    "auth": "api-key"
+  },
+  {
+    "package": "@opencode/ai/providers/alibaba/chat",
+    "provider": "alibaba",
+    "api": "chat-completions",
+    "kind": "language",
+    "auth": "api-key"
+  },
+  {
+    "package": "@opencode/ai/providers/azure/chat",
+    "provider": "azure",
+    "api": "chat-completions",
+    "kind": "language",
+    "auth": "api-key"
+  },
+  {
+    "package": "@opencode/ai/providers/baseten",
+    "provider": "baseten",
+    "api": "chat-completions",
+    "kind": "language",
+    "auth": "api-key",
+    "baseUrl": "https://inference.baseten.co/v1",
+    "legacyPackages": []
+  },
+  {
+    "package": "@opencode/ai/providers/cerebras",
+    "provider": "cerebras",
+    "api": "chat-completions",
+    "kind": "language",
+    "auth": "api-key",
+    "baseUrl": "https://api.cerebras.ai/v1",
+    "legacyPackages": [
+      "@ai-sdk/cerebras"
+    ]
+  },
+  {
+    "package": "@opencode/ai/providers/cloudflare-ai-gateway",
+    "provider": "cloudflare-ai-gateway",
+    "api": "chat-completions",
+    "kind": "language",
+    "auth": "api-key"
+  },
+  {
+    "package": "@opencode/ai/providers/cloudflare-workers-ai",
+    "provider": "cloudflare-workers-ai",
+    "api": "chat-completions",
+    "kind": "language",
+    "auth": "api-key"
+  },
+  {
+    "package": "@opencode/ai/providers/cohere/chat",
+    "provider": "cohere",
+    "api": "chat-completions",
+    "kind": "language",
+    "auth": "api-key"
+  },
+  {
+    "package": "@opencode/ai/providers/deepinfra",
+    "provider": "deepinfra",
+    "api": "chat-completions",
+    "kind": "language",
+    "auth": "api-key",
+    "baseUrl": "https://api.deepinfra.com/v1/openai",
+    "legacyPackages": [
+      "@ai-sdk/deepinfra"
+    ]
+  },
+  {
+    "package": "@opencode/ai/providers/deepseek",
+    "provider": "deepseek",
+    "api": "chat-completions",
+    "kind": "language",
+    "auth": "api-key",
+    "baseUrl": "https://api.deepseek.com/v1",
+    "legacyPackages": [
+      "@ai-sdk/deepseek"
+    ]
+  },
+  {
+    "package": "@opencode/ai/providers/digitalocean",
+    "provider": "digitalocean",
+    "api": "chat-completions",
+    "kind": "language",
+    "auth": "api-key",
+    "baseUrl": "https://inference.do-ai.run/v1",
+    "legacyPackages": []
+  },
+  {
+    "package": "@opencode/ai/providers/fireworks",
+    "provider": "fireworks",
+    "api": "chat-completions",
+    "kind": "language",
+    "auth": "api-key",
+    "baseUrl": "https://api.fireworks.ai/inference/v1",
+    "legacyPackages": [
+      "@ai-sdk/fireworks"
+    ]
+  },
+  {
+    "package": "@opencode/ai/providers/groq",
+    "provider": "groq",
+    "api": "chat-completions",
+    "kind": "language",
+    "auth": "api-key",
+    "baseUrl": "https://api.groq.com/openai/v1",
+    "legacyPackages": [
+      "@ai-sdk/groq"
+    ]
+  },
+  {
+    "package": "@opencode/ai/providers/meta/chat",
+    "provider": "meta",
+    "api": "chat-completions",
+    "kind": "language",
+    "auth": "api-key"
+  },
+  {
+    "package": "@opencode/ai/providers/minimax/chat",
+    "provider": "minimax",
+    "api": "chat-completions",
+    "kind": "language",
+    "auth": "api-key"
+  },
+  {
+    "package": "@opencode/ai/providers/moonshot",
+    "provider": "moonshotai",
+    "api": "chat-completions",
+    "kind": "language",
+    "auth": "api-key",
+    "baseUrl": "https://api.moonshot.ai/v1",
+    "legacyPackages": [
+      "@ai-sdk/moonshotai"
+    ]
+  },
+  {
+    "package": "@opencode/ai/providers/moonshot/chat",
+    "provider": "moonshotai",
+    "api": "chat-completions",
+    "kind": "language",
+    "auth": "api-key",
+    "baseUrl": "https://api.moonshot.ai/v1",
+    "legacyPackages": []
+  },
+  {
+    "package": "@opencode/ai/providers/openai-compatible",
+    "provider": "openai-compatible",
+    "api": "chat-completions",
+    "kind": "language",
+    "auth": "api-key"
+  },
+  {
+    "package": "@opencode/ai/providers/openai/chat",
+    "provider": "openai",
+    "api": "chat-completions",
+    "kind": "language",
+    "auth": "api-key"
+  },
+  {
+    "package": "@opencode/ai/providers/opencode",
+    "provider": "opencode",
+    "api": "chat-completions",
+    "kind": "language",
+    "auth": "api-key",
+    "baseUrl": "https://opencode.ai/inference/openai/v1",
+    "legacyPackages": []
+  },
+  {
+    "package": "@opencode/ai/providers/openrouter",
+    "provider": "openrouter",
+    "api": "chat-completions",
+    "kind": "language",
+    "auth": "api-key",
+    "baseUrl": "https://openrouter.ai/api/v1",
+    "legacyPackages": [
+      "@openrouter/ai-sdk-provider"
+    ]
+  },
+  {
+    "package": "@opencode/ai/providers/togetherai",
+    "provider": "togetherai",
+    "api": "chat-completions",
+    "kind": "language",
+    "auth": "api-key",
+    "baseUrl": "https://api.together.xyz/v1",
+    "legacyPackages": [
+      "@ai-sdk/togetherai"
+    ]
+  },
+  {
+    "package": "@opencode/ai/providers/venice",
+    "provider": "venice",
+    "api": "chat-completions",
+    "kind": "language",
+    "auth": "api-key"
+  },
+  {
+    "package": "@opencode/ai/providers/vercel-ai-gateway/chat",
+    "provider": "vercel-ai-gateway",
+    "api": "chat-completions",
+    "kind": "language",
+    "auth": "api-key"
+  },
+  {
+    "package": "@opencode/ai/providers/zai",
+    "provider": "zai",
+    "api": "chat-completions",
+    "kind": "language",
+    "auth": "api-key"
+  },
+  {
+    "package": "@opencode/ai/providers/zai-coding-plan",
+    "provider": "zai-coding-plan",
+    "api": "chat-completions",
+    "kind": "language",
+    "auth": "api-key"
+  },
+  {
+    "package": "@opencode/ai/providers/zai-coding-plan/chat",
+    "provider": "zai-coding-plan",
+    "api": "chat-completions",
+    "kind": "language",
+    "auth": "api-key"
+  },
+  {
+    "package": "@opencode/ai/providers/zai/chat",
+    "provider": "zai",
+    "api": "chat-completions",
+    "kind": "language",
+    "auth": "api-key"
+  }
+]

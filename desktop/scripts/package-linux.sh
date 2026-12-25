@@ -35,7 +35,7 @@ done
 runtime_sha=617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46
 runtime_license_sha=aa154fc9070614bbe7921f89db11efd1dba7a1f3a41685958110e2230f9c0ca1
 core="$desktop/src-tauri/resources/core/Freefall-linux-x86_64.AppImage"
-if [[ "$version" = 0.5.7 && "$revision" =~ ^[34]$ && -n "${FREEFALL_VERIFIED_CORE_DIR:-}" ]]; then
+if [[ "$version" = 0.5.7 && "$revision" =~ ^[345]$ && -n "${FREEFALL_VERIFIED_CORE_DIR:-}" ]]; then
   verified="$FREEFALL_VERIFIED_CORE_DIR"
   expected_core=7f882b6d494b1deb94100d986d611565279ed40193982435092ecd261c30af0c
   expected_patch=78e954c5a5ab084f900990597c459eeaf43274da5607acd8d3d4ad1dabe197d6
@@ -99,6 +99,8 @@ install -Dm644 "$desktop/src-tauri/resources/core/CORE-BUILD.txt" "$resource/res
 install -Dm644 "$desktop/src-tauri/resources/core/CORE-BUILD.txt" "$license/CORE-BUILD.txt"
 install -Dm644 "$desktop/LICENSE-UPSTREAM" "$resource/_up_/LICENSE-UPSTREAM"
 install -Dm644 "$desktop/LICENSE-UPSTREAM" "$license/LICENSE-UPSTREAM"
+install -Dm644 "$desktop/LICENSE-OPENCODE" "$resource/_up_/LICENSE-OPENCODE"
+install -Dm644 "$desktop/LICENSE-OPENCODE" "$license/LICENSE-OPENCODE"
 install -Dm644 "$desktop/LICENSE" "$license/LICENSE"
 install -Dm644 "$desktop/THIRD_PARTY_NOTICES.md" "$license/THIRD_PARTY_NOTICES.md"
 install -Dm644 "$desktop/ui/vendor/NOTICE.txt" "$license/GSAP-NOTICE.txt"
@@ -152,6 +154,7 @@ verify_tree() {
   cmp "$desktop/src-tauri/resources/core/CORE-BUILD.txt" "$root/usr/lib/Freefall Desktop/resources/core/CORE-BUILD.txt"
   grep -aFq "$core_sha" "$root/usr/bin/freefall-desktop"
   cmp "$desktop/LICENSE-UPSTREAM" "$root/usr/lib/Freefall Desktop/_up_/LICENSE-UPSTREAM"
+  cmp "$desktop/LICENSE-OPENCODE" "$root/usr/lib/Freefall Desktop/_up_/LICENSE-OPENCODE"
   test -x "$root/usr/bin/freefall-desktop"
   test -x "$root/usr/bin/freefall-desktop-launch"
   bash -n "$root/usr/bin/freefall-desktop-launch"

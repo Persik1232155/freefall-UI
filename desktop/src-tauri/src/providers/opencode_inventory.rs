@@ -124,15 +124,19 @@ fn projected_fields(value:&Value,model:bool)->Value{
         if let Some(s)=api.get("npm").and_then(Value::as_str).filter(|s|metadata_id(s)){out.insert("npm".into(),Value::String(s.into()));}
         if model{if let Some(s)=api.get("id").and_then(Value::as_str).filter(|s|metadata_id(s)){out.insert("modelID".into(),Value::String(s.into()));}}
     }
-    let protocol_api=if model{value.pointer("/api/chat-completions").filter(|v|v.get("base_url").is_some())}else{None};
+    if model&&value.pointer("/api/chat-completions/path").is_some_and(|p|p.as_str()!=Some("/chat/completions")){out.insert("manualSetup".into(),Value::Bool(true));}
+    let protocol_api=if model{value.pointer("/api/chat-completions").filter(|v|v.get("base_url").is_some()&&v.get("path").is_none_or(|p|p.as_str()==Some("/chat/completions")))}else{None};
     if let Some(api)=protocol_api{if value.get("package").is_none()&&value.get("npm").is_none(){
-        if let Some(pkg)=api.pointer("/sdk/aisdk").and_then(Value::as_str).filter(|p|matches!(*p,"@ai-sdk/openai"|"@ai-sdk/openai-compatible")){out.insert("package".into(),Value::String(pkg.into()));out.insert("protocol".into(),Value::String("chat-completions".into()));}
+        let native=api.pointer("/sdk/opencodeai").and_then(Value::as_str).filter(|p|metadata_id(p));
+        let legacy=api.pointer("/sdk/aisdk").and_then(Value::as_str).filter(|p|matches!(*p,"@ai-sdk/openai"|"@ai-sdk/openai-compatible")||upstream_chat_package(p).is_some());
+        if let Some(pkg)=native.or(legacy){out.insert("package".into(),Value::String(pkg.into()));out.insert("protocol".into(),Value::String("chat-completions".into()));}
     }}
     let endpoint=value.pointer("/settings/baseURL").or_else(||value.pointer("/options/baseURL")).or_else(||value.pointer("/api/url").filter(|v|v.as_str()!=Some(""))).or_else(||value.pointer("/provider/api")).or_else(||value.get("api").filter(|v|v.is_string())).or_else(||protocol_api.and_then(|v|v.get("base_url")));
     if let Some(v)=endpoint{out.insert("settings".into(),serde_json::json!({"baseURL":safe_endpoint(v)}));}
     for key in ["enabled","disabled"]{if let Some(b)=value.get(key).and_then(Value::as_bool){out.insert(key.into(),Value::Bool(b));}}
     if value.get("activation").and_then(Value::as_str)==Some("disabled")||value.get("status").and_then(Value::as_str)==Some("deprecated"){out.insert("disabled".into(),Value::Bool(true));}
     if model{if let Some(vision)=model_vision(value){out.insert("vision".into(),Value::Bool(vision));}
+        if value.get("body").and_then(Value::as_object).is_some_and(|o|!o.is_empty()) || value.get("headers").and_then(Value::as_object).is_some_and(|o|o.keys().any(|k|!k.eq_ignore_ascii_case("authorization"))){out.insert("manualSetup".into(),Value::Bool(true));}
         if value.get("providerID").and_then(Value::as_str)==Some("opencode")&&(value.get("cost").and_then(Value::as_array).is_some_and(|cost|!cost.iter().any(|v|v.get("input").and_then(Value::as_f64).is_some_and(|n|n>0.0)))||value.get("cost").filter(|v|v.is_object()).is_some_and(|cost|cost.get("input").and_then(Value::as_f64)==Some(0.0)&&cost.get("output").and_then(Value::as_f64)==Some(0.0))){out.insert("openCodeFree".into(),Value::Bool(true));}
     }
     Value::Object(out)
@@ -427,6 +431,21 @@ mod tests{
         assert_eq!(installed_major("not a version"),None);
     }
     #[test]
+    fn actual_opencode_v2_4_5_deepseek_package_custom_gateway_imports(){
+        let catalog=v2_catalog(&serde_json::from_str::<Value>(r#"{"data":[{"id":"vision-alias","modelID":"deepseek/custom-vision","providerID":"fixture-deepseek","name":"Fixture vision","package":"@opencode/ai/providers/deepseek","settings":{"baseURL":"http://127.0.0.1:8123/v1"},"capabilities":{"tools":true,"input":["text","image"],"output":["text"]},"variants":[{"id":"low","settings":{"reasoningEffort":"low"},"body":{"thinking":{"type":"enabled"}}},{"id":"high","settings":{"reasoningEffort":"high"},"body":{"thinking":{"type":"enabled"}}},{"id":"max","settings":{"reasoningEffort":"max"},"body":{"thinking":{"type":"enabled"}}}],"time":{"released":0},"cost":[],"status":"active","enabled":true,"limit":{"context":100000,"output":1000}}]}"#).unwrap()).unwrap();
+        let preview=inventory(serde_json::json!({}),vec![],vec![],false,None,None,Some(&catalog),String::new());
+        assert_eq!(preview.profiles.len(),1);
+        let model=&preview.profiles[0];
+        assert!(model.available);
+        assert_eq!(model.original_provider,"fixture-deepseek");
+        assert_eq!(model.original_model,"vision-alias");
+        assert_eq!(model.model,"deepseek/custom-vision");
+        assert_eq!(model.id,"openai-compatible");
+        assert_eq!(model.base_url.as_deref(),Some("http://127.0.0.1:8123/v1"));
+        assert_eq!(model.vision,Some(true));
+        assert_eq!(model.unavailable_reason,None);
+    }
+    #[test]
     fn actual_opencode_v2_4_5_resolved_alias_imports_without_manual_setup(){
         let catalog=v2_catalog(&serde_json::from_str::<Value>(r#"{"data":[{"id":"vision-alias","modelID":"upstream/vision","providerID":"fixture-gateway","name":"Fixture Vision","package":"@opencode/ai/providers/openai-compatible","settings":{"baseURL":"http://127.0.0.1:8123/v1"},"capabilities":{"tools":true,"input":["text","image"],"output":["text"]},"variants":[{"id":"low","settings":{"reasoningEffort":"low"}},{"id":"medium","settings":{"reasoningEffort":"medium"}},{"id":"high","settings":{"reasoningEffort":"high"}}],"time":{"released":0},"cost":[],"status":"active","enabled":true,"limit":{"context":100000,"output":1000}}]}"#).unwrap()).unwrap();
         let preview=inventory(serde_json::json!({}),vec![],vec![],false,None,None,Some(&catalog),String::new());
@@ -458,6 +477,27 @@ mod tests{
         let local=preview.profiles.iter().find(|p|p.original_provider=="local").unwrap();assert!(local.available);assert_eq!(local.model,"local-real");
         let response=preview.profiles.iter().find(|p|p.original_model=="responses-only").unwrap();assert!(!response.available);assert_eq!(response.unavailable_reason.as_deref(),Some("Unsupported provider protocol"));
         let free=preview.profiles.iter().find(|p|p.original_model=="big-pickle").unwrap();assert!(!free.available);assert_eq!(free.unavailable_reason.as_deref(),Some("Free model restricted to OpenCode"));assert!(!serde_json::to_string(&preview).unwrap().contains("SYNTH_SECRET"));
+    }
+    #[test]
+    fn pinned_chat_package_resolution_keeps_real_models_and_credentials_separate(){
+        let live=v2_catalog(&serde_json::json!({"data":[
+            {"providerID":"my-deepseek","canonical":"deepseek","id":"vision-alias","modelID":"deepseek/custom-vision","package":"@opencode/ai/providers/deepseek","settings":{"baseURL":"https://gateway.example/openai/v1","apiKey":"SYNTH_SECRET"},"capabilities":{"input":["text","image/png"]},"enabled":true},
+            {"providerID":"groq","id":"vision","modelID":"vendor/vision","package":"@opencode/ai/providers/groq","capabilities":{"input":["text","image"]},"enabled":true},
+            {"providerID":"togetherai","id":"vision","modelID":"vendor/vision","package":"@opencode/ai/providers/togetherai","capabilities":{"input":["text","image"]},"enabled":true},
+            {"providerID":"cerebras","id":"vision","modelID":"vendor/vision","package":"@opencode/ai/providers/cerebras","capabilities":{"input":["text","image"]},"enabled":true},
+            {"providerID":"local-deepseek","id":"alias","modelID":"vision-real","package":"@opencode/ai/providers/deepseek","settings":{"baseURL":"http://127.0.0.1:8123/v1"},"capabilities":{"input":["text","image"]},"enabled":true},
+            {"providerID":"cloudflare-ai-gateway","id":"gateway","package":"@opencode/ai/providers/cloudflare-ai-gateway","settings":{"baseURL":"https://gateway.ai.cloudflare.com/v1"},"capabilities":{"input":["text","image"]},"enabled":true},
+            {"providerID":"custom-responses","id":"model","package":"@opencode/ai/providers/openai-compatible/responses","settings":{"baseURL":"https://responses.example/v1"},"capabilities":{"input":["text","image"]},"enabled":true},
+            {"providerID":"alias-with-no-endpoint","id":"model","package":"@opencode/ai/providers/groq","capabilities":{"input":["text","image"]},"enabled":true},
+            {"providerID":"groq","id":"plain","package":"@opencode/ai/providers/groq","capabilities":{"input":["text"]},"enabled":true}
+        ]})).unwrap();
+        let registry=public_catalog(r#"{"vendor":{"models":{"vision":{"modalities":{"input":["text","image"]},"api":{"chat-completions":{"base_url":"https://vendor.example/v1","sdk":{"aisdk":"@ai-sdk/togetherai","opencodeai":"@opencode/ai/providers/togetherai"}}}},"not-listed":{}}}}"#).unwrap();
+        let cli=cli_catalog("vendor/vision").unwrap();
+        let preview=inventory(serde_json::json!({}),vec![],vec![],false,Some(&registry),Some(&live),Some(&cli),String::new());
+        for (provider,base) in [("my-deepseek","https://gateway.example/openai/v1"),("groq","https://api.groq.com/openai/v1"),("togetherai","https://api.together.xyz/v1"),("cerebras","https://api.cerebras.ai/v1"),("vendor","https://vendor.example/v1")]{let p=preview.profiles.iter().find(|p|p.original_provider==provider&&p.original_model!="plain").unwrap();assert!(p.available,"{provider}");assert_eq!(p.base_url.as_deref(),Some(base));assert_eq!(p.id,"openai-compatible-key");assert_eq!(p.auth,"api-key");let settings=ProviderSettings{provider:p.id.clone(),model:p.model.clone(),base_url:p.base_url.clone(),open_code_sync:true};assert!(provider_launch_env(&settings,None).is_err());assert!(provider_launch_env(&settings,Some("synthetic-key")).unwrap().iter().any(|(k,v)|k=="FREEFALL_PROVIDER"&&v.starts_with("openai-compatible:")));}
+        let local=preview.profiles.iter().find(|p|p.original_provider=="local-deepseek").unwrap();assert!(local.available);assert_eq!(local.id,"openai-compatible");assert_eq!(local.model,"vision-real");
+        for id in ["cloudflare-ai-gateway","custom-responses","alias-with-no-endpoint"]{assert!(!preview.profiles.iter().find(|p|p.original_provider==id).unwrap().available);}
+        assert!(!preview.profiles.iter().find(|p|p.original_model=="plain").unwrap().available);assert!(!preview.profiles.iter().any(|p|p.original_model=="not-listed"));assert!(!serde_json::to_string(&preview).unwrap().contains("SYNTH_SECRET"));
     }
     #[test]
     fn loopback_api_entrypoint_gets_only_catalog_without_auth_headers(){

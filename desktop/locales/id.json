@@ -635,5 +635,7 @@
   "Free model restricted to OpenCode": "Model gratis hanya tersedia di OpenCode",
   "Unsupported provider protocol": "Protokol penyedia tidak didukung",
   "Model endpoint missing or unsupported": "Endpoint model tidak ada atau tidak didukung",
-  "Provider unavailable on this platform": "Penyedia tidak tersedia di platform ini"
+  "Provider unavailable on this platform": "Penyedia tidak tersedia di platform ini",
+  "Sign in to Codex before starting.": "Masuk ke Codex sebelum memulai.",
+  "Credential format is invalid.": "Format kredensial tidak valid."
 }

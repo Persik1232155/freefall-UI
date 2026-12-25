@@ -635,5 +635,7 @@
   "Free model restricted to OpenCode": "Mô hình miễn phí chỉ dùng trong OpenCode",
   "Unsupported provider protocol": "Không hỗ trợ giao thức nhà cung cấp",
   "Model endpoint missing or unsupported": "Thiếu hoặc không hỗ trợ điểm cuối mô hình",
-  "Provider unavailable on this platform": "Nhà cung cấp không khả dụng trên nền tảng này"
+  "Provider unavailable on this platform": "Nhà cung cấp không khả dụng trên nền tảng này",
+  "Sign in to Codex before starting.": "Đăng nhập vào Codex trước khi bắt đầu.",
+  "Credential format is invalid.": "Định dạng thông tin xác thực không hợp lệ."
 }

@@ -70,6 +70,7 @@ jobs:
           if [[ "$REF_TYPE" == branch && "$REF_NAME" == main && "$COMMIT_MESSAGE" == "Build Freefall Desktop v0.5.7 revision 2" && "$version" == 0.5.7 ]]; then revision=2; fi
           if [[ "$REF_TYPE" == branch && "$REF_NAME" == main && "$COMMIT_MESSAGE" == "Build Freefall Desktop v0.5.7 revision 3" && "$version" == 0.5.7 ]]; then revision=3; fi
           if [[ "$REF_TYPE" == branch && "$REF_NAME" == main && "$COMMIT_MESSAGE" == "Build Freefall Desktop v0.5.7 revision 4" && "$version" == 0.5.7 ]]; then revision=4; fi
+          if [[ "$REF_TYPE" == branch && "$REF_NAME" == main && "$COMMIT_MESSAGE" == "Build Freefall Desktop v0.5.7 revision 5" && "$version" == 0.5.7 ]]; then revision=5; fi
           printf 'version=%s\nartifact=freefall-desktop-linux-%s-r%s-%s\nrevision=%s\n' "$version" "$version" "$revision" "$GITHUB_SHA" "$revision" >> "$GITHUB_OUTPUT"
 
       - name: Install Linux build and packaging prerequisites
@@ -101,19 +102,22 @@ jobs:
           mkdir -p screenshots
           node build-locales.cjs
           git diff --exit-code -- ui/locales
-          for script in integration-test.cjs workspace-test.cjs advanced-test.cjs palette-test.cjs utilities-test.cjs motion-test.cjs composer-test.cjs localization-test.cjs hotkey-test.cjs opencode-inventory-test.cjs; do
+          for script in integration-test.cjs workspace-test.cjs advanced-test.cjs palette-test.cjs utilities-test.cjs motion-test.cjs composer-test.cjs composer-start-test.cjs localization-test.cjs hotkey-test.cjs opencode-inventory-test.cjs; do
             timeout 180 node "$script"
           done
 
       - name: Recover unchanged checksummed core from verified previous revision
-        if: steps.version.outputs.revision == '3' || steps.version.outputs.revision == '4'
+        if: steps.version.outputs.revision == '3' || steps.version.outputs.revision == '4' || steps.version.outputs.revision == '5'
         env:
           REVISION: ${{ steps.version.outputs.revision }}
         shell: bash
         run: |
           set -euo pipefail
           archive="$RUNNER_TEMP/verified-prior.pkg.tar.zst"
-          if [[ "$REVISION" = 4 ]]; then
+          if [[ "$REVISION" = 5 ]]; then
+            prior=4
+            expected=8e34c6035b65fe286e42c110bd01850ff3909824463ca00b5da8dd660a50ef54
+          elif [[ "$REVISION" = 4 ]]; then
             prior=3
             expected=9c0be49b3badec4e6cec853c7be68c2eb5df8c654d2ac3b91013e96977fbff73
           else

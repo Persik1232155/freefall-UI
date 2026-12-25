@@ -635,5 +635,7 @@
   "Free model restricted to OpenCode": "Бесплатная модель доступна только в OpenCode",
   "Unsupported provider protocol": "Протокол провайдера не поддерживается",
   "Model endpoint missing or unsupported": "Адрес API отсутствует или не поддерживается",
-  "Provider unavailable on this platform": "Провайдер недоступен на этой платформе"
+  "Provider unavailable on this platform": "Провайдер недоступен на этой платформе",
+  "Sign in to Codex before starting.": "Войдите в Codex перед запуском.",
+  "Credential format is invalid.": "Неверный формат учётных данных."
 }
