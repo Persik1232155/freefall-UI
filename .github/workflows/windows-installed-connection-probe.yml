@@ -67,6 +67,10 @@ jobs:
           $env:FREEFALL_OPENCODE_230=$old
           $env:FREEFALL_OPENCODE_267=Join-Path $env:FREEFALL_INSTALLED_CONNECTION_ROOT 'runtime/opencode.exe'
           $env:FREEFALL_PORTABLE_HELPER=Join-Path $env:FREEFALL_INSTALLED_CONNECTION_ROOT 'portable-profile.mjs'
+          $originalHash=(Get-FileHash $env:FREEFALL_PORTABLE_HELPER -Algorithm SHA256).Hash.ToLowerInvariant()
+          if($originalHash -ne 'bcd5f4bd91213505b52d0f727152e78fda68b12e9de8b83de313f1912395dca5'){throw 'Original helper hash mismatch before diagnostic instrumentation'}
+          Copy-Item -LiteralPath 'desktop/windows-service-probe/portable-profile-diagnostic.mjs' -Destination $env:FREEFALL_PORTABLE_HELPER -Force
+          Write-Host ('DIAGNOSTIC-ONLY helper stage/errno instrumentation SHA256 '+(Get-FileHash $env:FREEFALL_PORTABLE_HELPER -Algorithm SHA256).Hash)
           $node=Join-Path $env:FREEFALL_INSTALLED_CONNECTION_ROOT 'runtime/node.exe'
           $env:FREEFALL_CI_LOOPBACK_GUARD='1'
           try{& $node desktop/windows-service-probe/installed-layout-fixture.mjs saved;if($LASTEXITCODE){exit $LASTEXITCODE}}
