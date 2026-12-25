@@ -88,10 +88,10 @@ jobs:
           set -euo pipefail
           pw="$RUNNER_TEMP/freefall-ui-test"
           npm install --prefix "$pw" --ignore-scripts --no-audit --no-fund --save-exact "playwright@$PLAYWRIGHT_VERSION"
-          "$pw/node_modules/.bin/playwright" install --with-deps chromium
           export NODE_PATH="$pw/node_modules"
-          export FREEFALL_CHROME="$(node -p "require('playwright').chromium.executablePath()")"
+          export FREEFALL_CHROME=/opt/google/chrome/chrome
           test -x "$FREEFALL_CHROME"
+          "$FREEFALL_CHROME" --version
           mkdir -p screenshots
           for script in integration-test.cjs workspace-test.cjs advanced-test.cjs palette-test.cjs utilities-test.cjs motion-test.cjs; do
             timeout 180 node "$script"
@@ -172,7 +172,8 @@ jobs:
             args+=(--verify-tag)
           else
             test "$REF_TYPE" != tag
-            args+=(--target "$GITHUB_SHA")
+            gh api "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$tag" -f "sha=$GITHUB_SHA" >/dev/null
+            args+=(--verify-tag)
           fi
 
           cat > "$RUNNER_TEMP/desktop-release-notes.md" <<NOTES
