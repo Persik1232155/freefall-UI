@@ -11,7 +11,11 @@ for row in pathlib.Path('/proc/self/mountinfo').read_text().splitlines():
     mounts[p[4]]=set(p[5].split(','))
 assert all('ro' in mounts[p] for p in ('/','/usr','/proc'))
 assert all('rw' in mounts[p] for p in ('/workspace','/home/qa','/tmp'))
-assert not pathlib.Path('/home/runner').exists() and not pathlib.Path('/root').exists()
+def inaccessible(p):
+    try:return not pathlib.Path(p).exists()
+    except PermissionError:return True
+assert inaccessible('/home/runner') and inaccessible('/root')
+assert pathlib.Path('/home/qa').is_dir() and os.access('/home/qa',os.R_OK|os.W_OK|os.X_OK)
 assert not os.access('/usr',os.W_OK) and not os.access('/',os.W_OK)
 assert os.getcwd()=='/workspace' and not list(pathlib.Path('.').iterdir())
 os.mkdir('confined-probe',0o700)

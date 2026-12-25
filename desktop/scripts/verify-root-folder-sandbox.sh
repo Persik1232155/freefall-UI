@@ -22,6 +22,7 @@ trap cleanup EXIT
 mkdir "$work/home" "$work/fixture" "$work/runtime";chown "$uid:$gid" "$work/home" "$work/fixture" "$work/runtime";chmod 700 "$work/home" "$work/fixture" "$work/runtime"
 mount -t tmpfs -o mode=755,nosuid,nodev tmpfs "$sandbox"
 mkdir -p "$sandbox"/{usr,etc,dev,proc,tmp,run,home/qa,workspace}
+chmod 755 "$sandbox"/{usr,etc,dev,proc,run,home}
 mount --rbind /usr "$sandbox/usr";mount -o remount,bind,ro,nosuid,nodev "$sandbox/usr"
 test "$(findmnt -Rno OPTIONS "$sandbox/usr" | wc -l)" = 1
 findmnt -no OPTIONS "$sandbox/usr" | tr ',' '\n' | grep -Fx ro
@@ -46,7 +47,7 @@ bus="$work/runtime/session.sock"
 runuser -u "$user" -- env -i HOME="$work/home" XDG_RUNTIME_DIR="$work/runtime" DISPLAY=:98 XAUTHORITY="$auth" PATH=/usr/bin:/bin dbus-daemon --session --address="unix:path=$bus" --nofork >/dev/null 2>&1 & dp=$!
 for _ in $(seq 1 60);do if [[ -S /tmp/.X11-unix/X98 && -S "$bus" ]];then break;fi;sleep .2;done
 test -S /tmp/.X11-unix/X98 && test -S "$bus"
-mkdir "$sandbox/tmp/.X11-unix";touch "$sandbox/tmp/.X11-unix/X98" "$sandbox/run/session.sock" "$sandbox/xauth"
+mkdir -m 755 "$sandbox/tmp/.X11-unix";touch "$sandbox/tmp/.X11-unix/X98" "$sandbox/run/session.sock" "$sandbox/xauth"
 mount --bind /tmp/.X11-unix/X98 "$sandbox/tmp/.X11-unix/X98";mount -o remount,bind,ro,nosuid,nodev "$sandbox/tmp/.X11-unix/X98"
 mount --bind "$bus" "$sandbox/run/session.sock";mount -o remount,bind,ro,nosuid,nodev "$sandbox/run/session.sock"
 mount --bind "$auth" "$sandbox/xauth";mount -o remount,bind,ro,nosuid,nodev "$sandbox/xauth"
