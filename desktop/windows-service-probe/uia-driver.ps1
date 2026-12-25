@@ -4,7 +4,8 @@ param(
   [string]$Name='',
   [ValidateSet('','Button','Edit','ComboBox','Text','CheckBox','Hyperlink','ListItem')][string]$Type='',
   [ValidateSet('exact','contains')][string]$Match='exact',
-  [string]$Value=''
+  [string]$Value='',
+  [string]$AutomationId=''
 )
 $ErrorActionPreference='Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:FREEFALL_CI_LOOPBACK_GUARD -ne '1') { throw 'Synthetic Windows CI fixture only' }
@@ -50,7 +51,7 @@ function Elements {
       if (!$e.Current.IsOffscreen -and $b.Width -gt 0 -and $b.Height -gt 0 -and $e.Current.Name) {
         $toggle=$null;$togglePattern=$null
         if ($e.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern,[ref]$togglePattern)) { $toggle=([System.Windows.Automation.TogglePattern]$togglePattern).Current.ToggleState.ToString() }
-        $list+=,[pscustomobject]@{Element=$e;Name=$e.Current.Name;Type=$e.Current.ControlType.ProgrammaticName.Replace('ControlType.','');Enabled=$e.Current.IsEnabled;Toggle=$toggle;Bounds=@([int]$b.X,[int]$b.Y,[int]$b.Width,[int]$b.Height)}
+        $list+=,[pscustomobject]@{Element=$e;Name=$e.Current.Name;Id=$e.Current.AutomationId;Type=$e.Current.ControlType.ProgrammaticName.Replace('ControlType.','');Enabled=$e.Current.IsEnabled;Toggle=$toggle;Bounds=@([int]$b.X,[int]$b.Y,[int]$b.Width,[int]$b.Height)}
       }
     } catch {}
   }
@@ -58,11 +59,11 @@ function Elements {
 }
 $elements=Elements
 if ($Operation -eq 'snapshot') {
-  $safe=@($elements | Select-Object Name,Type,Enabled,Toggle,Bounds)
+  $safe=@($elements | Select-Object Name,Id,Type,Enabled,Toggle,Bounds)
   [pscustomobject]@{window=$root.Current.Name;bounds=@([int]$root.Current.BoundingRectangle.X,[int]$root.Current.BoundingRectangle.Y,[int]$root.Current.BoundingRectangle.Width,[int]$root.Current.BoundingRectangle.Height);controls=$safe} | ConvertTo-Json -Depth 5 -Compress
   exit 0
 }
-$matches=@($elements | Where-Object { $_.Enabled -and (!$Type -or $_.Type -eq $Type) -and $(if ($Match -eq 'contains') { $_.Name -like "*$Name*" } else { $_.Name -eq $Name }) })
+$matches=@($elements | Where-Object { $_.Enabled -and (!$Type -or $_.Type -eq $Type) -and (!$AutomationId -or $_.Id -ceq $AutomationId) -and $(if ($Match -eq 'contains') { $_.Name -like "*$Name*" } else { $_.Name -eq $Name }) })
 if ($matches.Count -ne 1) { throw "Expected unique enabled visible $Type control '$Name', found $($matches.Count)" }
 $target=$matches[0]
 $element=$target.Element
@@ -105,4 +106,4 @@ switch ($Operation) {
     if (!$verified -and $selection.Count -eq 0) { throw 'Native timeout choice could not be verified' }
   }
 }
-[pscustomobject]@{ok=$true;operation=$Operation;name=$target.Name;type=$target.Type;bounds=$target.Bounds} | ConvertTo-Json -Compress
+[pscustomobject]@{ok=$true;operation=$Operation;name=$target.Name;id=$target.Id;type=$target.Type;bounds=$target.Bounds} | ConvertTo-Json -Compress
