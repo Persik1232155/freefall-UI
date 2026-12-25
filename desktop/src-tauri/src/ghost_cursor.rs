@@ -132,6 +132,34 @@ mod native_lifecycle_fixture{
   if !result.status.success(){return None;}
   let output=std::str::from_utf8(&result.stdout).ok()?;serde_json::from_str::<(usize,usize,bool)>(output.lines().last()?).ok()
  }
+ fn verify_native_clear_boundary(x:i16,y:i16,ready:Arc<AtomicBool>)->bool{
+  use std::{io::{BufRead,BufReader},process::{Command,Stdio}};
+  let code=r#"import importlib.util,sys,threading
+spec=importlib.util.spec_from_file_location('fixture',sys.argv[1])
+m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
+rect=(int(sys.argv[2]),int(sys.argv[3]),48,48)
+wids=m.painted_windows();assert len(wids)==1 and m.geometry(wids[0])==rect
+quiet=threading.Event();cancelled=threading.Event();started=False
+original=m.input_shape_empty
+def observed(wid):
+    global started
+    ok=original(wid)
+    if ok and not started:
+        started=True
+        threading.Timer(.6,quiet.set).start()
+        print('READY',flush=True)
+    return ok
+m.input_shape_empty=observed
+m.wait_owned_clear(wids[0],rect,m.pointer(),m.proc('xdotool','getwindowfocus'),quiet,cancelled)
+assert started and quiet.is_set()
+print('PASS focused actual native hide and input/focus/pointer through simulated owned quiet; no original engine claim',flush=True)
+"#;
+  let Some(path)=std::env::var_os("FREEFALL_NATIVE_PAINT_PY")else{return false;};
+  let Ok(mut child)=Command::new("python3").args(["-c",code]).arg(path).arg(x.to_string()).arg(y.to_string()).env("PYTHONDONTWRITEBYTECODE","1").stdout(Stdio::piped()).stderr(Stdio::inherit()).spawn()else{return false;};
+  let Some(stdout)=child.stdout.take()else{return false;};
+  for line in BufReader::new(stdout).lines(){let Ok(line)=line else{return false;};if line=="READY"{ready.store(true,Ordering::Release);}else{eprintln!("focused simulated owned-quiet test: {line}");}}
+  child.wait().is_ok_and(|status|status.success())&&ready.load(Ordering::Acquire)
+ }
  fn image_magick_pixels(x:i16,y:i16)->Option<usize>{
   use std::process::{Command,Stdio};
   let file=std::env::temp_dir().join("freefall-native-paint-synthetic.png");
@@ -196,6 +224,7 @@ mod native_lifecycle_fixture{
     let mut intermediate_mapped=0u32;let mut intermediate_visible=0u32;let mut intermediate_painted=0u32;
     let mut image_magick=None::<std::sync::mpsc::Receiver<(Option<usize>,Option<(usize,usize,bool)>)>>;
     let mut image_magick_count=None::<usize>;let mut python_count=None::<(usize,usize,bool)>;
+    let mut terminal_probe=None::<std::sync::mpsc::Receiver<bool>>;let terminal_ready=Arc::new(AtomicBool::new(false));let mut clear_seen=false;
     glib::timeout_add_local(Duration::from_millis(25),move||{
      let now=Instant::now();let mut fail=None;
      if let Some(snapshot)=fixture_snapshot(&w){
@@ -255,7 +284,14 @@ mod native_lifecycle_fixture{
            eprintln!("PASS synthetic stationary exact composited native pose: stage={stage} consecutive_painted_samples={stationary_checks} elapsed_after_first_paint_ms={}",paint_seen.map_or(0,|at|now.duration_since(at).as_millis()));
            match stage{
             1=>{if send(&socket,&token,pose_body(2,2,[604.0,484.0])){stage=2;sent_at=now;paint_seen=None;stationary_checks=0;last_paint=None;dom_ready.store(false,Ordering::Release);}else{fail=Some("second authenticated pose send failed");}},
-            2=>{eprintln!("PASS synthetic animated final native pose: intermediate_mapped={intermediate_mapped} intermediate_visible={intermediate_visible} intermediate_painted={intermediate_painted} final={target:?} elapsed_ms={}",now.duration_since(sent_at).as_millis());if intermediate_mapped==0{fail=Some("animated native test did not observe intermediate geometry");}else if send(&socket,&token,json!({"sequence":3,"command":2,"phase":"clear"})){stage=3;transition_at=now;}else{fail=Some("clear packet send failed");}},
+            2=>{if intermediate_mapped==0{fail=Some("animated native test did not observe intermediate geometry");}
+              else if terminal_probe.is_none(){
+               eprintln!("PASS synthetic animated final native pose: intermediate_mapped={intermediate_mapped} intermediate_visible={intermediate_visible} intermediate_painted={intermediate_painted} final={target:?} elapsed_ms={}",now.duration_since(sent_at).as_millis());
+               let (tx,rx)=std::sync::mpsc::channel();terminal_probe=Some(rx);
+               let (x,y)=(snapshot.rect.0,snapshot.rect.1);let ready=terminal_ready.clone();
+               thread::spawn(move||{let _=tx.send(verify_native_clear_boundary(x,y,ready));});
+              }else if terminal_ready.load(Ordering::Acquire){if send(&socket,&token,json!({"sequence":3,"command":2,"phase":"clear"})){stage=3;transition_at=now;}else{fail=Some("clear packet send failed");}}
+              else if terminal_probe.as_ref().is_some_and(|rx|rx.try_recv().is_ok()){fail=Some("independent terminal probe stopped before clear");}},
             4=>{stage=5;eprintln!("synthetic expiry pose continuously observed; no clear sent");},
             6=>{crate::runner::ghost_fixture_revoke(&state);stage=7;transition_at=now;eprintln!("synthetic consent/run revoked; observe strict mask");},
             _=>{}
@@ -270,9 +306,14 @@ mod native_lifecycle_fixture{
         },
         3=>{
          if !snapshot.mapped&&snapshot.empty_bounding{
-          eprintln!("PASS synthetic explicit clear unmapped and masked within {}ms",now.duration_since(transition_at).as_millis());
-          if send(&socket,&token,pose_body(4,3,[504.0,404.0])){stage=4;sent_at=now;paint_seen=None;stationary_checks=0;last_paint=None;dom_ready.store(false,Ordering::Release);}else{fail=Some("expiry pose packet send failed");}
-         }else if now.duration_since(transition_at)>Duration::from_millis(250){fail=Some("explicit clear did not promptly unmap native window");}
+          if !clear_seen{eprintln!("PASS synthetic explicit clear unmapped and masked within {}ms",now.duration_since(transition_at).as_millis());clear_seen=true;}
+          if let Some(rx)=terminal_probe.as_ref(){if let Ok(result)=rx.try_recv(){
+           if !result{fail=Some("independent Python actual native terminal boundary failed");}
+           else if send(&socket,&token,pose_body(4,3,[504.0,404.0])){stage=4;sent_at=now;paint_seen=None;stationary_checks=0;last_paint=None;dom_ready.store(false,Ordering::Release);}else{fail=Some("expiry pose packet send failed");}
+          }}
+          if now.duration_since(transition_at)>Duration::from_secs(2){fail=Some("independent terminal boundary did not finish");}
+         }else if clear_seen{fail=Some("native ghost remapped before simulated owned quiet");}
+         else if now.duration_since(transition_at)>Duration::from_millis(250){fail=Some("explicit clear did not promptly unmap native window");}
         },
         5=>{
          if stationary{
