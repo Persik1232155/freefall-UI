@@ -1,0 +1,65 @@
+name: Verify Windows native cursor paint oracle (no release)
+on:
+  push:
+    branches:
+      - windows-058-ghost-paint-probe
+permissions:
+  contents: read
+jobs:
+  native:
+    if: github.repository == 'Persik1232155/freefall-UI' && github.ref == 'refs/heads/windows-058-ghost-paint-probe'
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Native parser and exact renderer compilation
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $tokens=$null; $errors=$null
+          [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'desktop/windows-service-probe/ghost-proof.ps1').Path,[ref]$tokens,[ref]$errors)|Out-Null
+          if($errors.Count){$errors|Format-List;throw 'Native ghost observer parser failed'}
+          python desktop/scripts/generate-windows-icon.py
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+          rustup toolchain install 1.101.0 --profile minimal --no-self-update
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+          $env:TAURI_CONFIG='{"app":{"windows":[]},"bundle":{"active":false,"resources":[]}}'
+          $env:CARGO_TARGET_DIR="$env:RUNNER_TEMP/ghost-paint-target"
+          rustup run 1.101.0 cargo build --locked --manifest-path desktop/src-tauri/Cargo.toml --features tauri/custom-protocol --bin ghost-paint-probe
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+      - name: Actual Windows desktop paint A/B, hidden and decoy
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $env:FREEFALL_CI_LOOPBACK_GUARD='1'
+          $root=Join-Path $env:RUNNER_TEMP 'native-ghost-paint-proof'
+          New-Item -ItemType Directory -Force $root|Out-Null
+          $probe=(Resolve-Path "$env:RUNNER_TEMP/ghost-paint-target/debug/ghost-paint-probe.exe").Path
+          $script=(Resolve-Path 'desktop/windows-service-probe/ghost-proof.ps1').Path
+          $ps=(Get-Command powershell.exe).Source
+          $p=Start-Process $probe -ArgumentList ('"'+$root+'"') -PassThru
+          function Await([string]$path,[int]$seconds){$end=[DateTime]::UtcNow.AddSeconds($seconds);while(!(Test-Path -LiteralPath $path)){if([DateTime]::UtcNow -gt $end){throw 'Native stage timeout'};Start-Sleep -Milliseconds 100}}
+          try{
+            Await (Join-Path $root 'probe-ready') 30
+            $o=Start-Process $ps -ArgumentList @('-NoProfile','-NonInteractive','-File',('"'+$script+'"'),'-TargetPid',$p.Id,'-Root',('"'+$root+'"')) -PassThru
+            Await (Join-Path $root 'ghost-ready') 15
+            Start-Sleep -Milliseconds 500
+            [IO.File]::WriteAllText((Join-Path $root 'ghost-armed'),'armed')
+            [IO.File]::WriteAllText((Join-Path $root 'paint-show'),'show')
+            Start-Sleep -Seconds 3
+            $decoy=Join-Path $root 'decoy'
+            New-Item -ItemType Directory -Force $decoy|Out-Null
+            $d=Start-Process $ps -ArgumentList @('-NoProfile','-NonInteractive','-File',('"'+$script+'"'),'-TargetPid',$p.Id,'-Root',('"'+$decoy+'"')) -PassThru
+            if(!$d.WaitForExit(15000)){Stop-Process -Id $d.Id -Force;throw 'Decoy observer did not reject'}
+            if($d.ExitCode -eq 0 -or (Get-Content (Join-Path $decoy 'ghost-stage') -Raw) -ne 'pre-consent-visible'){throw 'Visible decoy oracle accepted'}
+            Remove-Item -LiteralPath (Join-Path $root 'paint-show')
+            Start-Sleep -Seconds 1
+            [IO.File]::WriteAllText((Join-Path $root 'ghost-stop'),'stop')
+            if(!$o.WaitForExit(15000)){Stop-Process -Id $o.Id -Force;throw 'Observer did not finish'}
+            if($o.ExitCode){throw 'Native observer failed'}
+            $r=Get-Content (Join-Path $root 'ghost-result.json') -Raw|ConvertFrom-Json
+            Write-Host ('Native cursor paint A/B '+($r|ConvertTo-Json -Compress))
+            if($r.visible -lt 3 -or $r.painted -lt 3 -or $r.clickThrough -lt 3 -or !$r.pointerStable -or !$r.notFocused -or $r.multiple -or $r.preConsent -or $r.paintErrors -or $r.oldRejected -lt 3 -or $r.exactBand -lt 200 -or $r.transparentCorners -lt 3){throw 'Actual native independent desktop paint incomplete'}
+          }finally{[IO.File]::WriteAllText((Join-Path $root 'probe-stop'),'stop');if(!$p.WaitForExit(5000)){Stop-Process -Id $p.Id -Force}}

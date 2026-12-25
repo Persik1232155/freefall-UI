@@ -16,6 +16,9 @@ public static class GhostFixture {
  [StructLayout(LayoutKind.Sequential)] public struct Point {public int X,Y;}
  [StructLayout(LayoutKind.Sequential)] public struct Rect {public int L,T,R,B;}
  public delegate bool EnumProc(IntPtr h,IntPtr data);
+ [DllImport("user32.dll")] public static extern IntPtr GetDC(IntPtr h);
+ [DllImport("user32.dll")] public static extern int ReleaseDC(IntPtr h,IntPtr dc);
+ [DllImport("gdi32.dll",SetLastError=true)] public static extern bool BitBlt(IntPtr dst,int x,int y,int w,int h,IntPtr src,int sx,int sy,uint rop);
  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb,IntPtr p);
  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h,out uint id);
  [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr h,StringBuilder text,int n);
@@ -29,11 +32,17 @@ public static class GhostFixture {
  public static IntPtr[] Find(int pid) {
   var found=new List<IntPtr>(); EnumWindows((h,p)=>{uint id;GetWindowThreadProcessId(h,out id);if(id==pid&&IsWindowVisible(h)){var t=new StringBuilder(128);GetWindowText(h,t,t.Capacity);if(t.ToString()=="Freefall virtual cursor")found.Add(h);}return true;},IntPtr.Zero);return found.ToArray();
  }
+ public static bool OldRejected(Rect r) {
+  using(var b=new Bitmap(r.R-r.L,r.B-r.T))using(var g=Graphics.FromImage(b)){try{g.CopyFromScreen(r.L,r.T,0,0,b.Size,CopyPixelOperation.SourceCopy|CopyPixelOperation.CaptureBlt);return false;}catch(System.ComponentModel.InvalidEnumArgumentException){return true;}}
+ }
+ public static int ExactBand=0,TransparentCorners=0;
  public static int Paint(Rect r) {
   int w=r.R-r.L,h=r.B-r.T;if(w<24||h<24||w>128||h>128)return 0;
   using(var b=new Bitmap(w,h))using(var g=Graphics.FromImage(b)){
-   g.CopyFromScreen(r.L,r.T,0,0,new Size(w,h),CopyPixelOperation.SourceCopy|CopyPixelOperation.CaptureBlt);
-   int n=0;for(int y=0;y<h;y++)for(int x=0;x<w;x++){var c=b.GetPixel(x,y);if((Math.Abs(c.R-133)<=8&&Math.Abs(c.G-173)<=8&&Math.Abs(c.B-205)<=8)||(Math.Abs(c.R-181)<=8&&Math.Abs(c.G-213)<=8&&Math.Abs(c.B-234)<=8))n++;}return n;
+   var src=GetDC(IntPtr.Zero);if(src==IntPtr.Zero)throw new System.ComponentModel.Win32Exception();
+   try{var dst=g.GetHdc();try{if(!BitBlt(dst,0,0,w,h,src,r.L,r.T,0x40CC0020u))throw new System.ComponentModel.Win32Exception();}finally{g.ReleaseHdc(dst);}}finally{ReleaseDC(IntPtr.Zero,src);}
+   int n=0,exact=0;bool corners=true;foreach(var p in new[]{new System.Drawing.Point(1,1),new System.Drawing.Point(w-2,1),new System.Drawing.Point(1,h-2),new System.Drawing.Point(w-2,h-2)}){var q=b.GetPixel(p.X,p.Y);corners=corners&&q.R>=245&&q.G>=245&&q.B>=245;}
+   for(int y=0;y<h;y++)for(int x=0;x<w;x++){var c=b.GetPixel(x,y);if(c.R==133&&c.G==173&&c.B==205)exact++;if((Math.Abs(c.R-133)<=8&&Math.Abs(c.G-173)<=8&&Math.Abs(c.B-205)<=8)||(Math.Abs(c.R-181)<=8&&Math.Abs(c.G-213)<=8&&Math.Abs(c.B-234)<=8))n++;}ExactBand=Math.Max(ExactBand,exact);if(corners&&exact>=200)TransparentCorners++;return n;
   }
  }
 }
@@ -47,7 +56,7 @@ if (@([GhostFixture]::Find($TargetPid)).Count -ne 0) { Stage 'pre-consent-visibl
 Stage 'pre-consent-absent'
 [IO.File]::WriteAllText($ready,'ready')
 Stage 'ready'
-$visible=0;$painted=0;$clickThrough=0;$pointerStable=$true;$notFocused=$true;$multiple=$false;$preConsent=$false
+$visible=0;$painted=0;$paintErrors=0;$oldRejected=0;$clickThrough=0;$pointerStable=$true;$notFocused=$true;$multiple=$false;$preConsent=$false
 $arm=Join-Path $Root 'ghost-armed';$deadline=[DateTime]::UtcNow.AddSeconds(150)
 while (![IO.File]::Exists($stop) -and [DateTime]::UtcNow -lt $deadline) {
  $windows=@([GhostFixture]::Find($TargetPid))
@@ -59,7 +68,7 @@ while (![IO.File]::Exists($stop) -and [DateTime]::UtcNow -lt $deadline) {
    $visible++
    if ($p.X -ne $baseline.X -or $p.Y -ne $baseline.Y) {$pointerStable=$false}
    if ([GhostFixture]::GetForegroundWindow() -eq $h) {$notFocused=$false}
-   try {if ([GhostFixture]::Paint($r) -ge 20) {$painted++}} catch {}
+   try {if ([GhostFixture]::OldRejected($r)){$oldRejected++};if ([GhostFixture]::Paint($r) -ge 20) {$painted++}} catch {$paintErrors++}
    $point=New-Object GhostFixture+Point;$point.X=$r.L+12;$point.Y=$r.T+12
    $under=[GhostFixture]::GetAncestor([GhostFixture]::WindowFromPoint($point),2)
    if ($under -ne [IntPtr]::Zero -and $under -ne $h -and (([GhostFixture]::GetWindowLong($h,-20) -band 0x20) -ne 0)) {$clickThrough++}
@@ -68,4 +77,4 @@ while (![IO.File]::Exists($stop) -and [DateTime]::UtcNow -lt $deadline) {
  Start-Sleep -Milliseconds 25
 }
 Stage 'finished'
-[IO.File]::WriteAllText($out,([pscustomobject]@{visible=$visible;painted=$painted;clickThrough=$clickThrough;pointerStable=$pointerStable;notFocused=$notFocused;multiple=$multiple;preConsent=$preConsent} | ConvertTo-Json -Compress))
+[IO.File]::WriteAllText($out,([pscustomobject]@{visible=$visible;painted=$painted;paintErrors=$paintErrors;oldRejected=$oldRejected;exactBand=[GhostFixture]::ExactBand;transparentCorners=[GhostFixture]::TransparentCorners;clickThrough=$clickThrough;pointerStable=$pointerStable;notFocused=$notFocused;multiple=$multiple;preConsent=$preConsent} | ConvertTo-Json -Compress))

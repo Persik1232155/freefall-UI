@@ -1,0 +1,29 @@
+use std::{path::PathBuf,thread,time::Duration};
+use tauri::{Emitter,Manager,PhysicalPosition,PhysicalSize,Position,Size,WebviewUrl,WebviewWindowBuilder};
+fn main(){
+ if std::env::var("GITHUB_ACTIONS").as_deref()!=Ok("true")||std::env::var("FREEFALL_CI_LOOPBACK_GUARD").as_deref()!=Ok("1"){return;}
+ let root=PathBuf::from(std::env::args_os().nth(1).unwrap());
+ tauri::Builder::default().setup(move|app|{
+ let background=WebviewWindowBuilder::new(app,"main",WebviewUrl::App("ghost-paint-probe.html".into())).title("Freefall synthetic paint surface").inner_size(640.0,480.0).decorations(false).center().build()?;
+ let ghost=WebviewWindowBuilder::new(app,"ghost-cursor",WebviewUrl::App("ghost-cursor.html".into())).title("Freefall virtual cursor").inner_size(48.0,48.0).visible(false).decorations(false).transparent(true).shadow(false).resizable(false).always_on_top(true).skip_taskbar(true).focused(false).focusable(false).build()?;
+ ghost.set_ignore_cursor_events(true)?;ghost.set_focusable(false)?;
+ let monitor=background.current_monitor()?.unwrap();let scale=monitor.scale_factor();let n=(48.0*scale).round() as u32;
+ let p=background.inner_position()?;ghost.set_size(Size::Physical(PhysicalSize::new(n,n)))?;ghost.set_position(Position::Physical(PhysicalPosition::new(p.x+100,p.y+100)))?;
+ let a=app.handle().clone();
+ thread::spawn(move||{
+ thread::sleep(Duration::from_secs(3));std::fs::write(root.join("probe-ready"),"ready").unwrap();
+ for _ in 0..600{
+ if root.join("probe-stop").exists(){a.exit(0);return;}
+ let show=root.join("paint-show").exists();
+ let h=a.clone();let _=a.run_on_main_thread(move||{
+ let w=h.get_webview_window("ghost-cursor").unwrap();
+ if show{w.emit("freefall:ghost-phase","applied").unwrap();if !w.is_visible().unwrap(){w.show().unwrap();}}
+ else{w.emit("freefall:ghost-phase","hidden").unwrap();if w.is_visible().unwrap(){w.hide().unwrap();}}
+ });
+ thread::sleep(Duration::from_millis(100));
+ }
+ a.exit(1);
+ });
+ Ok(())
+ }).run(tauri::generate_context!()).unwrap();
+}
