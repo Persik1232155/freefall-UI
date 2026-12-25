@@ -21,7 +21,7 @@ The installed app appears as Freefall Desktop. Startup failures produce a privat
 ## What's included
 
 - Preview, Guide, and named-application Background tasks; explicit start and screen consent.
-- Model-provider settings and a single searchable model picker: configured, cached and live OpenCode models populate automatically, with an optional approved installed-CLI sync. Compatible models can be selected directly.
+- Model-provider settings and a searchable model picker in the composer: configured and live OpenCode models populate automatically, with an optional approved installed-CLI sync. Public registry metadata enriches known models without importing unconnected providers. Compatible models can be selected without leaving the task.
 - Ten offline interface languages with a persistent language selector; original engine disclosures and user data remain untouched.
 - Auto-growing task composer with optional per-character GSAP cadence-aware rise animation with subtle vertical motion blur, disabled by default.
 - A true no-time-limit task option; the user can stop it and all other original safety/model limits remain.

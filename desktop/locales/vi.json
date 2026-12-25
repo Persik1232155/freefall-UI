@@ -628,5 +628,6 @@
   "Installed OpenCode could not list models. OpenCode may need its own sign-in or setup.": "OpenCode không thể liệt kê mô hình. Có thể cần đăng nhập hoặc thiết lập.",
   "No OpenCode models found. Enable the installed OpenCode model list or check your OpenCode configuration.": "Không tìm thấy mô hình OpenCode. Bật danh sách từ ứng dụng đã cài đặt hoặc kiểm tra cấu hình.",
   "Only saved configuration or public catalog metadata is available. Enable the installed OpenCode model list to see connected models.": "Chỉ có cấu hình đã lưu hoặc dữ liệu danh mục công khai. Bật danh sách từ ứng dụng đã cài đặt để xem các mô hình đã kết nối.",
-  "The selected OpenCode model changed. Refresh the model catalog.": "Mô hình OpenCode đã chọn đã thay đổi. Hãy làm mới danh mục."
+  "The selected OpenCode model changed. Refresh the model catalog.": "Mô hình OpenCode đã chọn đã thay đổi. Hãy làm mới danh mục.",
+  "Only explicitly configured models are available. Enable the installed OpenCode model list to see connected models.": "Chỉ các mô hình được cấu hình rõ ràng mới khả dụng. Bật đồng bộ với OpenCode đã cài đặt để xem các mô hình đã kết nối."
 }

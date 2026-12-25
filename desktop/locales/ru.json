@@ -628,5 +628,6 @@
   "Installed OpenCode could not list models. OpenCode may need its own sign-in or setup.": "OpenCode не смог получить список моделей. Возможно, потребуется войти в OpenCode или настроить его.",
   "No OpenCode models found. Enable the installed OpenCode model list or check your OpenCode configuration.": "Модели OpenCode не найдены. Включите синхронизацию с установленным OpenCode или проверьте его настройки.",
   "Only saved configuration or public catalog metadata is available. Enable the installed OpenCode model list to see connected models.": "Доступны только сохранённые настройки или общедоступный каталог. Включите синхронизацию с установленным OpenCode, чтобы увидеть подключённые модели.",
-  "The selected OpenCode model changed. Refresh the model catalog.": "Выбранная модель OpenCode изменилась. Обновите каталог моделей."
+  "The selected OpenCode model changed. Refresh the model catalog.": "Выбранная модель OpenCode изменилась. Обновите каталог моделей.",
+  "Only explicitly configured models are available. Enable the installed OpenCode model list to see connected models.": "Доступны только явно настроенные модели. Включите синхронизацию с установленным OpenCode, чтобы увидеть подключённые модели."
 }

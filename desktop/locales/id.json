@@ -628,5 +628,6 @@
   "Installed OpenCode could not list models. OpenCode may need its own sign-in or setup.": "OpenCode tidak dapat menampilkan daftar model. Mungkin perlu masuk atau menyiapkan OpenCode.",
   "No OpenCode models found. Enable the installed OpenCode model list or check your OpenCode configuration.": "Tidak ada model OpenCode yang ditemukan. Aktifkan daftar dari aplikasi terpasang atau periksa konfigurasi.",
   "Only saved configuration or public catalog metadata is available. Enable the installed OpenCode model list to see connected models.": "Hanya konfigurasi tersimpan atau metadata katalog publik yang tersedia. Aktifkan daftar aplikasi terpasang untuk melihat model yang terhubung.",
-  "The selected OpenCode model changed. Refresh the model catalog.": "Model OpenCode yang dipilih berubah. Perbarui katalog."
+  "The selected OpenCode model changed. Refresh the model catalog.": "Model OpenCode yang dipilih berubah. Perbarui katalog.",
+  "Only explicitly configured models are available. Enable the installed OpenCode model list to see connected models.": "Hanya model yang dikonfigurasi secara eksplisit yang tersedia. Aktifkan sinkronisasi OpenCode terinstal untuk melihat model yang terhubung."
 }
