@@ -12,6 +12,7 @@ if ($env:GITHUB_ACTIONS -ne 'true' -or $env:FREEFALL_CI_LOOPBACK_GUARD -ne '1') 
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
 Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName WindowsBase
 Add-Type @'
 using System;
 using System.Collections.Generic;
@@ -26,7 +27,20 @@ public static class NativeFixtureFocus {
  [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc cb,IntPtr data);
  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h,out uint id);
  [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr h,StringBuilder text,int n);
- [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h,out Bounds rect);
+ [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h,out Bounds rect); 
+ [StructLayout(LayoutKind.Sequential)] public struct Point {public int X,Y;}
+ [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+ [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point p);
+ [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h,uint flags);
+ [DllImport("user32.dll")] static extern bool GetCursorPos(out Point p);
+ [DllImport("user32.dll")] static extern bool SetCursorPos(int x,int y);
+ [DllImport("user32.dll")] static extern void mouse_event(uint flags,uint dx,uint dy,uint data,UIntPtr extra);
+ public static bool ClickVisiblePoint(IntPtr h,int x,int y) {
+  Bounds r;Point original;var p=new Point{X=x,Y=y};
+  if(!IsWindowVisible(h)||IsIconic(h)||GetAncestor(GetForegroundWindow(),2)!=h||!GetWindowRect(h,out r)||x<r.L||x>=r.R||y<r.T||y>=r.B||GetAncestor(WindowFromPoint(p),2)!=h||!GetCursorPos(out original))return false;
+  try {if(!SetCursorPos(x,y)||GetAncestor(WindowFromPoint(p),2)!=h||GetAncestor(GetForegroundWindow(),2)!=h)return false;mouse_event(2,0,0,0,UIntPtr.Zero);mouse_event(4,0,0,0,UIntPtr.Zero);return true;}
+  finally {SetCursorPos(original.X,original.Y);}
+ }
  public static IntPtr[] MainWindows(int pid) {
   var found=new List<IntPtr>(); EnumWindows((h,p)=>{uint id;GetWindowThreadProcessId(h,out id);
    if(id==pid&&IsWindowVisible(h)&&!IsIconic(h)){var t=new StringBuilder(128);GetWindowText(h,t,t.Capacity);Bounds r;
@@ -67,14 +81,44 @@ $matches=@($elements | Where-Object { $_.Enabled -and (!$Type -or $_.Type -eq $T
 if ($matches.Count -ne 1) { throw "Expected unique enabled visible $Type control '$Name', found $($matches.Count)" }
 $target=$matches[0]
 $element=$target.Element
+$method=$null
 switch ($Operation) {
   'click' {
-    if ($Type -eq 'CheckBox') {
-      $pattern=$element.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
-      ([System.Windows.Automation.TogglePattern]$pattern).Toggle()
-    } else {
-      $pattern=$element.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
-      ([System.Windows.Automation.InvokePattern]$pattern).Invoke()
+    $method=$null
+    $pattern=$null
+    if ($Type -eq 'Button' -and $element.TryGetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern,[ref]$pattern)) {
+      $expand=[System.Windows.Automation.ExpandCollapsePattern]$pattern
+      if ($expand.Current.ExpandCollapseState -eq [System.Windows.Automation.ExpandCollapseState]::Collapsed) {$expand.Expand();$method='ExpandCollapse.Expand'}
+      elseif ($expand.Current.ExpandCollapseState -eq [System.Windows.Automation.ExpandCollapseState]::Expanded) {$expand.Collapse();$method='ExpandCollapse.Collapse'}
+    }
+    $pattern=$null
+    if (!$method -and $Type -ne 'CheckBox' -and $element.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern,[ref]$pattern)) {
+      ([System.Windows.Automation.InvokePattern]$pattern).Invoke();$method='Invoke'
+    }
+    $pattern=$null
+    if (!$method -and $Type -ne 'CheckBox' -and $element.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern,[ref]$pattern)) {
+      ([System.Windows.Automation.SelectionItemPattern]$pattern).Select();$method='SelectionItem'
+    }
+    $pattern=$null
+    if (!$method -and $element.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern,[ref]$pattern)) {
+      ([System.Windows.Automation.TogglePattern]$pattern).Toggle();$method='Toggle'
+    }
+    if (!$method) {
+      if (!$AutomationId -or $target.Id -cne $AutomationId -or !$element.Current.IsEnabled -or $element.Current.IsOffscreen) {throw 'No supported native action pattern and no exact visible ID for physical fallback'}
+      [void][NativeFixtureFocus]::SetForegroundWindow($hwnd)
+      Start-Sleep -Milliseconds 100
+      $b=$element.Current.BoundingRectangle
+      if ($b.Width -lt 2 -or $b.Height -lt 2 -or $element.Current.IsOffscreen -or !$element.Current.IsEnabled) {throw 'Selected control is no longer visible for physical fallback'}
+      $point=[System.Windows.Point]::new(0,0)
+      if (!$element.TryGetClickablePoint([ref]$point)) {$point=[System.Windows.Point]::new($b.X+$b.Width/2,$b.Y+$b.Height/2)}
+      $x=[int][Math]::Floor($point.X);$y=[int][Math]::Floor($point.Y)
+      if ($x -lt $b.X -or $x -ge $b.Right -or $y -lt $b.Y -or $y -ge $b.Bottom) {throw 'Physical fallback point lies outside exact control bounds'}
+      $hit=[System.Windows.Automation.AutomationElement]::FromPoint([System.Windows.Point]::new($x,$y))
+      $walk=[System.Windows.Automation.TreeWalker]::RawViewWalker
+      $id=($element.GetRuntimeId() -join ',');$same=$false
+      for($i=0;$i -lt 32 -and $hit;$i++){if(($hit.GetRuntimeId() -join ',') -ceq $id){$same=$true;break};$hit=$walk.GetParent($hit)}
+      if (!$same -or ![NativeFixtureFocus]::ClickVisiblePoint($hwnd,$x,$y)) {throw 'Physical fallback did not hit the exact visible control in the same foreground native window'}
+      $method='HitTestedClick'
     }
   }
   'type' {
@@ -106,4 +150,4 @@ switch ($Operation) {
     if (!$verified -and $selection.Count -eq 0) { throw 'Native timeout choice could not be verified' }
   }
 }
-[pscustomobject]@{ok=$true;operation=$Operation;name=$target.Name;id=$target.Id;type=$target.Type;bounds=$target.Bounds} | ConvertTo-Json -Compress
+[pscustomobject]@{ok=$true;operation=$Operation;name=$target.Name;id=$target.Id;type=$target.Type;method=$method;bounds=$target.Bounds} | ConvertTo-Json -Compress

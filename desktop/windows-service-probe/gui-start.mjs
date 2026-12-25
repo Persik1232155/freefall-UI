@@ -126,7 +126,7 @@ try{
  const hasText=(phrase)=>visibleText().includes(norm(phrase));
  const found=(name,type='Button',match='exact',id='')=>controls().filter(x=>x.Enabled&&x.Type===type&&(!id||x.Id===id)&&(match==='contains'?norm(x.Name).includes(norm(name)):x.Name===name));
  const waitText=(phrase,timeout=40000)=>eventually(()=>hasText(phrase),'Visible native text: '+phrase,timeout);
- const click=async(name,type='Button',match='exact',id='')=>{await eventually(()=>found(name,type,match,id).length===1,'Unique native control '+name+(id?' #'+id:''));const result=uia('click',name,type,match,'',id);assert(result.ok&&(!id||result.id===id));};
+ const click=async(name,type='Button',match='exact',id='')=>{await eventually(()=>found(name,type,match,id).length===1,'Unique native control '+name+(id?' #'+id:''));const result=uia('click',name,type,match,'',id);assert(result.ok&&(!id||result.id===id));console.log('PASS native UIA action',name,id||'(unique label)',result.method||'native');};
  const type=async(name,value,id='')=>{await eventually(()=>found(name,'Edit','exact',id).length===1,'Unique native edit '+name+(id?' #'+id:''));const result=uia('type',name,'Edit','exact',value,id);assert(result.ok&&(!id||result.id===id));};
  const dialog=async(title)=>{await waitText(title);};
  await waitText('Assistant',90000);
