@@ -1,4 +1,4 @@
-name: Verify native Windows UIA action patterns (no desktop build)
+name: Verify exact Windows native model consent dialog (no desktop build)
 on:
   push:
     branches:
@@ -110,12 +110,17 @@ jobs:
                   $row=& $ps -NoProfile -STA -File $driver -TargetPid $proc.Id -Operation click -Name 'fixture-gateway/model-alias' -Match contains -Type Button -AutomationId 'fixture-model-row'
                   if ($LASTEXITCODE -ne 0) {throw 'Native aria-pressed model row action failed'}
                   Write-Host ('PASS native model row action method='+($row|ConvertFrom-Json).method)
-                  & $ps -NoProfile -STA -File $driver -TargetPid $proc.Id -Operation click -Name 'Connect OpenCode' -Type Button -AutomationId 'picker-service'
-                  if ($LASTEXITCODE -ne 0) {throw 'Native picker Connect action failed'}
                   Start-Sleep -Milliseconds 200
+                  $modal=& $ps -NoProfile -STA -File $driver -TargetPid $proc.Id -Operation snapshot
+                  if ($LASTEXITCODE -ne 0) {throw 'Exact modal native snapshot failed'}
+                  $modal=$modal|ConvertFrom-Json
+                  $title=@($modal.controls|Where-Object {$_.Id -ceq 'dialog-title' -and $_.Type -eq 'Text' -and $_.Name -ceq 'Connect OpenCode?'})
+                  $copy=($modal.controls.Name -join ' ')
+                  if($title.Count -ne 1 -or $copy -notmatch 'separate compatible runtime' -or $copy -notmatch 'chosen saved key' -or $copy -notmatch 'No task starts until separate approval' -or $copy -notmatch 'fixture-gateway/model-alias'){throw ('Exact model scoped consent disclosure inaccessible: '+($modal.controls|Select-Object Name,Id,Type|ConvertTo-Json -Compress))}
+                  Write-Host 'PASS actual native model-scoped consent exact title, selected reference and approved disclosure'
                   $confirm=& $ps -NoProfile -STA -File $driver -TargetPid $proc.Id -Operation click -Name 'Connect OpenCode' -Type Button -AutomationId 'dialog-confirm'
                   if ($LASTEXITCODE -ne 0) {throw 'Native same-name modal confirmation action failed'}
-                  Write-Host ('PASS native modal confirmation method='+($confirm|ConvertFrom-Json).method)
+                  Write-Host ('PASS native form-method=dialog confirmation action method='+($confirm|ConvertFrom-Json).method)
                   & $ps -NoProfile -STA -File $driver -TargetPid $proc.Id -Operation type -Name 'Synthetic text input' -Type Edit -Value 'FREEFALL NATIVE PROBE' -AutomationId 'prompt'
                   if ($LASTEXITCODE -ne 0) {throw 'Corrected driver native typing failed'}
                   & $ps -NoProfile -STA -File $driver -TargetPid $proc.Id -Operation select -Name 'Task timeout' -Type ComboBox -Value '300 seconds' -AutomationId 'timeout'
