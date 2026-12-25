@@ -185,7 +185,11 @@ if ($Operation -eq 'core-diagnostic') {
   }
   $joined=($texts -join ' ') -replace '\s+',' '
   $codes=@(foreach($entry in $known.PSObject.Properties){if($joined.IndexOf([string]$entry.Value,[StringComparison]::OrdinalIgnoreCase) -ge 0){[string]$entry.Name}})
-  [pscustomobject]@{kind='core-diagnostic';codes=$codes} | ConvertTo-Json -Depth 3 -Compress
+  $owner=$joined.IndexOf('brain verified: it is the brain this launch started',[StringComparison]::OrdinalIgnoreCase) -ge 0
+  $accepted=$joined.IndexOf('consent: accepted for',[StringComparison]::OrdinalIgnoreCase) -ge 0
+  $okIds=@([regex]::Matches($joined,'\bc_[0-9]{12}\s+ok=true\b') | ForEach-Object {$_.Value} | Sort-Object -Unique)
+  $failedIds=@([regex]::Matches($joined,'\bc_[0-9]{12}\s+ok=false\b') | ForEach-Object {$_.Value} | Sort-Object -Unique)
+  [pscustomobject]@{kind='core-diagnostic';codes=$codes;owner=$owner;accepted=$accepted;commandsOk=$okIds.Count;commandsFailed=$failedIds.Count} | ConvertTo-Json -Depth 3 -Compress
   exit 0
 }
 $elements=Elements

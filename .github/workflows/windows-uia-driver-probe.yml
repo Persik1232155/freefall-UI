@@ -106,6 +106,8 @@ jobs:
                   $diag=$diagRaw | ConvertFrom-Json
                   if($diag.kind -cne 'core-diagnostic' -or @($diag.codes).Count -ne 2 -or $diag.codes -cnotcontains 'D025' -or $diag.codes -cnotcontains 'D048' -or ($diagRaw -join ' ') -match 'UNTRUSTED SYNTHETIC UNKNOWN TEXT'){throw ('Exact known diagnostic IDs did not match: '+($diagRaw -join ' '))}
                   Write-Host 'PASS safe native diagnostic categories both ASCII and smart apostrophe, unknown text not returned'
+                  if(!$diag.owner -or !$diag.accepted -or $diag.commandsOk -ne 2 -or $diag.commandsFailed -ne 1){throw ('Safe independent transcript receipt counts incorrect: '+($diagRaw -join ' '))}
+                  Write-Host 'PASS native accessible transcript owner/acceptance and unique action receipt counts'
                   $opening=& $ps -NoProfile -STA -File $driver -TargetPid $proc.Id -Operation click -Name 'Select model' -Type Button -AutomationId 'model-picker-toggle'
                   if ($LASTEXITCODE -ne 0) {throw 'Exact expanded model picker native action failed'}
                   $opened=$opening | ConvertFrom-Json
