@@ -41,7 +41,7 @@ fn decode(raw:&[u8],token:&str,last:u64)->Option<Event>{if raw.len()>MAX_DATAGRA
 fn platform_supported()->bool{if cfg!(target_os="windows"){true}else if cfg!(target_os="linux"){!std::env::var_os("WAYLAND_DISPLAY").is_some_and(|x|!x.is_empty())&&!std::env::var("XDG_SESSION_TYPE").is_ok_and(|s|s.eq_ignore_ascii_case("wayland"))&&std::env::var_os("DISPLAY").is_some_and(|x|!x.is_empty())}else{false}}
 
 #[cfg(target_os="linux")]
-fn ignore_input(w:&tauri::WebviewWindow)->bool{crate::ghost_x11_input::prepare(w)}
+fn ignore_input(w:&tauri::WebviewWindow)->bool{crate::ghost_x11_input::prepare(w,SIDE as i32)}
 #[cfg(not(target_os="linux"))]
 fn ignore_input(w:&tauri::WebviewWindow)->bool{w.set_ignore_cursor_events(true).is_ok()}
 

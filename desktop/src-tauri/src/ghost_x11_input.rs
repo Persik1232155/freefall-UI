@@ -1,9 +1,9 @@
-use std::cell::RefCell;
+use std::{cell::{Cell,RefCell},time::{Duration,Instant}};
 use gtk::prelude::*;
 use x11rb::{connection::Connection,protocol::{shape::{ConnectionExt as ShapeExt,SK,SO},xproto::{ClipOrdering,ConnectionExt as XprotoExt,Rectangle}},rust_connection::RustConnection};
 
 struct DisplayConnection{display:String,connection:RustConnection,screen:usize}
-thread_local!{static X11:RefCell<Option<DisplayConnection>>=const{RefCell::new(None)};}
+thread_local!{static X11:RefCell<Option<DisplayConnection>>=const{RefCell::new(None)};static SIZE_ACK:Cell<Option<(u32,Instant)>>=const{Cell::new(None)};}
 
 fn owned_xid(xid:u64)->Option<u32>{u32::try_from(xid).ok().filter(|id|*id!=0)}
 fn is_entirely_empty(rectangles:&[Rectangle])->bool{rectangles.is_empty()}
@@ -115,13 +115,29 @@ fn mask(window:&gtk::Window,native:&gtk::gdk::Window)->bool{
     if !set_server_bounding(native,true){return false;}
     native_snapshot(native).is_some_and(|s|s.bounding.is_empty()&&s.empty_input)
 }
-pub(crate) fn prepare(window:&tauri::WebviewWindow)->bool{
+
+fn reset_size_ack(){SIZE_ACK.with(|s|s.set(None));}
+fn constrain_size(window:&gtk::Window,logical:i32){
+    let none:Option<&gtk::Window>=None;
+    window.set_size_request(logical,logical);
+    window.set_default_size(logical,logical);
+    window.set_geometry_hints(none,Some(&gtk::gdk::Geometry::new(logical,logical,logical,logical,0,0,0,0,0.0,0.0,gtk::gdk::Gravity::NorthWest)),gtk::gdk::WindowHints::MIN_SIZE|gtk::gdk::WindowHints::MAX_SIZE);
+    window.resize(logical,logical);
+}
+fn size_ack(window:&tauri::WebviewWindow,gtk:&gtk::Window,snap:&NativeSnapshot,n:u32,logical:i32)->bool{
+    let alloc=gtk.allocation();
+    if !snap.mapped||!gtk.is_mapped()||snap.rect.2!=n||snap.rect.3!=n||alloc.width()!=logical||alloc.height()!=logical||window.inner_size().ok().is_none_or(|s|s.width!=n||s.height!=n){reset_size_ack();return false;}
+    SIZE_ACK.with(|slot|{let now=Instant::now();match slot.get(){Some((size,at)) if size==n=>now.duration_since(at)>=Duration::from_millis(75),_=>{slot.set(Some((n,now)));false}}})
+}
+pub(crate) fn prepare(window:&tauri::WebviewWindow,logical:i32)->bool{
     if !ensure(window){return false;}
     let Ok(gtk)=window.gtk_window()else{return false;};let Some(native)=gtk.window()else{return false;};
+    reset_size_ack();constrain_size(gtk.upcast_ref::<gtk::Window>(),logical);
     mask(gtk.upcast_ref::<gtk::Window>(),&native)&&native_snapshot(&native).is_some_and(|s|!s.mapped)
 }
 pub(crate) fn conceal(window:&tauri::WebviewWindow){
     if window.label()!="ghost-cursor"{return;}
+    reset_size_ack();
     if let Ok(gtk)=window.gtk_window(){if let Some(native)=gtk.window(){let _=mask(gtk.upcast_ref::<gtk::Window>(),&native);gtk.hide();native.display().sync();}else{gtk.hide();}}else{let _=window.hide();}
     let _=tauri::Emitter::emit(window,"freefall:ghost-phase","hidden");
 }
@@ -130,24 +146,27 @@ pub(crate) fn present(window:&tauri::WebviewWindow,x:i32,y:i32,n:u32,scale:f64,p
     if !allowed()||!ensure(window){return None;}
     let gtk=window.gtk_window().ok()?;let gtk=gtk.upcast_ref::<gtk::Window>();let native=gtk.window()?;
     if (f64::from(gtk.scale_factor())-scale).abs()>0.01{return None;}
+    let logical_size=(f64::from(n)/scale).round() as i32;
+    if gtk.size_request()!=(logical_size,logical_size){if !mask(gtk,&native){return None;}reset_size_ack();constrain_size(gtk,logical_size);}
     let mut snap=native_snapshot(&native)?;
-    if !snap.at(x,y,n){
+    let acknowledged=size_ack(window,gtk,&snap,n,logical_size);
+    if !snap.at(x,y,n)||!acknowledged{
         if !mask(gtk,&native)||window.emit("freefall:ghost-phase","hidden").is_err()||!allowed(){return None;}
-        if !gtk.is_visible(){gtk.show_all();}
+        if !gtk.is_visible(){reset_size_ack();constrain_size(gtk,logical_size);gtk.show_all();}
         if !empty_native_input(gtk)||!mask(gtk,&native){return None;}
-        let logical_size=(f64::from(n)/scale).round() as i32;
         if snap.rect.2!=n||snap.rect.3!=n{gtk.resize(logical_size,logical_size);}
-        gtk.move_((f64::from(x)/scale).round() as i32,(f64::from(y)/scale).round() as i32);
+        if snap.rect.0.abs_diff(x)>1||snap.rect.1.abs_diff(y)>1{gtk.move_((f64::from(x)/scale).round() as i32,(f64::from(y)/scale).round() as i32);}
         snap=native_snapshot(&native)?;
         if !snap.bounding.is_empty()||!snap.empty_input{return None;}
-        if !snap.at(x,y,n){return Some(false);}
+        let acknowledged=size_ack(window,gtk,&snap,n,logical_size);
+        if !snap.at(x,y,n)||!acknowledged{return Some(false);}
     }
     if !snap.empty_input||gtk.is_active()||!allowed()||window.emit("freefall:ghost-phase",phase).is_err(){return None;}
     if !snap.full(n){gtk.shape_combine_region(None);native.shape_combine_region(None,0,0);if !set_server_bounding(&native,false){return None;}}
     if !allowed(){return None;}
     gtk.set_opacity(1.0);
     let verified=native_snapshot(&native)?;
-    if !verified.at(x,y,n)||!verified.full(n)||!verified.empty_input||gtk.is_active()||!allowed(){return None;}
+    if !verified.at(x,y,n)||!size_ack(window,gtk,&verified,n,logical_size)||!verified.full(n)||!verified.empty_input||gtk.is_active()||!allowed(){return None;}
     Some(true)
 }
 
