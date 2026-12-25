@@ -1,0 +1,364 @@
+diff --git a/clients/core/src/runner.rs b/clients/core/src/runner.rs
+index db28c07..69e71ce 100644
+--- a/clients/core/src/runner.rs
++++ b/clients/core/src/runner.rs
+@@ -34,6 +34,7 @@ pub struct Args {
+     pub private: Option<String>,
+     pub fake: bool,
+     pub seconds: u64,
++    pub no_time_limit: bool,
+     /// Accept the recipients the run names without being asked (real runs
+     /// ask in the terminal before the first frame).
+     pub yes: bool,
+@@ -50,10 +51,12 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
+         private: None,
+         fake: false,
+         seconds: 30,
++        no_time_limit: false,
+         yes: false,
+         show_password_managers: false,
+     };
+     let mut it = args.iter();
++    let mut seconds_set = false;
+     while let Some(flag) = it.next() {
+         let mut value = || it.next().cloned().ok_or(format!("{flag} needs a value"));
+         match flag.as_str() {
+@@ -61,7 +64,11 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
+             "--text" => a.text = Some(value()?),
+             "--mode" => a.mode = Mode::parse(&value()?).ok_or("mode is dry-run, background, guide or drive")?,
+             "--private" => a.private = Some(value()?),
+-            "--seconds" => a.seconds = value()?.parse().map_err(|_| "seconds must be a number")?,
++            "--seconds" => {
++                a.seconds = value()?.parse().map_err(|_| "seconds must be a number")?;
++                seconds_set = true;
++            }
++            "--no-time-limit" => a.no_time_limit = true,
+             "--fake" => a.fake = true,
+             "--yes" => a.yes = true,
+             "--show-password-managers" => a.show_password_managers = true,
+@@ -88,10 +95,13 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
+     if a.text.as_ref().is_some_and(|text| text.trim().is_empty()) {
+         return Err("--text needs a non-empty request".into());
+     }
++    if a.no_time_limit && seconds_set {
++        return Err("Choose --seconds or --no-time-limit, not both".into());
++    }
+     Ok(a)
+ }
+ 
+-pub const USAGE: &str = "usage: --fake [--brain URL] [--text TEXT] [--mode dry-run|background|guide] [--private NAME] [--seconds N] [--yes] [--show-password-managers]";
++pub const USAGE: &str = "usage: --fake [--brain URL] [--text TEXT] [--mode dry-run|background|guide] [--private NAME] [--seconds N | --no-time-limit] [--yes] [--show-password-managers]";
+ 
+ /// The fake app instance `--private` binds to in fake runs.
+ pub const FAKE_TARGET: TargetBinding = TargetBinding {
+@@ -216,7 +226,7 @@ pub fn run_with_output(
+     mut output: impl FnMut(String),
+ ) -> Result<(), String> {
+     // Don't submit a task the client would abandon at once.
+-    if a.text.is_some() && a.seconds == 0 {
++    if a.text.is_some() && a.seconds == 0 && !a.no_time_limit {
+         return Err(TASK_TIMEOUT.into());
+     }
+     let mut cfg = ClientConfig::new(client_name);
+@@ -281,7 +291,8 @@ pub fn run_with_output(
+     }
+     c.send_text(text)?;
+     let start = Instant::now();
+-    let outcome = wait_for_task(&mut c, Duration::from_secs(a.seconds), || start.elapsed());
++    let budget = (!a.no_time_limit).then(|| Duration::from_secs(a.seconds));
++    let outcome = wait_for_task(&mut c, budget, || start.elapsed());
+     // Exit: let go of anything the agent still holds (the Drop does it too,
+     // for error paths; this one reports what was released).
+     let released = c.release_input();
+@@ -339,12 +350,12 @@ pub fn log_lines(prefix: &str, log: impl IntoIterator<Item = String>) -> Vec<Str
+ /// huge `--seconds` never overflows an `Instant`.
+ fn wait_for_task<T: Transport>(
+     c: &mut Client<T>,
+-    budget: Duration,
++    budget: Option<Duration>,
+     mut elapsed: impl FnMut() -> Duration,
+ ) -> Result<(), String> {
+     let mut last_frame = Duration::ZERO;
+     loop {
+-        let remaining = budget.saturating_sub(elapsed());
++        let remaining = budget.map_or(Duration::from_millis(100), |budget| budget.saturating_sub(elapsed()));
+         if remaining.is_zero() {
+             break;
+         }
+@@ -370,7 +381,7 @@ fn wait_for_task<T: Transport>(
+         }
+         // A read can cross both the refresh interval and the task timeout.
+         let now = elapsed();
+-        if now >= budget {
++        if budget.is_some_and(|budget| now >= budget) {
+             break;
+         }
+         if now.saturating_sub(last_frame) >= Duration::from_secs(1) {
+@@ -671,6 +682,19 @@ mod tests {
+         let _ = std::fs::remove_dir_all(path.parent().unwrap());
+     }
+ 
++    #[test]
++    fn unlimited_requires_the_same_consent() {
++        let path = consent_file("unlimited-denied");
++        let (url, brain) = stub_brain(anthropic_brain());
++        let a = parse_args(&s(&["--brain", &url, "--text", "hi", "--no-time-limit"])).unwrap();
++        let (hooks, asked) = real_hooks(&path, &[Some("n\n")]);
++        let err = run_with_output("test", &a, fakes::backends(None).0, hooks, |_| {}).unwrap_err();
++        assert_eq!(err, "no screen sent: you did not accept");
++        assert_eq!(brain.join().unwrap().frames, 0);
++        assert_eq!(asked.borrow().len(), 1);
++        let _ = std::fs::remove_dir_all(path.parent().unwrap());
++    }
++
+     #[test]
+     fn yes_is_a_flag() {
+         assert!(parse_args(&s(&["--yes"])).unwrap().yes);
+@@ -719,7 +743,7 @@ mod tests {
+             // loop waits out the whole budget and says "timed out".
+             let budget = Duration::from_secs(30);
+             let mut clock = [0, 0, 0, 0].into_iter().map(Duration::from_secs);
+-            let outcome = wait_for_task(&mut c, budget, || clock.next().unwrap_or(budget));
++            let outcome = wait_for_task(&mut c, Some(budget), || clock.next().unwrap_or(budget));
+             assert_eq!(outcome, Err(message.to_string()), "{client} {code}");
+         }
+     }
+@@ -755,7 +779,7 @@ mod tests {
+             // The first read reaches the one-second refresh boundary.
+             let budget = Duration::from_secs(seconds);
+             let mut clock = [0, 1, 1, 1].into_iter().map(Duration::from_secs);
+-            let outcome = wait_for_task(&mut c, budget, || clock.next().unwrap_or(budget));
++            let outcome = wait_for_task(&mut c, Some(budget), || clock.next().unwrap_or(budget));
+             assert_eq!(outcome, expected);
+             assert_eq!(*h.grabs.borrow(), frames);
+             assert_eq!(h.ax_reads.borrow().len(), frames as usize);
+@@ -766,6 +790,41 @@ mod tests {
+         check(&["active", "done"], 2, Ok(()), 2);
+     }
+ 
++    #[test]
++    fn unlimited_task_still_ends_or_stops_after_the_old_deadline() {
++        use crate::protocol::{encode, ev};
++        use crate::transport::mem_pair;
++        use crate::safety::{UserEvent, UserEventKind};
++        use serde_json::json;
++
++        let a = parse_args(&s(&["--text", "hi", "--no-time-limit"])).unwrap();
++        assert!(a.no_time_limit && !a.yes);
++        assert!(!parse_args(&s(&[])).unwrap().no_time_limit);
++        assert_eq!(parse_args(&s(&[])).unwrap().seconds, 30);
++        assert!(parse_args(&s(&["--seconds", "0", "--no-time-limit"])).is_err());
++        assert!(parse_args(&s(&["--no-time-limit", "--seconds", "5"])).is_err());
++        for (end, expected) in [("done", Ok(())), ("stopped", Err("task stopped".into())), ("escape", Ok(()))] {
++            let (transport, mut brain) = mem_pair();
++            let mut c = Client::new(ClientConfig::new("test"), transport, fakes::backends(None).0);
++            let created = json!({"session": "s_1", "brain": "test"});
++            brain.send_text(encode(ev::SESSION_CREATED, Some("s_1"), 0.0, 1, &created)).unwrap();
++            c.start(Duration::from_secs(1)).unwrap();
++            if end == "escape" {
++                let mut polled = false;
++                c.set_user_monitor(Box::new(move || {
++                    if polled { return Vec::new(); }
++                    polled = true;
++                    [1.0, 1.1].into_iter().map(|t| UserEvent { t, tag: 0, kind: UserEventKind::KeyDown { escape: true } }).collect()
++                }));
++            } else {
++                let task = json!({"task_id": 1, "state": end, "title": "test"});
++                brain.send_text(encode(ev::TASK_UPDATED, Some("s_1"), 1.0, 2, &task)).unwrap();
++            }
++            assert_eq!(wait_for_task(&mut c, None, || Duration::from_secs(3600)), expected);
++            assert_eq!(c.stopped(), end == "escape");
++        }
++    }
++
+     #[test]
+     fn dry_run_is_the_default_and_drive_is_refused() {
+         let a = parse_args(&s(&["--fake", "--text", "hi"])).unwrap();
+diff --git a/clients/linux/tests/xvfb_e2e.rs b/clients/linux/tests/xvfb_e2e.rs
+index 829e190..93f482b 100644
+--- a/clients/linux/tests/xvfb_e2e.rs
++++ b/clients/linux/tests/xvfb_e2e.rs
+@@ -227,6 +227,7 @@ fn xvfb_end_to_end() {
+             private: Some("freefall-fixture".into()),
+             fake: false,
+             seconds: 20,
++            no_time_limit: false,
+             yes: false,
+             show_password_managers: false,
+         };
+diff --git a/src/freefall/brain/loop.py b/src/freefall/brain/loop.py
+index aae5326..f2d768d 100644
+--- a/src/freefall/brain/loop.py
++++ b/src/freefall/brain/loop.py
+@@ -225,7 +225,7 @@ def sends_keys(cmd: Command) -> bool:
+ @dataclass
+ class BrainConfig:
+     max_turns: int = 6
+-    max_seconds: float = 120.0
++    max_seconds: float | None = 120.0
+     max_tokens: int = 600
+     frames_per_turn: int = 1
+     app_response_timeout_s: float = 1.5
+@@ -2871,11 +2871,11 @@ class Brain:
+         reasons = self._interrupted_reasons()
+         took_over = any(r.startswith("user") for r in reasons)
+         rejected = "command rejected" in reasons
+-        deadline = start + self.cfg.max_seconds
++        deadline = None if self.cfg.max_seconds is None else start + self.cfg.max_seconds
+         if took_over and self.user_idle is not None and self.user_idle() < TAKEOVER_IDLE_S:
+             self.print(f"interrupted: waiting for the user to be idle for {TAKEOVER_IDLE_S:g} s")
+             while self.user_idle() < TAKEOVER_IDLE_S and not self.killswitch.stopped:
+-                if self.clock.now() >= deadline:
++                if deadline is not None and self.clock.now() >= deadline:
+                     # They are still using the machine, and a run may not outlive
+                     # its time budget waiting for them to put the keyboard down.
+                     self.interrupted.clear()
+@@ -2943,7 +2943,7 @@ class Brain:
+                 result.status = "stopped"
+                 result.summary = self.killswitch.reason or "stopped"
+                 break
+-            if self.clock.now() - start > self.cfg.max_seconds:
++            if self.cfg.max_seconds is not None and self.clock.now() - start > self.cfg.max_seconds:
+                 result.status = "timeout"
+                 break
+             if self.interrupted.is_set():
+diff --git a/src/freefall/cli.py b/src/freefall/cli.py
+index b3c996f..7c092aa 100644
+--- a/src/freefall/cli.py
++++ b/src/freefall/cli.py
+@@ -1005,7 +1005,7 @@ async def _run_async(args, cfg: Config) -> int:
+         front_app=make_front_app() if live else None,
+         config=BrainConfig(
+             max_turns=cfg.turns_for("drive" if live else "dry-run"),
+-            max_seconds=cfg.max_seconds,
++            max_seconds=cfg.task_timeout(),
+             max_tokens=cfg.max_tokens,
+             frames_per_turn=cfg.frames_per_turn,
+             app_response_timeout_s=cfg.app_response_timeout_s,
+diff --git a/src/freefall/config.py b/src/freefall/config.py
+index 3527796..5fcf628 100644
+--- a/src/freefall/config.py
++++ b/src/freefall/config.py
+@@ -91,6 +91,7 @@ CWD_CONFIG_UNTRUSTED = frozenset(
+         "allowed_providers",
+         "allowed_deciders",
+         "risk_check",
++        "no_time_limit",
+         "risk_threshold",
+         "risk_timeout_s",
+         "risk_fast_path",
+@@ -205,6 +206,7 @@ class Config:
+     # file, FREEFALL_MAX_TURNS or --max-turns, is used in every mode.
+     max_turns: int = 0
+     max_seconds: float = 120.0
++    no_time_limit: bool = False
+     max_tokens: int = 600
+     frames_per_turn: int = 1
+     app_response_timeout_s: float = 1.5
+@@ -351,6 +353,9 @@ class Config:
+             envs.remove(env_name)
+         envs.insert(0, env_name)
+ 
++    def task_timeout(self) -> float | None:
++        return None if self.no_time_limit else self.max_seconds
++
+     def turns_for(self, mode: str) -> int:
+         """The turn limit for a run in `mode` (dry-run, background, drive,
+         guide). The user's own max_turns wins; otherwise Drive gets more
+diff --git a/src/freefall/server/session.py b/src/freefall/server/session.py
+index 3b7b7b3..624bce2 100644
+--- a/src/freefall/server/session.py
++++ b/src/freefall/server/session.py
+@@ -1018,7 +1018,7 @@ class Session:
+             config=BrainConfig(
+                 dry_run=self.mode == "dry-run",
+                 max_turns=cfg.turns_for(self.mode),
+-                max_seconds=cfg.max_seconds,
++                max_seconds=cfg.task_timeout(),
+                 max_tokens=cfg.max_tokens,
+                 frames_per_turn=cfg.frames_per_turn,
+                 app_response_timeout_s=cfg.app_response_timeout_s,
+@@ -1237,7 +1237,7 @@ class Session:
+         try:
+             await self.publish_tasks()
+             await self.label("Thinking")
+-            async with asyncio.timeout(self.cfg.max_seconds):
++            async with asyncio.timeout(self.cfg.task_timeout()):
+                 await self.fresh(allow_held=True)
+                 self.planning = b
+                 try:
+@@ -1364,7 +1364,7 @@ class Session:
+         b = None
+         status = "stopped"
+         try:
+-            async with asyncio.timeout(self.cfg.max_seconds):
++            async with asyncio.timeout(self.cfg.task_timeout()):
+                 await self.fresh(allow_held=True)
+                 b = self.brain(decider=decider, model=NoModel())
+                 # Frames held by the app: the newest is from before the hold.
+diff --git a/tests/test_config_validation.py b/tests/test_config_validation.py
+index f0cce83..0819f96 100644
+--- a/tests/test_config_validation.py
++++ b/tests/test_config_validation.py
+@@ -75,6 +75,21 @@ def test_env_list_ignores_spaces_around_commas(tmp_path, monkeypatch):
+     assert cfg.allowed_providers == ["openai", "anthropic"]
+ 
+ 
++def test_no_time_limit_is_explicit_and_trusted(tmp_path, monkeypatch):
++    monkeypatch.delenv("FREEFALL_NO_TIME_LIMIT", raising=False)
++    from freefall.config import _untrusted
++
++    assert load_config(write(tmp_path, "")).task_timeout() == 120.0
++    assert load_config(write(tmp_path, "max_seconds = 300\n")).task_timeout() == 300.0
++    assert load_config(write(tmp_path, "no_time_limit = true\n")).task_timeout() is None
++    assert _untrusted({"no_time_limit": True}) == {}
++    with pytest.raises(ValueError, match="no_time_limit"):
++        load_config(write(tmp_path, 'no_time_limit = "true"\n'))
++    monkeypatch.setenv("FREEFALL_NO_TIME_LIMIT", "1")
++    cfg = load_config(write(tmp_path, ""))
++    assert cfg.task_timeout() is None and cfg.turns_for("dry-run") == 6
++
++
+ def test_valid_values_still_load(tmp_path):
+     cfg = load_config(
+         write(
+diff --git a/tests/test_session_timeout.py b/tests/test_session_timeout.py
+index 339c3de..3244740 100644
+--- a/tests/test_session_timeout.py
++++ b/tests/test_session_timeout.py
+@@ -27,3 +27,35 @@ def test_session_timeout_reports_a_stopped_task_with_a_timeout_reason():
+             await session.close()
+ 
+     asyncio.run(run())
++
++
++def test_no_time_limit_does_not_prevent_explicit_cancellation():
++    async def run():
++        session = Session(Config(max_seconds=0, no_time_limit=True))
++        session.emit = AsyncMock()
++        session.fresh = AsyncMock()
++        task = session.tasks.add("offline test", activate=True)
++        session.current = task.id
++        entered = asyncio.Event()
++
++        async def wait_for_model(_):
++            entered.set()
++            await asyncio.Event().wait()
++
++        try:
++            job = asyncio.create_task(session.plan(SimpleNamespace(run=wait_for_model), task))
++            session.job = job
++            await asyncio.wait_for(entered.wait(), 1)
++            assert not job.done()
++            job.cancel()
++            try:
++                await job
++            except asyncio.CancelledError:
++                pass
++            assert job.cancelled()
++            assert session.current is None
++            assert not any(call.kwargs.get("code") == "timeout" for call in session.emit.await_args_list)
++        finally:
++            await session.close()
++
++    asyncio.run(run())

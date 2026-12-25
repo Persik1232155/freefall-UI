@@ -1,4 +1,4 @@
-name: Freefall Desktop macOS compile verification
+name: Freefall Desktop macOS native executor verification
 
 on:
   push:
@@ -14,10 +14,10 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  adapter:
+  native-executor:
     if: github.repository == 'Persik1232155/freefall-UI' && github.ref == 'refs/heads/desktop-macos'
     runs-on: macos-15-intel
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -28,28 +28,25 @@ jobs:
           ref: 88520b21c6afdb85ad616d3486ca6cf988a40eeb
           path: upstream-pinned
           persist-credentials: false
-      - name: Compile the candidate against real upstream macOS APIs
+      - name: Validate source and compile the real native executor
         shell: bash
         run: |
           set -euo pipefail
           test "$(uname -m)" = x86_64
+          test "$(git -C upstream-pinned rev-parse HEAD)" = 88520b21c6afdb85ad616d3486ca6cf988a40eeb
+          test "$(python3 -c 'import json;print(json.load(open("desktop/src-tauri/tauri.conf.json"))["version"])')" = 0.5.7
           swift --version
           swiftc -framework AppKit -framework WebKit desktop/ports/macos/DesktopStartupPreflight.swift desktop/ports/macos/DesktopStartupPreflightTests.swift -o "$RUNNER_TEMP/desktop-preflight-tests"
           "$RUNNER_TEMP/desktop-preflight-tests"
-          test ! -e upstream-pinned/app/Sources/FreefallApp/DesktopShellAdapter.swift
-          cp desktop/ports/macos/DesktopShellAdapter.swift desktop/ports/macos/DesktopStartupPreflight.swift upstream-pinned/app/Sources/FreefallApp/
-          python3 - <<'PYTHON'
-          from pathlib import Path
-          entry = Path("upstream-pinned/app/Sources/FreefallApp/main.swift")
-          source = entry.read_text()
-          anchor = "} else {\n    let delegate = AppDelegate()"
-          assert source.count(anchor) == 1
-          entry.write_text(source.replace(anchor, "} else {\n    if !MainActor.assumeIsolated({ DesktopStartupPreflight.allowLaunch() }) { exit(1) }\n    let delegate = AppDelegate()"))
-          PYTHON
+          python3 desktop/ports/macos/stage_native.py upstream-pinned/app
+          swift build --package-path upstream-pinned/app --configuration release --arch x86_64 --product FreefallApp
+          intel="$(swift build --package-path upstream-pinned/app --configuration release --arch x86_64 --show-bin-path)/FreefallApp"
+          test "$(lipo -archs "$intel")" = x86_64
+          "$intel" --desktop-native-test
           swift build --package-path upstream-pinned/app --configuration release --arch arm64 --product FreefallApp
-          bin="$(swift build --package-path upstream-pinned/app --configuration release --arch arm64 --show-bin-path)/FreefallApp"
-          test "$(lipo -archs "$bin")" = arm64
-      - name: Record scope of verification
+          arm="$(swift build --package-path upstream-pinned/app --configuration release --arch arm64 --show-bin-path)/FreefallApp"
+          test "$(lipo -archs "$arm")" = arm64
+      - name: Record verification scope
         shell: bash
         run: |
-          printf '%s\n' 'Native startup checks ran against local fixtures on Intel macOS; adapter and gate cross-compiled against pinned upstream Swift target for ARM64. No ARM64 execution, Tauri/AppKit integration, DMG or release.'
+          printf '%s\n' 'Native executor candidate compiled for Intel and ARM64. Request validation and preflight fixtures ran on Intel. No capture, engine, API request, application bundle or release.'

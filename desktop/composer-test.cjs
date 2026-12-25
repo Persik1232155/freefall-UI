@@ -1,0 +1,72 @@
+const {chromium}=require('playwright');
+const assert=require('node:assert/strict');
+const path=require('path');
+(async()=>{
+ const browser=await chromium.launch({executablePath:process.env.FREEFALL_CHROME||'/usr/bin/chromium',headless:true,chromiumSandbox:true,ignoreDefaultArgs:['--hide-scrollbars']});
+ const p=await browser.newPage({viewport:{width:1240,height:810},permissions:['clipboard-read','clipboard-write']});
+ const errors=[];p.on('pageerror',e=>errors.push(String(e)));
+ await p.addInitScript(()=>{
+  const model={provider:'openrouter',model:'test-vision',baseUrl:'https://openrouter.ai/api/v1',openCodeSync:false};
+  const config={model,mode:'dry-run',scope:'screen',target:'',seconds:60,maxWidth:1280};
+  localStorage.setItem('freefall.savedTasks',JSON.stringify([{id:'s1',text:'First line\nSecond line\nThird line',config,created:'2026-12-15T12:00:00Z'}]));
+  localStorage.setItem('freefall.preferences',JSON.stringify({theme:'light',motion:true}));
+ });
+ await p.goto('file://'+path.resolve('ui/index.html'));await p.evaluate(()=>document.fonts.ready);
+ const prompt=p.locator('#prompt'),metrics=()=>prompt.evaluate(e=>({h:e.clientHeight,scrollHeight:e.scrollHeight,scrollTop:e.scrollTop,line:parseFloat(getComputedStyle(e).lineHeight),max:parseFloat(getComputedStyle(e).maxHeight),start:e.selectionStart,end:e.selectionEnd,active:document.activeElement===e}));
+ const mark=()=>p.evaluate(()=>{
+  const visible=[...document.querySelectorAll('.typing-mark:not([hidden])')].sort((a,b)=>Number(a.dataset.typingStart)-Number(b.dataset.typingStart)),e=visible.at(-1)||document.querySelector('.typing-mark');
+  const glyph=e.querySelector('.typing-glyph'),input=document.querySelector('#prompt'),cell=e.getBoundingClientRect(),placed=glyph.getBoundingClientRect(),mirror=e.parentElement.querySelector('.composer-measure');
+  const end=input.selectionEnd,start=end-glyph.textContent.length,range=document.createRange();range.setStart(mirror.firstChild,Math.max(0,start));range.setEnd(mirror.firstChild,end);const target=range.getBoundingClientRect();
+  return {hidden:e.hidden,text:glyph.textContent,opacity:parseFloat(getComputedStyle(glyph).opacity),blur:Number(e.querySelector('feGaussianBlur').getAttribute('stdDeviation').split(' ')[1]),filter:getComputedStyle(glyph).filter,visible:visible.length,offset:placed.top-cell.top,x:cell.left,y:cell.top,expectedX:target.left-input.scrollLeft,expectedY:target.top-input.scrollTop,native:input.value,caret:input.selectionEnd,active:document.activeElement===input,pointer:getComputedStyle(e).pointerEvents,mask:getComputedStyle(e,'::before').backgroundColor,surface:getComputedStyle(input.closest('.composer')).backgroundColor,ariaHidden:e.getAttribute('aria-hidden')};
+ });
+ const to=async route=>{await p.locator('.nav [data-nav='+route+']').click();await p.waitForTimeout(430)};
+ const frame=()=>p.waitForTimeout(35);
+ const shot=name=>process.env.FREEFALL_COMPOSER_SHOTS?p.screenshot({path:process.env.FREEFALL_COMPOSER_SHOTS+'/'+name+'.png'}):Promise.resolve();
+ let m=await metrics(),base=m.h,line=m.line;assert(base>=line&&base<=line+24);assert.equal(m.scrollHeight,base);await shot('composer-empty');
+ await prompt.click();await p.keyboard.press('a');assert((await mark()).hidden);assert.equal((await metrics()).h,base);
+ await prompt.fill('One\nTwo\nThree');m=await metrics();assert(Math.abs(m.h-base-line*2)<=2);await shot('composer-three-lines');
+ await prompt.fill('Line\n');assert(Math.abs((await metrics()).h-base-line)<=2);
+ await prompt.fill('word '.repeat(30));const wide=await metrics();assert(wide.h>base);
+ await p.setViewportSize({width:820,height:580});await frame();assert((await metrics()).h>wide.h);await p.setViewportSize({width:1240,height:810});await frame();assert.equal((await metrics()).h,wide.h);
+ await prompt.fill('Review this line of the task.\n'.repeat(30));m=await metrics();assert(Math.abs(m.h-m.max)<=1);assert(m.scrollHeight>m.h);
+ await p.keyboard.press('Control+End');await frame();m=await metrics();assert(m.scrollTop>0);await shot('composer-capped');
+ await prompt.evaluate(e=>{e.setSelectionRange(70,79,'forward');e.scrollTop=42});
+ const before=await metrics();await p.evaluate(()=>render());m=await metrics();assert.equal(m.start,before.start);assert.equal(m.end,before.end);assert.equal(m.scrollTop,before.scrollTop);assert(m.active);
+ await to('settings');assert.equal(await p.locator('#typing-motion').isChecked(),false);
+ await p.locator('#typing-motion').check();await to('task');m=await metrics();assert.equal(m.h,before.h);assert.equal(m.start,before.start);assert.equal(m.scrollTop,before.scrollTop);
+ await prompt.fill('');assert.equal((await metrics()).h,base);await prompt.click();await p.keyboard.press('a');let pulse=await mark();
+ assert(!pulse.hidden&&pulse.offset>0&&pulse.opacity>0&&pulse.blur>0&&pulse.blur<=.55&&pulse.filter.includes('url(')&&pulse.text==='a');assert.equal(pulse.native,'a');assert.equal(pulse.caret,1);assert(pulse.active);assert(Math.abs(pulse.x-pulse.expectedX)<1&&Math.abs(pulse.y-pulse.expectedY)<1);assert.equal(pulse.pointer,'none');assert.equal(pulse.ariaHidden,'true');assert.equal(pulse.mask,pulse.surface);
+ await p.waitForTimeout(45);const mid=await mark();assert(!mid.hidden&&mid.offset<pulse.offset&&mid.offset>0&&mid.blur>0&&mid.blur<pulse.blur);await shot('composer-typing-mid');
+ await p.waitForTimeout(350);assert((await mark()).hidden);assert.equal(await prompt.inputValue(),'a');await shot('composer-typing-settled');
+ await p.keyboard.press('b');pulse=await mark();assert(!pulse.hidden&&pulse.text==='b'&&pulse.native==='ab');assert.equal(await p.locator('.typing-mark:not([hidden])').count(),1);await p.keyboard.press('c');const concurrent=await mark();assert.equal(concurrent.text,'c');assert.equal(concurrent.native,'abc');assert(concurrent.visible>=2);await p.waitForTimeout(360);assert.equal(await p.locator('.typing-mark:not([hidden])').count(),0);
+ await prompt.fill('');await prompt.click();await p.keyboard.press('a');await p.keyboard.press('b');await p.keyboard.press('Space');
+ const afterSpace=await p.locator('.typing-mark:not([hidden])').count();assert(afterSpace>=1,'Space must not cancel the active letter motion');
+ for(const ch of 'cdefghij'){await p.keyboard.press(ch);await p.waitForTimeout(25)}
+ const rapid=await mark();assert(rapid.native==='ab cdefghij');assert(rapid.offset>=0&&rapid.offset<3.6,'Rapid typing uses a restrained offset');assert(rapid.opacity>=.8&&rapid.blur<=.4,'Rapid typing remains close to the native baseline');
+ const aligned=await p.evaluate(()=>{const el=document.querySelector('#prompt'),mirror=el.parentElement.querySelector('.composer-measure');return [...document.querySelectorAll('.typing-mark:not([hidden])')].every(cell=>{const start=Number(cell.dataset.typingStart),end=start+cell.querySelector('.typing-glyph').textContent.length,r=document.createRange();r.setStart(mirror.firstChild,start);r.setEnd(mirror.firstChild,end);const target=r.getBoundingClientRect(),placed=cell.getBoundingClientRect();return Math.abs(placed.left-target.left+el.scrollLeft)<1&&Math.abs(placed.top-target.top+el.scrollTop)<1})});assert(aligned);
+ await p.waitForTimeout(350);assert.equal(await p.locator('.typing-mark:not([hidden])').count(),0);
+ await p.setViewportSize({width:740,height:580});await frame();
+ const nearWrap=await prompt.evaluate(el=>{const style=getComputedStyle(el),canvas=document.createElement('canvas'),ctx=canvas.getContext('2d');ctx.font=style.font;const available=el.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight);return 'a '.repeat(Math.max(1,Math.floor((available-25)/ctx.measureText('a ').width)))});
+ await prompt.fill(nearWrap);await p.keyboard.press('End');
+ let previous=new Map(),wrapped=false;
+ for(const ch of 'abcdefghijklmnop'){
+  await p.keyboard.press(ch);
+  const cells=await p.evaluate(()=>{const el=document.querySelector('#prompt'),mirror=el.parentElement.querySelector('.composer-measure');return [...document.querySelectorAll('.typing-mark:not([hidden])')].map(cell=>{const start=Number(cell.dataset.typingStart),end=start+cell.querySelector('.typing-glyph').textContent.length,r=document.createRange();r.setStart(mirror.firstChild,start);r.setEnd(mirror.firstChild,end);const target=r.getBoundingClientRect(),placed=cell.getBoundingClientRect();return {start,y:placed.top,aligned:Math.abs(placed.left-target.left+el.scrollLeft)<1&&Math.abs(placed.top-target.top+el.scrollTop)<1}})});
+  assert(cells.every(c=>c.aligned));for(const c of cells)if(previous.has(c.start)&&Math.abs(previous.get(c.start)-c.y)>5)wrapped=true;
+  previous=new Map(cells.map(c=>[c.start,c.y]));await p.waitForTimeout(25);
+ }
+ assert(wrapped,'Existing glyph motion must survive a line wrap');await p.setViewportSize({width:1240,height:810});await frame();assert.equal(await p.locator('.typing-mark:not([hidden])').count(),0);
+ await prompt.fill('word '.repeat(30));await p.keyboard.press('End');await p.keyboard.press('x');pulse=await mark();assert(!pulse.hidden&&pulse.text==='x'&&pulse.native.endsWith('x'));assert(Math.abs(pulse.x-pulse.expectedX)<1&&Math.abs(pulse.y-pulse.expectedY)<1);
+ await prompt.fill('Review this line of the task.\n'.repeat(30));await p.keyboard.press('Control+End');await frame();await p.keyboard.press('z');await p.waitForFunction(()=>document.querySelector('.typing-mark:not([hidden])')!==null);pulse=await mark();assert(!pulse.hidden&&pulse.text==='z'&&pulse.native.endsWith('z')&&pulse.active);assert(Math.abs(pulse.x-pulse.expectedX)<1&&Math.abs(pulse.y-pulse.expectedY)<1);
+ await prompt.fill('ab');await p.keyboard.press('End');
+ await p.evaluate(()=>navigator.clipboard.writeText('\nPasted\nlines'));await p.keyboard.press('Control+v');assert((await mark()).hidden);assert((await metrics()).h>base);assert((await prompt.inputValue()).endsWith('\nPasted\nlines'));
+ const cdp=await p.context().newCDPSession(p);await cdp.send('Input.imeSetComposition',{text:'語',selectionStart:1,selectionEnd:1});assert((await mark()).hidden);await cdp.send('Input.insertText',{text:'語'});assert((await mark()).hidden);assert((await prompt.inputValue()).endsWith('語'));await cdp.detach();
+ await prompt.fill('');await prompt.click();await p.keyboard.press('a');assert(!(await mark()).hidden);await p.emulateMedia({reducedMotion:'reduce'});await p.waitForFunction(()=>!document.querySelector('.typing-mark:not([hidden])'),undefined,{timeout:500});assert.equal(await prompt.inputValue(),'a');await p.keyboard.press('b');assert((await mark()).hidden);await shot('composer-typing-reduced');await p.emulateMedia({reducedMotion:'no-preference'});
+ await to('settings');assert(await p.locator('#typing-motion').isChecked());await p.locator('#motion-effects').uncheck();await to('task');await prompt.click();await p.keyboard.press('a');assert((await mark()).hidden);
+ await p.keyboard.press('Control+a');await p.keyboard.press('Backspace');assert.equal((await metrics()).h,base);
+ await to('saved');await p.locator('[data-use-saved=s1]').first().click();await p.waitForTimeout(430);assert.equal(await prompt.inputValue(),'First line\nSecond line\nThird line');assert(Math.abs((await metrics()).h-base-line*2)<=2);
+ await p.keyboard.press('Control+n');assert.equal(await prompt.inputValue(),'');assert.equal((await metrics()).h,base);
+ await p.locator('.suggestion').first().click();assert((await prompt.inputValue()).length>0);assert.equal((await metrics()).h,base);
+ assert.deepEqual(errors,[]);await browser.close();
+ console.log('Composer: one-line default, newline/wrap, responsive cap, native scrolling, selection and route draft restoration, typing preference, GSAP cadence-aware rising glyphs with continuous fast typing, subtle vertical motion blur and exact placement, paste/IME, reduced motion, master motion, template and clear verified.');
+})().catch(e=>{console.error(e);process.exit(1)});

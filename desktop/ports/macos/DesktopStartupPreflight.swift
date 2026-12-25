@@ -5,7 +5,7 @@ import WebKit
 enum DesktopStartupPreflight {
     enum Problem: String, Equatable {
         case unsupportedOS = "This version needs macOS 14 or newer. Use System Settings > General > Software Update if your Mac supports it."
-        case unsupportedArchitecture = "This version is built for Apple silicon. It does not support Intel Macs."
+        case unsupportedArchitecture = "The bundled runtime does not match this Mac's processor. Reinstall the correct Apple silicon or Intel build."
         case missingWebKit = "The system WebKit runtime is unavailable. Use Apple's Software Update or macOS support tools. Freefall cannot install WebKit separately."
         case missingRuntime = "Freefall's bundled runtime is incomplete. Reinstall Freefall Desktop from a verified release; no system Python is required."
         case invalidSignature = "Freefall's app signature or bundled resources could not be verified. Reinstall from a verified Freefall Desktop release."
@@ -55,18 +55,31 @@ enum DesktopStartupPreflight {
         return verify.terminationStatus == 0
     }
 
+    static func matchingRuntime(_ app: Bundle) -> Bool {
+        let py = app.bundleURL.appendingPathComponent("Contents/Resources/brain/python/bin/python3").resolvingSymlinksInPath()
+        guard let handle = try? FileHandle(forReadingFrom: py) else { return false }
+        defer { try? handle.close() }
+        guard let data = try? handle.read(upToCount: 8), data.count == 8 else { return false }
+        let b = [UInt8](data)
+        guard Array(b.prefix(4)) == [0xcf,0xfa,0xed,0xfe] else { return false }
+        let cpu = UInt32(b[4]) | UInt32(b[5]) << 8 | UInt32(b[6]) << 16 | UInt32(b[7]) << 24
+        #if arch(arm64)
+        return cpu == 0x0100000c
+        #elseif arch(x86_64)
+        return cpu == 0x01000007
+        #else
+        return false
+        #endif
+    }
+
     @MainActor
     static func allowLaunch(app: Bundle = .main) -> Bool {
-        #if arch(arm64)
-        let arm = true
-        #else
-        let arm = false
-        #endif
         let supported = ProcessInfo.processInfo.isOperatingSystemAtLeast(
             OperatingSystemVersion(majorVersion: 14, minorVersion: 0, patchVersion: 0))
-        guard let problem = check(appURL: app.bundleURL, supportedOS: supported,
-                                  supportedArchitecture: arm, hasWebKit: NSClassFromString(NSStringFromClass(WKWebView.self)) != nil,
-                                  verifySignature: verifySignature) else { return true }
+        let checkResult = check(appURL: app.bundleURL, supportedOS: supported,
+                                supportedArchitecture: true, hasWebKit: NSClassFromString(NSStringFromClass(WKWebView.self)) != nil,
+                                verifySignature: verifySignature)
+        guard let problem = checkResult ?? (matchingRuntime(app) ? nil : .unsupportedArchitecture) else { return true }
         NSApplication.shared.activate(ignoringOtherApps: true)
         let alert = NSAlert()
         alert.alertStyle = .critical
