@@ -24,7 +24,7 @@ for(const lang of requested)for(const [width,theme] of [[1240,'light'],[740,'dar
  const langout=path.join(out,lang);fs.mkdirSync(langout,{recursive:true});
  for(const name of pages){
   await p.locator('.nav [data-nav='+name+']').click();await p.evaluate(()=>document.fonts.ready);await p.waitForTimeout(70);
-  if(name==='opencode'){await p.locator('#scan-opencode').click();await p.waitForTimeout(100)}
+  if(name==='opencode'){await p.locator('#opencode-profile-search').waitFor({state:'visible'});await p.waitForTimeout(100)}
   const report=await p.evaluate(()=>{
    const main=document.querySelector('#main'); const overflow=[];const outer=document.querySelector('.shell');
    for(const e of outer.querySelectorAll('.rail,.nav,.statusbar,.rail-foot,.new-button,.standard-scroll,.provider-detail,.provider-list,.task-space,.workspace-list,.workspace-row,.workspace-row-actions,.view-head,.head-actions,.setting-row,.field-inline,.import-result,.composer,.composer-bottom,.composer-controls,.group-bottom,.group-header,.discovery-tools,.statusbar,.palette-grid')){

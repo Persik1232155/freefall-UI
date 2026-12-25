@@ -1,17 +1,66 @@
-#!/usr/bin/env sh
-set -eu
-cd "$(dirname "$0")"
-dir=src-tauri/resources/core
-target="$dir/Freefall-linux-x86_64.AppImage"
-expected=9d714061fb3cb787a58a54334ef540fcc6ecc954c8d513412edadee6ec584aa7
+#!/usr/bin/env bash
+set -euo pipefail
+umask 022
+export LC_ALL=C
+
+desktop="$(cd -- "$(dirname -- "$0")" && pwd)"
+dir="$desktop/src-tauri/resources/core"
+patch="$desktop/core-patches/upstream-no-time-limit.patch"
+upstream=88520b21c6afdb85ad616d3486ca6cf988a40eeb
+patch_sha=78e954c5a5ab084f900990597c459eeaf43274da5607acd8d3d4ad1dabe197d6
+rust_version=1.101.0
+name=Freefall-linux-x86_64.AppImage
+
+test "$(uname -s)" = Linux && test "$(uname -m)" = x86_64
+[[ "$(rustc --version)" == "rustc $rust_version "* ]]
+[[ "$(cargo --version)" == "cargo $rust_version "* ]]
+printf '%s  %s\n' "$patch_sha" "$patch" | sha256sum --strict -c -
 mkdir -p "$dir"
-if [ -f "$target" ]; then
-  printf '%s  %s\n' "$expected" "$target" | sha256sum -c -
-  exit 0
-fi
-temp="$(mktemp "$dir/.core.XXXXXX")"
-trap 'rm -f "$temp"' EXIT HUP INT TERM
-curl --fail --location --proto '=https' --tlsv1.2 --retry 2 -o "$temp" 'https://github.com/walidboulanouar/freefall/releases/download/v0.3.1/Freefall-linux-x86_64.AppImage'
-printf '%s  %s\n' "$expected" "$temp" | sha256sum -c -
-chmod 755 "$temp"
-mv "$temp" "$target"
+work="$(mktemp -d)"
+trap 'rm -rf -- "$work"' EXIT
+source="$work/source"
+git -c advice.detachedHead=false clone --depth=1 --branch v0.3.1 https://github.com/walidboulanouar/freefall.git "$source"
+test "$(git -C "$source" rev-parse HEAD)" = "$upstream"
+test -z "$(git -C "$source" status --porcelain)"
+git -C "$source" apply --check "$patch"
+git -C "$source" apply "$patch"
+git -C "$source" diff --check
+cargo test --manifest-path "$source/clients/Cargo.toml" --locked -p freefall-client-core --lib runner::tests
+(cd "$source" && bash clients/linux/packaging/build-appimage.sh)
+artifact="$source/.scratch/appimage/Freefall-x86_64.AppImage"
+appdir="$source/.scratch/appimage/Freefall.AppDir"
+python="$appdir/python/bin/python3"
+site="$appdir/python/lib/python3.12/site-packages"
+"$python" -I -m pip install --disable-pip-version-check --no-cache-dir --no-compile --only-binary=:all: --target "$work/test-deps" pytest==9.2.0 iniconfig==2.3.1 packaging==26.4 pluggy==1.7.0 pygments==2.21.0
+(cd "$source" && PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$work/test-deps:$site:$source/src" "$python" -m pytest -q tests/test_session_timeout.py tests/test_config_validation.py tests/test_takeover_recovery.py)
+test -x "$artifact"
+readelf -h "$appdir/usr/bin/freefall-linux" | grep -q 'Advanced Micro Devices X86-64'
+runtime="$source/.scratch/appimage/cache/runtime-20251108-x86_64"
+python3 - "$runtime" "$artifact" <<'PY2'
+import pathlib, sys
+runtime = pathlib.Path(sys.argv[1]).read_bytes()
+with pathlib.Path(sys.argv[2]).open('rb') as f:
+    assert f.read(11)[8:11] == b'AI\x02'
+    f.seek(len(runtime))
+    assert f.read(4) == b'hsqs'
+PY2
+unsquashfs -q -no-progress -o "$(stat -c %s "$runtime")" -d "$work/core-check" "$artifact"
+cmp "$appdir/usr/bin/freefall-linux" "$work/core-check/usr/bin/freefall-linux"
+cmp "$appdir/AppRun" "$work/core-check/AppRun"
+for path in config.py server/session.py brain/loop.py cli.py; do
+  cmp "$source/src/freefall/$path" "$work/core-check/python/lib/python3.12/site-packages/freefall/$path"
+done
+test -z "$(find "$work/core-check/python" -type d -name __pycache__ -print -quit)"
+core_sha="$(sha256sum "$artifact" | cut -d' ' -f1)"
+[[ "$core_sha" =~ ^[0-9a-f]{64}$ ]]
+install -m755 "$artifact" "$work/$name"
+printf '%s  %s\n' "$core_sha" "$name" > "$work/SHA256SUMS"
+printf 'Core: Freefall v0.3.1+desktop-timer.1\nUpstream commit: %s\nTimer patch SHA-256: %s\nCore SHA-256: %s\nRust: %s\nCargo: %s\n' "$upstream" "$patch_sha" "$core_sha" "$(rustc --version)" "$(cargo --version)" > "$work/CORE-BUILD.txt"
+(cd "$work" && sha256sum --strict -c SHA256SUMS)
+install -m755 "$work/$name" "$dir/.core.image"
+install -m644 "$work/SHA256SUMS" "$dir/.core.sums"
+install -m644 "$work/CORE-BUILD.txt" "$dir/.core.provenance"
+mv "$dir/.core.image" "$dir/$name"
+mv "$dir/.core.sums" "$dir/SHA256SUMS"
+mv "$dir/.core.provenance" "$dir/CORE-BUILD.txt"
+cat "$dir/CORE-BUILD.txt"

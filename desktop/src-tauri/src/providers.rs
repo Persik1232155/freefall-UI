@@ -53,7 +53,7 @@ impl Default for ProviderSettings {
     }
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ImportedProfile {
     pub id: String,
@@ -62,6 +62,10 @@ pub struct ImportedProfile {
     pub base_url: Option<String>,
     pub auth: String,
     pub available: bool,
+    #[serde(default)] pub original_provider: String,
+    #[serde(default)] pub original_model: String,
+    #[serde(default)] pub model_name: Option<String>,
+    #[serde(default)] pub sources: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -209,16 +213,36 @@ pub fn provider_settings(app: AppHandle) -> Result<ProviderSettings, String> {
 pub fn save_provider_settings(app: AppHandle, settings: ProviderSettings) -> Result<ProviderSettings, String> { write_settings(&settings_path(&app)?, settings) }
 
 fn map_opencode(id: &str, definition: Option<&Value>) -> Option<&'static str> {
-    match id {
+    let known = match id {
         "openai" => Some("openai"), "chatgpt" | "codex" => Some("chatgpt"), "anthropic" | "claude" => Some("anthropic"),
         "deepseek" => Some("deepseek"), "xai" | "grok" => Some("grok"), "moonshot" | "moonshotai" | "kimi" => Some("kimi"),
         "google" | "gemini" => Some("gemini"), "google-vertex" | "vertex" => Some("vertex"), "openrouter" => Some("openrouter"),
         "ollama" => Some("ollama"), "lmstudio" | "lm-studio" => Some("lmstudio"), "vllm" => Some("vllm"), "vercel" => Some("vercel"),
-        "openai-compatible" => Some("openai-compatible"),
-        _ => definition.and_then(|v| v.get("package").or_else(|| v.get("npm"))).and_then(Value::as_str)
-            .filter(|package| matches!(*package, "@ai-sdk/openai-compatible" | "aisdk:@ai-sdk/openai-compatible" | "aisdk:openai-compatible"))
-            .map(|_| "openai-compatible"),
+        "openai-compatible" => Some("openai-compatible"), _ => None,
+    };
+    let package = definition.and_then(|d| d.get("package").or_else(|| d.get("npm"))).and_then(Value::as_str);
+    let explicit_url = definition.is_some_and(|d| d.pointer("/settings/baseURL").is_some() || d.pointer("/options/baseURL").is_some());
+    if package.is_some_and(|p| matches!(p, "@ai-sdk/openai-compatible" | "aisdk:@ai-sdk/openai-compatible" | "aisdk:openai-compatible" | "@opencode/ai/providers/openai-compatible")) {
+        return Some("openai-compatible");
     }
+    if let Some(package) = package {
+        let transport = package.strip_prefix("aisdk:").unwrap_or(package);
+        let matching = match known {
+            Some("openai") => matches!(transport,"@ai-sdk/openai"|"@opencode/ai/providers/openai"),
+            Some("anthropic") => matches!(transport,"@ai-sdk/anthropic"|"@opencode/ai/providers/anthropic"),
+            Some("deepseek") => matches!(transport,"@ai-sdk/deepseek"|"@opencode/ai/providers/deepseek"),
+            Some("grok") => matches!(transport,"@ai-sdk/xai"|"@opencode/ai/providers/xai"),
+            Some("gemini") => matches!(transport,"@ai-sdk/google"|"@opencode/ai/providers/google"),
+            Some("vertex") => matches!(transport,"@ai-sdk/google-vertex"|"@opencode/ai/providers/google-vertex"),
+            Some("openrouter") => matches!(transport,"@openrouter/ai-sdk-provider"|"@opencode/ai/providers/openrouter"),
+            Some("kimi") => matches!(transport,"@ai-sdk/moonshotai"|"@opencode/ai/providers/moonshotai"),
+            Some("vercel") => matches!(transport,"@ai-sdk/gateway"|"@opencode/ai/providers/gateway"),
+            _ => false,
+        };
+        return if matching {known} else {None};
+    }
+    if known.is_some() {return known;}
+    if explicit_url && definition.is_some_and(|d| d.get("canonical").is_none()){Some("openai-compatible")}else{None}
 }
 
 fn import_endpoint(def: Option<&Value>, model: Option<&Value>, mapped: &str) -> Result<Option<String>, ()> {
@@ -236,69 +260,128 @@ fn import_endpoint(def: Option<&Value>, model: Option<&Value>, mapped: &str) -> 
     Ok(Some(normalized.into()))
 }
 
+fn metadata_id(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 400 && s.bytes().all(|c| c.is_ascii_alphanumeric() || b"-_.:/@+~".contains(&c)) && !looks_like_secret(s)
+}
+
+fn looks_like_secret(s: &str) -> bool {
+    let lowercase = s.to_ascii_lowercase();
+    lowercase.contains("bearer ") || lowercase.split(|c: char| c.is_whitespace() || c=='/' || c==':').any(|part| ["sk-", "xai-", "ghp_", "github_pat_", "aiza"].iter().any(|prefix| part.starts_with(prefix)))
+}
+
+fn metadata_name(v: Option<&Value>) -> Option<String> {
+    v.and_then(Value::as_str).filter(|s| !s.trim().is_empty() && s.len() <= 256 && !s.chars().any(char::is_control) && !s.contains("://") && !looks_like_secret(s)).map(str::to_owned)
+}
+
 fn profile_from(model_ref: &str, map: &serde_json::Map<String, Value>) -> Result<ImportedProfile, ()> {
     let (provider, model_id) = model_ref.split_once('/').ok_or(())?;
     let model_id = model_id.split('#').next().unwrap_or_default();
+    if !metadata_id(provider) || !metadata_id(model_id) { return Err(()); }
     let def = map.get(provider);
-    let mapped = map_opencode(provider, def).ok_or(())?;
+    let mapped = map_opencode(provider, def);
     let model_def = def.and_then(|v| v.get("models")).and_then(|v| v.get(model_id));
     let model = model_def.and_then(|v| v.get("modelID").or_else(|| v.get("id"))).and_then(Value::as_str).unwrap_or(model_id);
-    let model = if mapped == "vertex" && model.starts_with("gemini-") { format!("google/{model}") } else { model.to_owned() };
-    let p = info(mapped).ok_or(())?;
-    let settings = validate(ProviderSettings { provider: mapped.into(), model, base_url: import_endpoint(def, model_def, mapped)?, open_code_sync: true }).map_err(|_| ())?;
-    Ok(ImportedProfile { id: settings.provider, name: p.name.into(), model: settings.model, base_url: settings.base_url, auth: p.auth.into(), available: p.available })
+    if !metadata_id(model) { return Err(()); }
+    let normalized = if mapped == Some("vertex") && model.starts_with("gemini-") { format!("google/{model}") } else { model.to_owned() };
+    let p = mapped.and_then(info);
+    let settings = mapped.and_then(|id| {
+        let base_url = import_endpoint(def, model_def, id).ok()?;
+        validate(ProviderSettings { provider:id.into(), model:normalized.clone(), base_url, open_code_sync:true }).ok()
+    });
+    let base_url = settings.as_ref().and_then(|s| s.base_url.clone()).or_else(|| import_endpoint(def,model_def,"openai-compatible").ok().flatten());
+    let enabled = def.and_then(|d| d.get("enabled")).and_then(Value::as_bool) != Some(false) && model_def.and_then(|d| d.get("enabled")).and_then(Value::as_bool) != Some(false);
+    let fallback_name = if mapped == Some("openai-compatible") && provider != "openai-compatible" { provider.to_owned() } else { p.map(|x| x.name.to_owned()).unwrap_or_else(|| provider.to_owned()) };
+    Ok(ImportedProfile { id: mapped.map(str::to_owned).unwrap_or_else(|| provider.to_owned()), name: metadata_name(def.and_then(|d|d.get("name"))).unwrap_or(fallback_name), model: settings.as_ref().map(|s|s.model.clone()).unwrap_or(normalized), base_url, auth:p.map(|p|p.auth).unwrap_or("manual").into(), available:enabled && settings.is_some() && p.is_some_and(|p|p.available), original_provider:provider.into(), original_model:model_id.into(), model_name:metadata_name(model_def.and_then(|d|d.get("name"))), sources:vec![] })
 }
 
-fn parse_opencode(text: &str, warnings: &mut Vec<String>) -> Result<Vec<ImportedProfile>, String> {
-    let data: Value = json5::from_str(text).map_err(|_| "Could not parse the OpenCode JSON/JSONC configuration.")?;
-    let empty = serde_json::Map::new();
-    let mut map = data.get("provider").and_then(Value::as_object).unwrap_or(&empty).clone();
-    if let Some(v2) = data.get("providers").and_then(Value::as_object) { map.extend(v2.clone()); }
-    let mut refs = Vec::new();
-    if let Some(model) = data.get("model").and_then(Value::as_str) { refs.push(model.to_owned()); }
-    for (provider, def) in &map {
-        if let Some(models) = def.get("models").and_then(Value::as_object) {
-            refs.extend(models.keys().map(|model| format!("{provider}/{model}")));
+fn profile_key(p:&ImportedProfile)->(String,String,String,String,Option<String>,String,Option<String>,bool) {
+    (p.original_provider.clone(),p.original_model.clone(),p.id.clone(),p.model.clone(),p.base_url.clone(),p.name.clone(),p.model_name.clone(),p.available)
+}
+
+const MAX_OPENCODE_MODELS: usize=4096;
+
+fn parse_opencode(text: &str, warnings:&mut Vec<String>)->Result<Vec<ImportedProfile>,String>{
+    let data:Value=json5::from_str(text).map_err(|_|"Could not parse the OpenCode JSON/JSONC configuration.")?;
+    let mut map=data.get("provider").and_then(Value::as_object).cloned().unwrap_or_default();
+    if let Some(v2)=data.get("providers").and_then(Value::as_object){
+        for (id,def) in v2 {
+            let mut merged=map.get(id).and_then(Value::as_object).cloned().unwrap_or_default();
+            if let Some(fields)=def.as_object(){
+                for(k,v)in fields {
+                    if k=="models" {
+                        let mut models=merged.get(k).and_then(Value::as_object).cloned().unwrap_or_default();
+                        if let Some(extra)=v.as_object(){models.extend(extra.clone());}
+                        merged.insert(k.clone(),Value::Object(models));
+                    } else {merged.insert(k.clone(),v.clone());}
+                }
+                map.insert(id.clone(),Value::Object(merged));
+            }
         }
     }
-    let mut seen = HashSet::new();
-    let mut omitted = 0;
-    let mut result = Vec::new();
-    for model_ref in refs.into_iter().take(512) {
-        match profile_from(&model_ref, &map) {
-            Ok(profile) if seen.insert((profile.id.clone(), profile.model.clone(), profile.base_url.clone())) => result.push(profile),
-            Ok(_) => {},
-            Err(()) => omitted += 1,
+    let mut refs=Vec::new();
+    for key in ["model","small_model","smallModel"]{
+        if let Some(s)=data.get(key).and_then(Value::as_str){refs.push(s.to_owned());}
+    }
+    for key in ["agent","agents"]{
+        if let Some(agents)=data.get(key).and_then(Value::as_object){
+            for agent in agents.values(){if let Some(s)=agent.get("model").and_then(Value::as_str){refs.push(s.to_owned());}}
         }
     }
-    if omitted > 0 { warnings.push(format!("{omitted} model reference(s) skipped: unsupported transport, invalid model or endpoint requiring manual setup.")); }
-    if !result.is_empty() { warnings.push("Model IDs and supported endpoints only. OpenCode credentials, custom headers, plugins and variants are not imported. Verify the destination and enter a separate credential before running.".into()); }
+    for (provider,def) in &map {if let Some(models)=def.get("models").and_then(Value::as_object){refs.extend(models.keys().map(|model|format!("{provider}/{model}")));}}
+    let unique_refs:Vec<_>={let mut seen=HashSet::new();refs.into_iter().filter(|r|seen.insert(r.clone())).collect()};
+    if unique_refs.len()>MAX_OPENCODE_MODELS{warnings.push(format!("Scan limited to {MAX_OPENCODE_MODELS} model references per configuration file; {} additional references omitted.",unique_refs.len()-MAX_OPENCODE_MODELS));}
+    let mut seen=HashSet::new();
+    let mut result=Vec::new();
+    let mut omitted=0;
+    for model_ref in unique_refs.into_iter().take(MAX_OPENCODE_MODELS){
+        match profile_from(&model_ref,&map){
+            Ok(mut profile)=>{
+                let disabled=data.get("disabled_providers").and_then(Value::as_array).is_some_and(|a|a.iter().any(|v|v.as_str()==Some(profile.original_provider.as_str())));
+                let allowed=data.get("enabled_providers").and_then(Value::as_array).is_none_or(|a|a.iter().any(|v|v.as_str()==Some(profile.original_provider.as_str())));
+                profile.available &= !disabled && allowed;
+                if seen.insert(profile_key(&profile)){result.push(profile);}
+            },
+            Err(())=>omitted+=1
+        }
+    }
+    if omitted>0 {warnings.push(format!("{omitted} malformed or sensitive model reference(s) omitted."));}
     Ok(result)
 }
 
-#[tauri::command]
-pub fn preview_opencode_import(app: AppHandle) -> Result<OpenCodeImport, String> {
-    let home = app.path().home_dir().map_err(|_| "Could not locate the home folder.")?;
-    let dir = env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| home.join(".config")).join("opencode");
-    let mut preview = OpenCodeImport { found: false, source: "OpenCode global configuration".into(), profiles: vec![], warnings: vec![] };
-    for filename in ["opencode.json", "opencode.jsonc"] {
-        let Some(text) = read_small(&dir.join(filename))? else { continue; };
-        preview.found = true;
-        preview.profiles.extend(parse_opencode(&text, &mut preview.warnings)?);
+fn scan_opencode_dir(dir: &Path) -> OpenCodeImport {
+    let mut preview=OpenCodeImport{found:false,source:"OpenCode global configuration".into(),profiles:vec![],warnings:vec![]};
+    let mut positions=std::collections::HashMap::new();
+    for filename in ["opencode.json","opencode.jsonc"]{
+        let text=match read_small(&dir.join(filename)){
+            Ok(Some(s))=>s,Ok(None)=>continue,Err(e)=>{preview.found=true;preview.warnings.push(format!("{filename}: {e}"));continue;}
+        };
+        preview.found=true;
+        match parse_opencode(&text,&mut preview.warnings){
+            Ok(profiles)=>{for mut p in profiles{
+                let key=profile_key(&p);
+                if let Some(&i)=positions.get(&key){let previous:&mut ImportedProfile=&mut preview.profiles[i];previous.sources.push(filename.into());}
+                else{positions.insert(key,preview.profiles.len());p.sources.push(filename.into());preview.profiles.push(p);}
+            }},
+            Err(e)=>preview.warnings.push(format!("{filename}: {e}"))
+        }
     }
-    let mut seen = HashSet::new();
-    preview.profiles.retain(|p| seen.insert((p.id.clone(), p.model.clone(), p.base_url.clone())));
-    if !preview.found { preview.warnings.push("No OpenCode global opencode.json(c) found. You can enter a provider manually.".into()); }
-    else if preview.profiles.is_empty() { preview.warnings.push("No compatible explicit model configuration found. OpenCode sign-in or its dynamically discovered models are not imported.".into()); }
-    Ok(preview)
+    if !preview.found{preview.warnings.push("No OpenCode global opencode.json(c) found. You can enter a provider manually.".into());}
+    else if preview.profiles.is_empty(){preview.warnings.push("No explicit model configuration found. OpenCode sign-in or its dynamically discovered models are not imported.".into());}
+    preview
 }
 
 #[tauri::command]
-pub fn apply_opencode_profile(app: AppHandle, profile: ImportedProfile) -> Result<ProviderSettings, String> {
-    let fresh = preview_opencode_import(app.clone())?;
-    let chosen = fresh.profiles.into_iter().find(|p| p.available && p.id == profile.id && p.model == profile.model && p.base_url == profile.base_url)
-        .ok_or("The selected OpenCode profile changed. Review the import again.")?;
-    write_settings(&settings_path(&app)?, ProviderSettings { provider: chosen.id, model: chosen.model, base_url: chosen.base_url, open_code_sync: true })
+pub fn preview_opencode_import(app:AppHandle)->Result<OpenCodeImport,String>{
+    let home=app.path().home_dir().map_err(|_|"Could not locate the home folder.")?;
+    let dir=env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|p|p.is_absolute()).unwrap_or_else(||home.join(".config")).join("opencode");
+    Ok(scan_opencode_dir(&dir))
+}
+
+#[tauri::command]
+pub fn apply_opencode_profile(app:AppHandle,profile:ImportedProfile)->Result<ProviderSettings,String>{
+    let fresh=preview_opencode_import(app.clone())?;
+    let chosen=fresh.profiles.into_iter().find(|p|p.available && p==&profile).ok_or("The selected OpenCode profile changed. Review the import again.")?;
+    write_settings(&settings_path(&app)?,ProviderSettings{provider:chosen.id,model:chosen.model,base_url:chosen.base_url,open_code_sync:true})
 }
 
 pub fn provider_launch_env(settings: &ProviderSettings, key: Option<&str>) -> Result<Vec<(String, String)>, String> {
@@ -517,12 +600,31 @@ mod tests {
                          "bad":{"package":"@ai-sdk/openai-compatible","settings":{"baseURL":"https://host/v1?key=secret-c"},"models":{"bad-model":{}}}},
             "apiKey":"secret-d",
         }"#, &mut warnings).unwrap();
-        assert_eq!(result.len(), 2);
+        assert_eq!(result.len(), 3);
         assert_eq!(result[0].model, "claude-real");
-        assert_eq!(result[1].id, "openai-compatible");
+        assert!(result.iter().any(|p|p.original_provider=="local" && p.model=="real-model" && p.available));
+        assert!(result.iter().any(|p|p.original_provider=="bad" && !p.available && p.base_url.is_none()));
         let json = serde_json::to_string(&result).unwrap();
         for secret in ["secret-a", "secret-b", "secret-c", "secret-d"] { assert!(!json.contains(secret)); }
-        assert!(warnings.iter().any(|w| w.contains("skipped")));
+        assert!(warnings.is_empty());
+    }
+    #[test] fn opencode_explicit_inventory_is_bounded_and_keeps_provenance(){
+        let mut configured=serde_json::Map::new();for i in 0..700{configured.insert(format!("model-{i}"),serde_json::json!({"modelID":format!("remote/model-{i}"),"name":format!("Display {i}")}));}
+        let fixture=serde_json::json!({"model":"company/model-0","small_model":"openai/small","agent":{"research":{"model":"openai/research"}},"providers":{"company":{"name":"Company models","package":"@opencode/ai/providers/openai-compatible","settings":{"baseURL":"https://gateway.example/v1","apiKey":"synthetic-private-key"},"models":configured},"foreign":{"name":"Foreign","package":"unsupported-plugin","settings":{"baseURL":"https://server.example/v1?token=synthetic-private-token"},"models":{"model-x":{}}}}});
+        let mut warnings=Vec::new();let profiles=parse_opencode(&fixture.to_string(),&mut warnings).unwrap();assert_eq!(profiles.len(),703);assert!(profiles.iter().any(|p|p.original_provider=="company"&&p.original_model=="model-699"&&p.model=="remote/model-699"&&p.name=="Company models"&&p.available));assert!(profiles.iter().any(|p|p.original_provider=="foreign"&&!p.available&&p.base_url.is_none()));assert!(profiles.iter().any(|p|p.model=="small"&&p.available));assert!(profiles.iter().any(|p|p.model=="research"&&p.available));let wire=serde_json::to_string(&profiles).unwrap();assert!(!wire.contains("synthetic-private-key"));assert!(!wire.contains("synthetic-private-token"));
+        let mut big=serde_json::Map::new();for i in 0..4100{big.insert(format!("model-{i}"),serde_json::json!({}));}let fixture=serde_json::json!({"provider":{"openai":{"models":big}}});let mut warnings=Vec::new();let profiles=parse_opencode(&fixture.to_string(),&mut warnings).unwrap();assert_eq!(profiles.len(),4096);assert!(warnings.iter().any(|w|w.contains("additional references omitted")));
+    }
+    #[test] fn opencode_multiple_global_files_merge_identity_and_survive_errors() {
+        let dir = env::temp_dir().join(format!("freefall-opencode-{}-{}",std::process::id(),TEMP_ID.fetch_add(1,Ordering::Relaxed)));
+        fs::create_dir_all(&dir).unwrap();
+        let same=r#"{ "providers": {"local":{"name":"Local models","package":"@opencode/ai/providers/openai-compatible","settings":{"baseURL":"http://localhost:8000/v1"},"models":{"alias":{"modelID":"real-model"}}}} }"#;
+        fs::write(dir.join("opencode.json"),same).unwrap();
+        fs::write(dir.join("opencode.jsonc"),same).unwrap();
+        fs::write(dir.join("auth.json"),r#"{"private":"must-not-read"}"#).unwrap();
+        let both=scan_opencode_dir(&dir);assert_eq!(both.profiles.len(),1);assert_eq!(both.profiles[0].sources,vec!["opencode.json","opencode.jsonc"]);assert_eq!(both.profiles[0].original_model,"alias");
+        fs::write(dir.join("opencode.json"),"{broken").unwrap();
+        let partial=scan_opencode_dir(&dir);assert_eq!(partial.profiles.len(),1);assert_eq!(partial.profiles[0].sources,vec!["opencode.jsonc"]);assert_eq!(partial.warnings.len(),1);
+        assert!(!serde_json::to_string(&partial).unwrap().contains("must-not-read"));fs::remove_dir_all(dir).unwrap();
     }
     #[test] fn settings_are_nonsecret_and_atomic() {
         let dir = std::env::temp_dir().join(format!("freefall-provider-test-{}-{}", std::process::id(), TEMP_ID.fetch_add(1, Ordering::Relaxed)));

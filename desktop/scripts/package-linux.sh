@@ -28,12 +28,13 @@ for name in "$archname" "$appname" "$sumname"; do
   test ! -e "$out/$name" || { echo "Refusing to overwrite $out/$name" >&2; exit 1; }
 done
 
-core_sha=9d714061fb3cb787a58a54334ef540fcc6ecc954c8d513412edadee6ec584aa7
 runtime_sha=617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46
 runtime_license_sha=aa154fc9070614bbe7921f89db11efd1dba7a1f3a41685958110e2230f9c0ca1
 core="$desktop/src-tauri/resources/core/Freefall-linux-x86_64.AppImage"
 bash "$desktop/fetch-core.sh"
-printf '%s  %s\n' "$core_sha" "$core" | sha256sum -c -
+core_sha="$(awk '{print $1}' "$desktop/src-tauri/resources/core/SHA256SUMS")"
+[[ "$core_sha" =~ ^[0-9a-f]{64}$ ]]
+printf '%s  %s\n' "$core_sha" "$core" | sha256sum --strict -c -
 test -x "$core"
 
 tmp="$(mktemp -d)"
@@ -75,6 +76,8 @@ install -Dm755 "$desktop/scripts/freefall-desktop-launch" "$stage/usr/bin/freefa
 install -Dm755 "$desktop/scripts/freefall-linux-preflight" "$stage/usr/bin/freefall-linux-preflight"
 install -Dm755 "$core" "$resource/resources/core/Freefall-linux-x86_64.AppImage"
 install -Dm644 "$desktop/src-tauri/resources/core/SHA256SUMS" "$resource/resources/core/SHA256SUMS"
+install -Dm644 "$desktop/src-tauri/resources/core/CORE-BUILD.txt" "$resource/resources/core/CORE-BUILD.txt"
+install -Dm644 "$desktop/src-tauri/resources/core/CORE-BUILD.txt" "$license/CORE-BUILD.txt"
 install -Dm644 "$desktop/LICENSE-UPSTREAM" "$resource/_up_/LICENSE-UPSTREAM"
 install -Dm644 "$desktop/LICENSE-UPSTREAM" "$license/LICENSE-UPSTREAM"
 install -Dm644 "$desktop/LICENSE" "$license/LICENSE"
@@ -94,7 +97,7 @@ cat > "$stage/usr/share/applications/freefall-desktop.desktop" <<'DESKTOP'
 [Desktop Entry]
 Type=Application
 Name=Freefall Desktop
-Comment=Desktop workspace for the original Freefall assistant
+Comment=Desktop workspace for Freefall
 Exec=/usr/bin/freefall-desktop-launch
 TryExec=/usr/bin/freefall-desktop-launch
 Icon=freefall-desktop
@@ -125,7 +128,10 @@ PY
 verify_tree() {
   local root="$1" unpacked_core="$1/usr/lib/Freefall Desktop/resources/core/Freefall-linux-x86_64.AppImage"
   test -x "$unpacked_core"
-  printf '%s  %s\n' "$core_sha" "$unpacked_core" | sha256sum -c -
+  printf '%s  %s\n' "$core_sha" "$unpacked_core" | sha256sum --strict -c -
+  cmp "$desktop/src-tauri/resources/core/SHA256SUMS" "$root/usr/lib/Freefall Desktop/resources/core/SHA256SUMS"
+  cmp "$desktop/src-tauri/resources/core/CORE-BUILD.txt" "$root/usr/lib/Freefall Desktop/resources/core/CORE-BUILD.txt"
+  grep -aFq "$core_sha" "$root/usr/bin/freefall-desktop"
   cmp "$desktop/LICENSE-UPSTREAM" "$root/usr/lib/Freefall Desktop/_up_/LICENSE-UPSTREAM"
   test -x "$root/usr/bin/freefall-desktop"
   test -x "$root/usr/bin/freefall-desktop-launch"

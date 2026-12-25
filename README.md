@@ -6,13 +6,13 @@
   <img src="desktop/screenshots/assistant.png" width="960" alt="Freefall Desktop in the default Ice blue theme">
 </div>
 
-Freefall Desktop adds a native graphical shell to the original Freefall engine. Configure providers, manage tasks, and control sessions without typing commands. The upstream engine, its consent gate and its action policies remain unchanged.
+Freefall Desktop adds a native graphical shell to the original Freefall engine. Configure providers, manage tasks, and control sessions without typing commands. The upstream engine is built from pinned v0.3.1 with a task timer-only patch; its consent gate and action policies remain unchanged.
 
 ## Download
 
 | Platform | Status |
 | --- | --- |
-| Linux x86-64 | Desktop 0.5.3: Arch/CachyOS package and AppImage (see Releases for published assets) |
+| Linux x86-64 | Desktop 0.5.4: Arch/CachyOS package and AppImage (see Releases for published assets) |
 | Windows x64 | Desktop port pending; [original upstream Windows installer](https://github.com/walidboulanouar/freefall/releases/tag/v0.3.1) is separate |
 | macOS Apple Silicon | Desktop port pending; [original upstream macOS installer](https://github.com/walidboulanouar/freefall/releases/tag/v0.3.1) is separate |
 
@@ -21,9 +21,10 @@ The installed app appears as Freefall Desktop. Startup failures produce a privat
 ## What's included
 
 - Preview, Guide, and named-application Background tasks; explicit start and screen consent.
-- Model-provider settings, model catalogue, searchable OpenCode profile import and optional local configuration watch.
+- Model-provider settings, model catalogue, automatic searchable OpenCode inventory and optional local configuration watch.
 - Ten offline interface languages with a persistent language selector; original engine disclosures and user data remain untouched.
-- Auto-growing task composer with optional typing animation, disabled by default.
+- Auto-growing task composer with optional per-character GSAP rise-and-focus animation, disabled by default.
+- A true no-time-limit task option; the user can stop it and all other original safety/model limits remain.
 - Saved tasks with labels and pins, manual task queue, session history and local workspace import/export.
 - Global shortcut on supported Linux sessions, visible Stop and separate activity panel.
 - Light and black themes, four six-tone palettes, GSAP and Flip transitions, reduced-motion support.
@@ -34,10 +35,10 @@ The installed app appears as Freefall Desktop. Startup failures produce a privat
 ## Project structure
 
 - `desktop/` — desktop shell, tests, provider and runner documentation.
-- The other directories retain the upstream Freefall source. The desktop release uses the original pinned v0.3.1 Linux engine, verified by SHA-256; it does not replace the core.
+- The other directories retain the upstream Freefall source. The Linux desktop release builds a timer-only derivative of pinned v0.3.1, recording the upstream commit, patch SHA-256, and built core SHA-256.
 - [Build from source](desktop/README.md) · [Windows portability](desktop/WINDOWS.md) · [macOS portability](desktop/MACOS.md)
 
-The Linux release passed 16 native tests and six Chromium interface scenarios. Native desktop operation with real model accounts was not tested. No model or screen capture starts simply by opening the shell.
+The Linux release pipeline runs native, packaging and Chromium interface tests. Native desktop operation with real model accounts has not been tested. No model or screen capture starts simply by opening the shell.
 
 ## License
 
