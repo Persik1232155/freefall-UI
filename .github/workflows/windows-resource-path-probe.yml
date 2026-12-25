@@ -65,10 +65,15 @@ jobs:
           "FREEFALL_RESOURCE_PROBE_EXTRACT=$extract" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "FREEFALL_RESOURCE_PROBE_ROOT=$root" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           $probe="$env:RUNNER_TEMP/resource-probe-target/release/freefall-windows-service-probe.exe"
-          & $probe --fixture-resource-verify $root $env:FREEFALL_RESOURCE_PROBE_MANIFEST
+          $oldOutput=& $probe --fixture-resource-verify $root $env:FREEFALL_RESOURCE_PROBE_MANIFEST 2>&1
           $old=$LASTEXITCODE
+          $oldOutput | Write-Host
+          $detail=$oldOutput -join ' '
+          $match=[regex]::Match($detail,'full UTF-16 length ([0-9]+)')
+          if ($old -ne 1 -or !$match.Success -or [int]$match.Groups[1].Value -lt 260) {throw 'Expected original long-path native rejection was not reproduced'}
           Write-Host "ORIGINAL_EXTRACT_VERIFIER_EXIT=$old"
           "FREEFALL_ORIGINAL_RESOURCE_PROBE_EXIT=$old" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          exit 0
       - name: Compare exact long-path-safe security handle without weakening ACL
         shell: pwsh
         run: |
