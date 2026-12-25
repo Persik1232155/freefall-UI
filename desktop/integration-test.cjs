@@ -1,0 +1,64 @@
+const {chromium}=require('playwright');
+const assert=require('node:assert/strict');
+const path=require('path');
+(async()=>{
+ const browser=await chromium.launch({executablePath:process.env.FREEFALL_CHROME||'/usr/bin/chromium',headless:true,chromiumSandbox:true});
+ const page=await browser.newPage({viewport:{width:1240,height:810},deviceScaleFactor:1});
+ await page.addInitScript(()=>{
+   const events={},calls=[];
+   const event=(name,payload)=>{for(const cb of events[name]||[])cb({payload})};
+   const catalog=[{id:'openrouter',name:'OpenRouter',description:'Mock provider',defaultModel:'test-vision',defaultBaseUrl:'https://openrouter.ai/api/v1',auth:'api-key',available:true},{id:'openai-compatible',name:'OpenAI compatible',description:'Mock local server',defaultModel:'test-vision',defaultBaseUrl:'http://localhost:8000/v1',auth:'optional',available:true}];
+   let settings={provider:'openrouter',model:'test-vision',baseUrl:'https://openrouter.ai/api/v1',openCodeSync:false},running=false;
+   window.__mock={events,calls,event};
+   window.__TAURI__={core:{invoke:async(name,args={})=>{
+       calls.push({name,hasKey:Boolean(args.request?.apiKey)});
+       switch(name){
+         case'provider_catalog':return catalog;
+         case'provider_settings':return settings;
+         case'engine_status':return {available:true,running,version:'0.3.1',platform:'linux',displaySession:'x11',displayAvailable:true,brainConnection:running?'verified':'idle',message:'Mock engine (not actually running)'};
+         case'configure_shortcut':return {binding:args.binding,registered:false,message:'Global shortcut unavailable in mock preview'};
+         case'save_provider_settings':settings=args.settings;return settings;
+         case'preview_opencode_import':return {found:true,source:'Synthetic configuration',profiles:[{id:'openai-compatible',name:'Local test',model:'test-vision',baseUrl:'http://localhost:8000/v1',auth:'optional',available:true}],warnings:[]};
+         case'apply_opencode_profile':settings={provider:args.profile.id,model:args.profile.model,baseUrl:args.profile.baseUrl,openCodeSync:true};return settings;
+         case'start_task':running=true;event('freefall:state',{runId:1,status:'starting',message:'Starting mock brain'});return {runId:1};
+         case'answer_consent':if(!args.accepted){running=false;event('freefall:state',{runId:1,status:'exited',message:'Sharing declined'});}else event('freefall:state',{runId:1,status:'running',message:'Consent confirmed by mock'});return;
+         case'stop_task':case'stop_active':running=false;event('freefall:state',{runId:1,status:'exited',message:'Stopped mock task'});return;
+         default:return {};
+       }
+   }},event:{listen:async(name,cb)=>{(events[name]??=[]).push(cb);return ()=>{};}}};
+ });
+ const errors=[];page.on('pageerror',e=>errors.push(String(e)));
+ await page.goto('file://'+path.resolve('ui/index.html'));await page.waitForFunction(()=>document.querySelector('#rail-status').textContent==='Engine available');
+ await page.locator('.nav [data-nav=models]').click();
+ await page.locator('#provider-key').fill('SYNTHETIC_ONLY_KEY');
+ await page.locator('#save-provider').click();
+ assert(!JSON.stringify(await page.evaluate(()=>({...localStorage}))).includes('SYNTHETIC_ONLY_KEY'),'Key persisted');
+ await page.locator('.nav [data-nav=opencode]').click();await page.locator('#scan-opencode').click();
+ await page.locator('[data-import="0"]').click();await page.locator('#dialog-confirm').click();
+ await page.waitForFunction(()=>document.querySelector('#provider-model')?.value==='test-vision');
+ assert.equal(await page.locator('#provider-key').inputValue(),'');
+ await page.locator('.nav [data-nav=task]').click();await page.locator('#prompt').fill('Synthetic test task');
+ await page.locator('#start-task').click();assert(await page.locator('#dialog').isVisible());
+ await page.locator('#dialog-confirm').click();
+ await page.waitForFunction(()=>window.__mock.calls.some(x=>x.name==='start_task'));
+ assert(!await page.evaluate(()=>window.__mock.calls.some(x=>x.name==='answer_consent')));
+ await page.evaluate(()=>window.__mock.event('freefall:consent',{runId:1,question:'Synthetic exact provider disclosure. No capture is performed in this test.'}));
+ await page.waitForFunction(()=>document.querySelector('#dialog').open);
+ await page.locator('#dialog-confirm').click();
+ await page.waitForFunction(()=>window.__mock.calls.some(x=>x.name==='answer_consent'));
+ await page.evaluate(()=>window.__mock.event('freefall:diagnostic',{runId:1,code:'model-auth',message:'Synthetic test: provider rejected credentials. Check your API key and model permission in Models & providers.'}));
+ await page.evaluate(()=>window.__mock.event('freefall:state',{runId:1,status:'error',message:'Mock error: model authentication failed'}));
+ await page.waitForFunction(()=>document.querySelector('.error-message'));
+ assert(await page.locator('.run-message').first().isVisible());
+ await page.screenshot({path:'screenshots/error-preview.png'});
+ await page.locator('.new-button').click();await page.locator('#prompt').fill('Stop test');
+ await page.locator('#start-task').click();await page.locator('#dialog-confirm').click();
+ await page.waitForFunction(()=>document.querySelector('#stop-global:not(.hidden)'));
+ await page.keyboard.press('Escape');await page.keyboard.press('Escape');
+ await page.waitForFunction(()=>window.__mock.calls.some(x=>x.name==='stop_task'));
+ assert.deepEqual(errors,[]);
+ const overlay=await browser.newPage({viewport:{width:420,height:76},deviceScaleFactor:2});
+ await overlay.goto('file://'+path.resolve('ui/overlay.html')+'?preview=working');
+ await overlay.evaluate(()=>document.fonts.ready);await overlay.screenshot({path:'screenshots/active-overlay-preview.png'});await overlay.getByRole('button',{name:'Stop active task'}).click();assert.equal(await overlay.locator('#session-status').innerText(),'Stopping…');
+ await browser.close();console.log('Mock native IPC: provider/save/import, consent, error, double-Esc stop, overlay passed.');
+})().catch(e=>{console.error(e);process.exitCode=1});

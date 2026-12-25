@@ -1,0 +1,4 @@
+GSAP 3.15.1 and Flip 3.15.1, copyright GreenSock 2026.
+Unmodified official distribution from https://registry.npmjs.org/gsap/-/gsap-3.15.1.tgz
+Package integrity: sha512-63yjWRFWj3QRP1UOuD8kcidCcy3nxb1mMRpwHr/xJRvPfm9GtWOXFAYUiL0ro1fgPq2nY53LR+98pAgy9BumBg==
+Licensed under the GSAP Standard No Charge license: https://gsap.com/standard-license/

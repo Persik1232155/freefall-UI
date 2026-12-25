@@ -1,0 +1,38 @@
+# Desktop model providers
+
+The Tauri window saves provider/model/base URL and an OpenCode-import marker in its own application configuration folder. No raw API key, OAuth credential, or OpenCode auth file is copied. Provide the credential in the GUI for the current session; the launcher passes it only through the selected brain child process environment. Do not log that environment. Freefall 0.3.1 still owns provider inference, screen handling and action safety.
+
+| Selection | Existing Freefall transport | Credential |
+| --- | --- | --- |
+| OpenAI | `openai:<model>` (Responses API) | OpenAI API key |
+| ChatGPT plan | `chatgpt:<model>` (upstream trusted Codex CLI) | Codex browser sign-in from Settings (CLI must be installed); no API key or imported login |
+| Claude | `anthropic:<model>` | Anthropic API key |
+| DeepSeek | `deepseek:<model>` | DeepSeek API key; model must support screen images |
+| Grok | `openai-compatible:<model>` with `https://api.grok.com/v1` (also accepts official legacy hostname `https://api.x.ai/v1`) | xAI API key |
+| Kimi | `openai-compatible:<model>` with `https://api.moonshot.ai/v1` | Moonshot API key |
+| Gemini | `gemini:<model>` | Google AI Studio Gemini key |
+| Vertex / Gemini Platform | `openai-compatible:google/<gemini-model>` with `https://aiplatform.googleapis.com/v1/projects/PROJECT/locations/LOCATION/endpoints/openapi` (or a regional Google `LOCATION-aiplatform.googleapis.com` hostname) | Short-lived Google Cloud access token, entered manually; no OAuth refresh or service-account import |
+| OpenRouter | `openrouter:<model>` | OpenRouter key |
+| Vercel AI Gateway | `vercel:<model>` | AI Gateway key |
+| Ollama, LM Studio, vLLM | Existing respective `ollama:`, `lmstudio:`, `vllm:` adapters | Optional server-specific bearer key |
+| Custom | `openai-compatible:<model>` | Optional separate endpoint bearer key |
+
+A model selector is not a verified account connection. The model must actually support the upstream screen-image payload and streaming. Grok’s Chat Completions API is deprecated in favor of Responses; this shell intentionally reuses existing compatibility transport. The compatible transports reuse the upstream planner and its request format rather than claiming full provider-native feature parity. Vertex requires a valid project/region, enabled service, model ID, permissions and a fresh token; its token normally expires. The application's model settings do not change Freefall's separate action-risk decider or safety flags. Configure the upstream decider appropriately for your environment; no confirmation bypass is added.
+
+## ChatGPT plan
+
+Settings can check a trusted installed Codex CLI and, after explicit confirmation, launch its official browser sign-in with a bounded 180-second wait and cancellation. The application never reads Codex credential files, logs CLI output, or installs the CLI. A missing CLI is reported as a prerequisite. Status is reduced to a fixed category; its output is discarded. A browser step may not open on a headless machine; login was not attempted during development.
+
+## OpenCode
+
+The import is a read-only, explicit refresh in Settings: preview `~/.config/opencode/opencode.json`/`opencode.jsonc` (or `$XDG_CONFIG_HOME/opencode`), choose a listed compatible model, verify the endpoint, and apply after user confirmation. V1 `provider`/`options.baseURL` and V2 `providers`/`settings.baseURL`, model aliases and the explicit default model are recognized. A setting marked `openCodeSync` originated in that import; it does not indicate automatic background synchronization or an authenticated account.
+
+OpenCode auth stores, environment/file substitutions, runtime plugin transports, custom headers and arbitrary request bodies are never imported. Unsupported transports, secret-bearing URL patterns, unresolved endpoints and incompatible profiles are skipped, not guessed. OpenCode project-local config is deliberately not scanned. A named hosted provider is pinned to its official endpoint; a custom gateway must be configured separately. Re-open the import to rescan changes; preview and apply are separate calls and apply revalidates the profile against the current files.
+
+## Reference verification (2026-12-24)
+
+- Upstream Freefall tag v0.3.1: `src/freefall/providers/__init__.py`, `config.py`, `providers/openai_compatible.py`, and `providers/chatgpt.py`.
+- OpenCode official [configuration](https://opencode.ai/docs/config/), [models](https://opencode.ai/docs/models/), [provider transport](https://opencode.ai/docs/providers/), and [migration](https://opencode.ai/docs/migrate-v1) docs.
+- Kimi [quickstart](https://platform.kimi.ai/docs/get-your-api-key), Claude [models](https://platform.claude.com/docs/en/models/overview), Google Cloud [OpenAI compatibility](https://docs.cloud.google.com/gemini/platform/models/start/openai), [Grok Chat Completions API](https://docs.grok.com/developers/rest-api-reference/inference/chat-completions), [Grok streaming documentation](https://docs.grok.com/developers/model-capabilities/text/streaming), and [Vertex streaming image Chat Completions sample](https://docs.cloud.google.com/vertex-ai/generative-ai/docs/samples/generativeaionvertexai-gemini-chat-completions-streaming-image).
+
+No credentials or external provider calls are needed to test the settings and import logic. Live provider connectivity was not verified.

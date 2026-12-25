@@ -1,0 +1,60 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod providers;
+mod runner;
+mod desktop_shell;
+mod local_export;
+use tauri::{Manager, menu::{Menu, MenuItem}, tray::{TrayIconBuilder, TrayIconEvent, MouseButton, MouseButtonState}};
+fn main() {
+    let app = tauri::Builder::default()
+        .manage(runner::RunnerState::default())
+        .manage(desktop_shell::DesktopState::default())
+        .invoke_handler(tauri::generate_handler![
+            providers::provider_catalog, providers::provider_settings, providers::save_provider_settings, providers::discover_models,
+            providers::preview_opencode_import, providers::apply_opencode_profile,
+            providers::codex_status, providers::codex_login, providers::cancel_codex_login,
+            runner::engine_status, runner::verify_engine_integrity, runner::start_task, runner::stop_task, runner::answer_consent,
+            local_export::export_local_file,
+            desktop_shell::reveal_main, desktop_shell::hide_overlay, desktop_shell::stop_active, desktop_shell::configure_shortcut
+        ])
+        .setup(|app| {
+            desktop_shell::initialize(app);
+            let show = MenuItem::with_id(app, "show", "Open Freefall", true, None::<&str>)?;
+            let stop = MenuItem::with_id(app, "stop", "Stop active task", true, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&show, &stop, &quit])?;
+            let mut tray = TrayIconBuilder::with_id("freefall")
+                .tooltip("Freefall Desktop · no automatic screen capture")
+                .menu(&menu)
+                .on_menu_event(|app, event| match event.id.as_ref() {
+                    "show" => { if let Some(w) = app.get_webview_window("main") { let _ = w.show(); let _ = w.set_focus(); } }
+                    "stop" => runner::shutdown(&app.state::<runner::RunnerState>()),
+                    "quit" => { runner::shutdown(&app.state::<runner::RunnerState>()); app.exit(0); }
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray,event| {
+                    if let TrayIconEvent::Click{button:MouseButton::Left,button_state:MouseButtonState::Up,..}=event {
+                        if let Some(w)=tray.app_handle().get_webview_window("main"){let _=w.show();let _=w.set_focus();}
+                    }
+                });
+            if let Some(icon) = app.default_window_icon().cloned() { tray = tray.icon(icon); }
+            let _ = tray.build(app);
+            Ok(())
+        })
+        .on_window_event(|window,event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let app=window.app_handle();
+                if window.label()=="main" {
+                    if runner::is_running(&app.state::<runner::RunnerState>()) { let _=window.set_focus(); }
+                    else { app.exit(0); }
+                }
+            }
+        })
+        .build(tauri::generate_context!())
+        .expect("Freefall Desktop could not start");
+    app.run(|app,event| {
+        if let tauri::RunEvent::ExitRequested{..}=event {
+            runner::shutdown(&app.state::<runner::RunnerState>());
+        }
+    });
+}

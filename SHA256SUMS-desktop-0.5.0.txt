@@ -1,0 +1,2 @@
+b36329d8cb3d2b6102feada95cefa1526b1aeab8ba2bcad82471fd99a4ba8698  Freefall-Desktop-0.5.0-linux-x86_64.AppImage
+865fc9db15c821c48ec82e0180827a6a6fb24bcf98f89ea6dda0f716876ed4e3  freefall-desktop-bin-0.5.0-1-x86_64.pkg.tar.zst

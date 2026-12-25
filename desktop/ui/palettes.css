@@ -1,0 +1,4 @@
+:root,[data-swatches=blue]{--tone-100:#DBF3FF;--tone-200:#B5D5EA;--tone-300:#85ADCD;--tone-400:#5686AE;--tone-500:#35577C;--tone-600:#172F51;}
+:root[data-palette=fern],[data-swatches=fern]{--tone-100:#E2F7EC;--tone-200:#BEE3D0;--tone-300:#8EBDA4;--tone-400:#64977B;--tone-500:#38654E;--tone-600:#1B3B2D;}
+:root[data-palette=iris],[data-swatches=iris]{--tone-100:#F1E9FF;--tone-200:#DACAF5;--tone-300:#B9A4DF;--tone-400:#907BB8;--tone-500:#604B85;--tone-600:#39264F;}
+:root[data-palette=slate],[data-swatches=slate]{--tone-100:#F2F4F7;--tone-200:#D6DBE2;--tone-300:#ADB7C3;--tone-400:#7B899A;--tone-500:#4A596B;--tone-600:#28333F;}

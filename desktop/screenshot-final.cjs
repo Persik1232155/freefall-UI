@@ -1,0 +1,10 @@
+const {chromium}=require('playwright');const path=require('path');
+(async()=>{const browser=await chromium.launch({executablePath:process.env.FREEFALL_CHROME||'/usr/bin/chromium',headless:true,chromiumSandbox:true});const p=await browser.newPage({viewport:{width:1240,height:810},deviceScaleFactor:1});await p.goto('file://'+path.resolve('ui/index.html'));await p.evaluate(()=>document.fonts.ready);
+ await p.screenshot({path:'screenshots/assistant.png'});
+ await p.locator('.nav [data-nav=models]').click();await p.locator('[data-provider=anthropic]').click();await p.waitForTimeout(180);await p.screenshot({path:'screenshots/models.png'});
+ await p.locator('.nav [data-nav=opencode]').click();await p.waitForTimeout(180);await p.screenshot({path:'screenshots/opencode.png'});
+ await p.locator('.nav [data-nav=settings]').click();await p.waitForTimeout(180);await p.screenshot({path:'screenshots/preferences.png'});
+ await p.locator('#theme').selectOption('dark');await p.locator('.nav [data-nav=task]').click();await p.waitForTimeout(200);await p.screenshot({path:'screenshots/dark.png'});
+ await p.locator('.nav [data-nav=diagnostics]').click();await p.waitForTimeout(180);await p.screenshot({path:'screenshots/diagnostics.png'});
+ await p.locator('.nav [data-nav=settings]').click();await p.locator('#theme').selectOption('light');await p.locator('.nav [data-nav=task]').click();await p.setViewportSize({width:820,height:650});await p.waitForTimeout(200);await p.screenshot({path:'screenshots/compact.png'});
+ await browser.close();})().catch(e=>{console.error(e);process.exitCode=1});

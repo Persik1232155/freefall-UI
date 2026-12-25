@@ -1,0 +1,24 @@
+const { chromium } = require('playwright');
+const path=require('path');
+(async()=>{
+ const browser = await chromium.launch({executablePath:process.env.FREEFALL_CHROME||'/usr/bin/chromium',headless:true,chromiumSandbox:true});
+ const context=await browser.newContext({viewport:{width:1240,height:810},deviceScaleFactor:1});
+ const page=await context.newPage();const errors=[];page.on('pageerror',e=>errors.push(String(e)));
+ await page.goto('file://'+path.resolve('ui/index.html'));await page.evaluate(()=>document.fonts.ready);
+ await page.screenshot({path:'screenshots/assistant.png'});
+ await page.getByRole('button',{name:'Models & providers'}).click();await page.locator('[data-provider="anthropic"]').click();await page.screenshot({path:'screenshots/models.png'});
+ await page.locator('#provider-model').fill('claude-example');await page.locator('#save-provider').click();
+ if(!(await page.locator('#toast').textContent()).includes('saved'))throw Error('Provider save failed');
+ await page.locator('#import-opencode').click();
+ if(!(await page.locator('.import-results').textContent()).includes('installed desktop'))throw Error('Import preview state wrong');
+ await page.waitForTimeout(4400);await page.getByRole('button',{name:'OpenCode sync',exact:true}).click();await page.waitForTimeout(250);await page.screenshot({path:'screenshots/opencode.png'});await page.getByRole('button',{name:'Preferences',exact:true}).first().click();await page.waitForTimeout(250);await page.screenshot({path:'screenshots/preferences.png'});
+ await page.locator('#theme').selectOption('dark');await page.waitForTimeout(250);await page.screenshot({path:'screenshots/dark.png'});await page.locator('#theme').selectOption('light');
+ await page.getByRole('button',{name:'Assistant',exact:true}).click();
+ await page.locator('[data-mode=background]').click();if(!(await page.locator('#private-target').isVisible()))throw Error('Private app not enforced');
+ await page.locator('[data-mode=dry-run]').click();await page.locator('[data-scope=screen]').click();
+ await page.locator('#prompt').fill('Describe the screen');await page.locator('#start-task').click();
+ if(!(await page.locator('#toast').textContent()).includes('preview'))throw Error('Preview should not run anything');
+ if(errors.length)throw Error(errors.join('; '));
+ await page.waitForTimeout(4400);await page.setViewportSize({width:820,height:650});await page.screenshot({path:'screenshots/compact.png'});await browser.close();
+ console.log('Render + interaction checks passed, no screen capture or model requests.');
+})().catch(e=>{console.error(e);process.exitCode=1});

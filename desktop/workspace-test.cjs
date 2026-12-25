@@ -1,0 +1,63 @@
+const {chromium}=require('playwright');
+const assert=require('node:assert/strict');
+const path=require('path');
+(async()=>{
+ const browser=await chromium.launch({executablePath:process.env.FREEFALL_CHROME||'/usr/bin/chromium',headless:true,chromiumSandbox:true});
+ const p=await browser.newPage({viewport:{width:1240,height:810}});
+ await p.addInitScript(()=>{
+  const events={},calls=[];let running=false,runId=0;
+  let settings={provider:'openrouter',model:'test-vision',baseUrl:'https://openrouter.ai/api/v1',openCodeSync:false};
+  const catalog=[{id:'openrouter',name:'OpenRouter',description:'Mock provider',defaultModel:'test-vision',defaultBaseUrl:'https://openrouter.ai/api/v1',auth:'api-key',available:true},{id:'openai-compatible',name:'Local AI',description:'Mock local server',defaultModel:'local-vision',defaultBaseUrl:'http://localhost:8000/v1',auth:'optional',available:true}];
+  const event=(name,payload)=>{if(name==='freefall:state'&&['error','exited'].includes(payload.status))running=false;for(const cb of events[name]||[])cb({payload})};
+  window.__test={calls,event,getRunId:()=>runId,clipboard:''};
+  Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{window.__test.clipboard=text}}});
+  window.__TAURI__={core:{invoke:async(name,args={})=>{
+   calls.push({name,request:args.request?{mode:args.request.mode,privateTarget:args.request.privateTarget,seconds:args.request.seconds,maxWidth:args.request.maxWidth,hasKey:Boolean(args.request.apiKey)}:null});
+   switch(name){
+    case 'provider_catalog':return catalog;
+    case 'provider_settings':return settings;
+    case 'save_provider_settings':settings=args.settings;return settings;
+    case 'engine_status':return {available:true,running,version:'0.3.1',platform:'linux',displaySession:'x11',displayAvailable:true,brainConnection:'idle',message:'Mock engine'};
+    case 'configure_shortcut':return {registered:false,message:'Mock X11 shortcut'};
+    case 'start_task':running=true;runId++;event('freefall:state',{runId,status:'starting',message:'Synthetic starting'});return {runId};
+    case 'answer_consent':return {};
+    case 'export_local_file':window.__test.exported=args;return {filename:'freefall-output.txt',displayPath:'/home/mock/Downloads/freefall-output.txt'};
+    case 'stop_task':running=false;event('freefall:state',{runId,status:'exited',message:'Synthetic stopped'});return {};
+    default:return {};
+   }
+  }},event:{listen:async(name,cb)=>{(events[name]??=[]).push(cb);return ()=>{}},emit:async()=>{}}};
+ });
+ const errors=[];p.on('pageerror',e=>errors.push(String(e)));
+ const nav=async name=>p.locator('.nav [data-nav='+name+']').click();
+ const local=async key=>p.evaluate(k=>JSON.parse(localStorage.getItem(k)||'[]'),key);
+ const starts=()=>p.evaluate(()=>window.__test.calls.filter(x=>x.name==='start_task').length);
+ const confirm=async()=>{await p.locator('#dialog-confirm').click();await p.waitForFunction(()=>!document.querySelector('#dialog').open);await p.waitForTimeout(120)};
+ await p.goto('file://'+path.resolve('ui/index.html'));await p.waitForFunction(()=>document.querySelector('#rail-status').textContent==='Engine available');
+ await nav('models');await p.locator('#provider-key').fill('SYNTHETIC_SECRET_KEY');await p.locator('#save-provider').click();await p.locator('#save-model-profile').click();
+ assert.equal((await local('freefall.modelProfiles')).length,1);assert(!JSON.stringify(await local('freefall.modelProfiles')).includes('SYNTHETIC_SECRET_KEY'));
+ await p.locator('[data-provider=openai-compatible]').click();await p.locator('#save-provider').click();await p.locator('#save-model-profile').click();
+ assert.equal((await local('freefall.modelProfiles')).length,2);
+ await p.locator('[data-use-profile]').first().click();await p.waitForFunction(()=>document.querySelector('#provider-model')?.value==='test-vision');
+ await p.locator('[data-use-profile]').last().scrollIntoViewIfNeeded();await p.waitForTimeout(300);await p.screenshot({path:'screenshots/model-profiles.png'});
+ await nav('task');await p.locator('#prompt').fill('Review the active spreadsheet');await p.locator('.task-settings-button').click();await p.locator('[data-mode=background]').click();await p.locator('#private-target').fill('Synthetic spreadsheet');await p.locator('#timeout').selectOption('120');await p.locator('#quality').selectOption('960');await p.locator('#run-panel [data-toggle-run-settings]').click();
+ await p.locator('#save-draft').click();await confirm();
+ assert.equal((await local('freefall.savedTasks')).length,1);assert.equal((await local('freefall.savedTasks'))[0].config.target,'Synthetic spreadsheet');assert.equal(await starts(),0);
+ assert(await p.evaluate(()=>cleanModel({provider:'openai-compatible',model:'test',baseUrl:'http://127.0.0.2:8000/v1'})!==null));assert(await p.evaluate(()=>cleanModel({provider:'openai-compatible',model:'test',baseUrl:'http://localhost.:8000/v1'})!==null));assert(await p.evaluate(()=>cleanModel({provider:'openai-compatible',model:'test',baseUrl:'http://192.168.1.1:8000/v1'})===null));
+ await p.locator('.new-button').click();assert.equal(await p.locator('#prompt').inputValue(),'');
+ await nav('saved');assert.equal(await p.locator('[data-use-saved]').count(),1);await p.locator('#saved-search').fill('nonexistent');assert(await p.locator('#saved-empty').isVisible());await p.locator('#saved-search').fill('spreadsheet');assert.equal(await p.locator('[data-use-saved]:visible').count(),1);await p.waitForTimeout(250);await p.screenshot({path:'screenshots/saved-tasks.png'});
+ await p.locator('[data-use-saved]').click();assert.equal(await p.locator('#prompt').inputValue(),'Review the active spreadsheet');assert.equal(await starts(),0);assert((await p.locator('#scope-summary').innerText()).includes('Synthetic spreadsheet'));
+ await p.locator('#start-task').click();await confirm();await p.waitForFunction(()=>window.__test.getRunId()===1);
+ assert.equal(await starts(),1);const req=await p.evaluate(()=>window.__test.calls.find(x=>x.name==='start_task').request);assert.deepEqual(req,{mode:'background',privateTarget:'Synthetic spreadsheet',seconds:120,maxWidth:960,hasKey:true});
+ await p.evaluate(()=>{window.__test.event('freefall:output',{runId:1,text:'Synthetic private output'});window.__test.event('freefall:state',{runId:1,status:'exited',message:'Synthetic completed'})});
+ await p.locator('#copy-output').click();assert.equal(await p.evaluate(()=>window.__test.clipboard),'Synthetic private output');await p.locator('#export-output').click();await confirm();assert.deepEqual(await p.evaluate(()=>window.__test.exported),{kind:'output',content:'Synthetic private output'});
+ await nav('activity');assert.equal(await p.locator('[data-reuse-history]').count(),1);await p.locator('#history-search').fill('missing');assert(await p.locator('#history-empty').isVisible());await p.locator('#history-search').fill('spreadsheet');await p.waitForTimeout(250);await p.screenshot({path:'screenshots/activity-search.png'});await p.locator('[data-reuse-history]').click();assert.equal(await starts(),1);assert.equal(await p.locator('#prompt').inputValue(),'Review the active spreadsheet');
+ await p.locator('#start-task').click();await confirm();await p.waitForFunction(()=>window.__test.getRunId()===2);await nav('activity');assert(await p.locator('[data-history]').first().isDisabled());assert(await p.locator('[data-reuse-history]').first().isDisabled());await p.locator('#stop-global').click();await p.waitForFunction(()=>document.querySelector('#stop-global').classList.contains('hidden'));
+ await nav('diagnostics');await p.locator('#copy-diagnostics').click();const report=await p.evaluate(()=>window.__test.clipboard);assert(report.includes('Freefall Desktop 0.5.0'));for(const secret of ['SYNTHETIC_SECRET_KEY','Synthetic private output','Review the active spreadsheet','https://openrouter.ai'])assert(!report.includes(secret));await p.waitForTimeout(250);await p.screenshot({path:'screenshots/diagnostics-copy.png'});
+ assert.equal((await local('freefall.taskHistory')).length,0);
+ await nav('settings');await p.locator('#retain-history').check();const retained=await local('freefall.taskHistory');assert.equal(retained.length,2);assert(!JSON.stringify(retained).includes('Synthetic private output'));assert(!JSON.stringify(retained).includes('SYNTHETIC_SECRET_KEY'));
+ await p.reload();await p.waitForFunction(()=>document.querySelector('#rail-status').textContent==='Engine available');await nav('activity');assert.equal(await p.locator('[data-history]').count(),2);await p.locator('[data-history]').first().click();assert((await p.locator('#run-output').innerText()).includes('not saved'));
+ await nav('settings');await p.locator('#retain-history').uncheck();assert.equal((await local('freefall.taskHistory')).length,0);await nav('activity');await p.locator('#clear-history').click();await confirm();assert.equal(await p.locator('[data-history]').count(),0);
+ await nav('saved');await p.locator('[data-delete-saved]').click();await confirm();assert.equal((await local('freefall.savedTasks')).length,0);await nav('models');await p.locator('[data-delete-profile]').first().click();await confirm();assert.equal((await local('freefall.modelProfiles')).length,1);
+ assert.deepEqual(errors,[]);await browser.close();
+ console.log('Saved tasks, profile switch, exact reuse, no automatic run, search, active lock, clipboard privacy, opt-in retention, persistence and deletion passed.');
+})().catch(e=>{console.error(e);process.exitCode=1});

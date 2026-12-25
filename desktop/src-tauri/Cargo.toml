@@ -1,0 +1,23 @@
+[package]
+name = "freefall-desktop"
+version = "0.5.0"
+edition = "2021"
+description = "A native desktop shell for Freefall"
+license = "MIT"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-global-shortcut = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+url = "2"
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls"] }
+json5 = "0.4"
+portable-pty = "0.9"
+sha2 = "0.10"
+libc = "0.2"
+rand = "0.8"
+
