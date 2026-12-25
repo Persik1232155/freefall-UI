@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{collections::HashSet, env, fs::{self, OpenOptions}, io::{Read, Write}, net::IpAddr, path::{Path, PathBuf}, sync::atomic::{AtomicU64, Ordering}};
+use std::{collections::HashSet, env, fs::{self, OpenOptions}, io::{Read, Write}, net::IpAddr, path::{Path, PathBuf}, sync::{Mutex, OnceLock, atomic::{AtomicU64, Ordering}}, time::{Duration, Instant}};
 use tauri::{AppHandle, Manager};
 use url::Url;
 
@@ -66,6 +66,9 @@ pub struct ImportedProfile {
     #[serde(default)] pub original_model: String,
     #[serde(default)] pub model_name: Option<String>,
     #[serde(default)] pub sources: Vec<String>,
+    #[serde(default)] pub listed_live: bool,
+    #[serde(default)] pub vision: Option<bool>,
+    #[serde(default)] pub catalog_only: bool,
 }
 
 #[derive(Serialize)]
@@ -75,6 +78,7 @@ pub struct OpenCodeImport {
     pub source: String,
     pub profiles: Vec<ImportedProfile>,
     pub warnings: Vec<String>,
+    pub live_status: String,
 }
 
 fn info(id: &str) -> Option<&'static ProviderInfo> { PROVIDERS.iter().find(|p| p.id == id) }
@@ -215,18 +219,19 @@ pub fn provider_settings(app: AppHandle) -> Result<ProviderSettings, String> {
 #[tauri::command]
 pub fn save_provider_settings(app: AppHandle, settings: ProviderSettings) -> Result<ProviderSettings, String> { write_settings(&settings_path(&app)?, settings) }
 
-fn map_opencode(id: &str, definition: Option<&Value>) -> Option<&'static str> {
-    let known = match id {
+fn map_opencode(id: &str, definition: Option<&Value>, model: Option<&Value>) -> Option<&'static str> {
+    let canonical=definition.and_then(|d|d.get("canonical")).and_then(Value::as_str).unwrap_or(id);
+    let known = match canonical {
         "openai" => Some("openai"), "chatgpt" | "codex" => Some("chatgpt"), "anthropic" | "claude" => Some("anthropic"),
         "deepseek" => Some("deepseek"), "xai" | "grok" => Some("grok"), "moonshot" | "moonshotai" | "kimi" => Some("kimi"),
         "google" | "gemini" => Some("gemini"), "google-vertex" | "vertex" => Some("vertex"), "openrouter" => Some("openrouter"),
         "ollama" => Some("ollama"), "lmstudio" | "lm-studio" => Some("lmstudio"), "vllm" => Some("vllm"), "vercel" => Some("vercel"),
         "openai-compatible" => Some("openai-compatible"), _ => None,
     };
-    let package = definition.and_then(|d| d.get("package").or_else(|| d.get("npm"))).and_then(Value::as_str);
-    let explicit_url = definition.is_some_and(|d| d.pointer("/settings/baseURL").is_some() || d.pointer("/options/baseURL").is_some());
-    if package.is_some_and(|p| matches!(p, "@ai-sdk/openai-compatible" | "aisdk:@ai-sdk/openai-compatible" | "aisdk:openai-compatible" | "@opencode/ai/providers/openai-compatible")) {
-        return Some("openai-compatible");
+    let package = model.and_then(|d| d.get("package").or_else(||d.get("npm")).or_else(||d.pointer("/api/npm"))).or_else(||definition.and_then(|d|d.get("package").or_else(||d.get("npm")))).and_then(Value::as_str);
+
+    if package.is_some_and(|p| matches!(p, "@ai-sdk/openai-compatible" | "aisdk:@ai-sdk/openai-compatible" | "aisdk:openai-compatible" | "@opencode/ai/providers/openai-compatible" | "openai-compatible")) {
+        return if matches!(known,Some("ollama"|"lmstudio"|"vllm")) {known} else {Some("openai-compatible")};
     }
     if let Some(package) = package {
         let transport = package.strip_prefix("aisdk:").unwrap_or(package);
@@ -244,20 +249,23 @@ fn map_opencode(id: &str, definition: Option<&Value>) -> Option<&'static str> {
         };
         return if matching {known} else {None};
     }
-    if known.is_some() {return known;}
-    if explicit_url && definition.is_some_and(|d| d.get("canonical").is_none()){Some("openai-compatible")}else{None}
+    known
+}
+
+fn safe_opencode_path(path:&str)->bool {
+    path.split('/').filter(|s|!s.is_empty()).all(|s|s.len()<=64 && s.bytes().all(|c|c.is_ascii_alphanumeric()||b"-_.".contains(&c)) && !looks_like_secret(s) && !matches!(s.to_ascii_lowercase().as_str(),"token"|"key"|"secret"|"password"|"auth"|"api_key"|"api-key"))
 }
 
 fn import_endpoint(def: Option<&Value>, model: Option<&Value>, mapped: &str) -> Result<Option<String>, ()> {
-    let base = model.and_then(|v| v.pointer("/settings/baseURL").or_else(|| v.pointer("/options/baseURL")))
-        .or_else(|| def.and_then(|v| v.pointer("/settings/baseURL").or_else(|| v.pointer("/options/baseURL"))));
+    fn endpoint(v:&Value)->Option<&Value>{v.pointer("/settings/baseURL").or_else(||v.pointer("/options/baseURL")).or_else(||v.pointer("/api/url")).or_else(||v.get("api").filter(|a|a.is_string()))}
+    let base = model.and_then(endpoint).or_else(||def.and_then(endpoint));
     let Some(base) = base else {
         return if mapped == "openai-compatible" || mapped == "vertex" { Err(()) } else { Ok(None) };
     };
     let base = base.as_str().ok_or(())?;
     if base.contains('{') || base.contains('}') || base.contains('%') { return Err(()); }
     let parsed = checked_url(base).map_err(|_| ())?;
-    if !fixed_endpoint(mapped) && mapped != "vertex" && !matches!(parsed.path().trim_end_matches('/'), "" | "/v1" | "/api/v1") { return Err(()); }
+    if !fixed_endpoint(mapped) && mapped != "vertex" && !safe_opencode_path(parsed.path()) { return Err(()); }
     let normalized = parsed.as_str().trim_end_matches('/');
     if mapped == "deepseek" && normalized == "https://api.deepseek.com/v1" { return Ok(Some("https://api.deepseek.com".into())); }
     Ok(Some(normalized.into()))
@@ -281,9 +289,9 @@ fn profile_from(model_ref: &str, map: &serde_json::Map<String, Value>) -> Result
     let model_id = model_id.split('#').next().unwrap_or_default();
     if !metadata_id(provider) || !metadata_id(model_id) { return Err(()); }
     let def = map.get(provider);
-    let mapped = map_opencode(provider, def);
     let model_def = def.and_then(|v| v.get("models")).and_then(|v| v.get(model_id));
-    let model = model_def.and_then(|v| v.get("modelID").or_else(|| v.get("id"))).and_then(Value::as_str).unwrap_or(model_id);
+    let mapped = map_opencode(provider, def, model_def);
+    let model = model_def.and_then(|v| v.get("modelID").or_else(||v.pointer("/api/id")).or_else(|| v.get("id"))).and_then(Value::as_str).unwrap_or(model_id);
     if !metadata_id(model) { return Err(()); }
     let normalized = if mapped == Some("vertex") && model.starts_with("gemini-") { format!("google/{model}") } else { model.to_owned() };
     let p = mapped.and_then(info);
@@ -292,9 +300,10 @@ fn profile_from(model_ref: &str, map: &serde_json::Map<String, Value>) -> Result
         validate(ProviderSettings { provider:id.into(), model:normalized.clone(), base_url, open_code_sync:true }).ok()
     });
     let base_url = settings.as_ref().and_then(|s| s.base_url.clone()).or_else(|| import_endpoint(def,model_def,"openai-compatible").ok().flatten());
-    let enabled = def.and_then(|d| d.get("enabled")).and_then(Value::as_bool) != Some(false) && model_def.and_then(|d| d.get("enabled")).and_then(Value::as_bool) != Some(false);
+    let enabled = [def,model_def].into_iter().flatten().all(|d|d.get("enabled").and_then(Value::as_bool)!=Some(false)&&d.get("disabled").and_then(Value::as_bool)!=Some(true)&&d.get("activation").and_then(Value::as_str)!=Some("disabled")&&d.get("manualSetup").and_then(Value::as_bool)!=Some(true));
+    let vision=model_def.and_then(model_vision);
     let fallback_name = if mapped == Some("openai-compatible") && provider != "openai-compatible" { provider.to_owned() } else { p.map(|x| x.name.to_owned()).unwrap_or_else(|| provider.to_owned()) };
-    Ok(ImportedProfile { id: mapped.map(str::to_owned).unwrap_or_else(|| provider.to_owned()), name: metadata_name(def.and_then(|d|d.get("name"))).unwrap_or(fallback_name), model: settings.as_ref().map(|s|s.model.clone()).unwrap_or(normalized), base_url, auth:p.map(|p|p.auth).unwrap_or("manual").into(), available:enabled && settings.is_some() && p.is_some_and(|p|p.available), original_provider:provider.into(), original_model:model_id.into(), model_name:metadata_name(model_def.and_then(|d|d.get("name"))), sources:vec![] })
+    Ok(ImportedProfile { id: mapped.map(str::to_owned).unwrap_or_else(|| provider.to_owned()), name: metadata_name(def.and_then(|d|d.get("name"))).unwrap_or(fallback_name), model: settings.as_ref().map(|s|s.model.clone()).unwrap_or(normalized), base_url, auth:p.map(|p|p.auth).unwrap_or("manual").into(), available:enabled && vision!=Some(false) && settings.is_some() && p.is_some_and(|p|p.available), original_provider:provider.into(), original_model:model_id.into(), model_name:metadata_name(model_def.and_then(|d|d.get("name"))), sources:vec![], listed_live:false, vision, catalog_only:false })
 }
 
 fn profile_key(p:&ImportedProfile)->(String,String,String,String,Option<String>,String,Option<String>,bool) {
@@ -303,8 +312,19 @@ fn profile_key(p:&ImportedProfile)->(String,String,String,String,Option<String>,
 
 const MAX_OPENCODE_MODELS: usize=4096;
 
+fn model_vision(value:&Value)->Option<bool>{
+    if let Some(b)=value.pointer("/capabilities/input/image").and_then(Value::as_bool){return Some(b);}
+    for path in ["/capabilities/input","/modalities/input"] {
+        if let Some(a)=value.pointer(path).and_then(Value::as_array){return Some(a.iter().any(|v|v.as_str()==Some("image")));}
+    }
+    value.get("vision").and_then(Value::as_bool)
+}
+
 fn parse_opencode(text: &str, warnings:&mut Vec<String>)->Result<Vec<ImportedProfile>,String>{
     let data:Value=json5::from_str(text).map_err(|_|"Could not parse the OpenCode JSON/JSONC configuration.")?;
+    parse_opencode_value(&data,&[],MAX_OPENCODE_MODELS,warnings)
+}
+fn parse_opencode_value(data:&Value, additional:&[String],limit:usize,warnings:&mut Vec<String>)->Result<Vec<ImportedProfile>,String>{
     let mut map=data.get("provider").and_then(Value::as_object).cloned().unwrap_or_default();
     if let Some(v2)=data.get("providers").and_then(Value::as_object){
         for (id,def) in v2 {
@@ -321,7 +341,7 @@ fn parse_opencode(text: &str, warnings:&mut Vec<String>)->Result<Vec<ImportedPro
             }
         }
     }
-    let mut refs=Vec::new();
+    let mut refs=additional.to_vec();
     for key in ["model","small_model","smallModel"]{
         if let Some(s)=data.get(key).and_then(Value::as_str){refs.push(s.to_owned());}
     }
@@ -332,11 +352,11 @@ fn parse_opencode(text: &str, warnings:&mut Vec<String>)->Result<Vec<ImportedPro
     }
     for (provider,def) in &map {if let Some(models)=def.get("models").and_then(Value::as_object){refs.extend(models.keys().map(|model|format!("{provider}/{model}")));}}
     let unique_refs:Vec<_>={let mut seen=HashSet::new();refs.into_iter().filter(|r|seen.insert(r.clone())).collect()};
-    if unique_refs.len()>MAX_OPENCODE_MODELS{warnings.push(format!("Scan limited to {MAX_OPENCODE_MODELS} model references per configuration file; {} additional references omitted.",unique_refs.len()-MAX_OPENCODE_MODELS));}
+    if unique_refs.len()>limit{warnings.push(format!("Scan limited to {limit} model references; {} additional references omitted.",unique_refs.len()-limit));}
     let mut seen=HashSet::new();
     let mut result=Vec::new();
     let mut omitted=0;
-    for model_ref in unique_refs.into_iter().take(MAX_OPENCODE_MODELS){
+    for model_ref in unique_refs.into_iter().take(limit){
         match profile_from(&model_ref,&map){
             Ok(mut profile)=>{
                 let disabled=data.get("disabled_providers").and_then(Value::as_array).is_some_and(|a|a.iter().any(|v|v.as_str()==Some(profile.original_provider.as_str())));
@@ -351,41 +371,9 @@ fn parse_opencode(text: &str, warnings:&mut Vec<String>)->Result<Vec<ImportedPro
     Ok(result)
 }
 
-fn scan_opencode_dir(dir: &Path) -> OpenCodeImport {
-    let mut preview=OpenCodeImport{found:false,source:"OpenCode global configuration".into(),profiles:vec![],warnings:vec![]};
-    let mut positions=std::collections::HashMap::new();
-    for filename in ["opencode.json","opencode.jsonc"]{
-        let text=match read_small(&dir.join(filename)){
-            Ok(Some(s))=>s,Ok(None)=>continue,Err(e)=>{preview.found=true;preview.warnings.push(format!("{filename}: {e}"));continue;}
-        };
-        preview.found=true;
-        match parse_opencode(&text,&mut preview.warnings){
-            Ok(profiles)=>{for mut p in profiles{
-                let key=profile_key(&p);
-                if let Some(&i)=positions.get(&key){let previous:&mut ImportedProfile=&mut preview.profiles[i];previous.sources.push(filename.into());}
-                else{positions.insert(key,preview.profiles.len());p.sources.push(filename.into());preview.profiles.push(p);}
-            }},
-            Err(e)=>preview.warnings.push(format!("{filename}: {e}"))
-        }
-    }
-    if !preview.found{preview.warnings.push("No OpenCode global opencode.json(c) found. You can enter a provider manually.".into());}
-    else if preview.profiles.is_empty(){preview.warnings.push("No explicit model configuration found. OpenCode sign-in or its dynamically discovered models are not imported.".into());}
-    preview
-}
-
-#[tauri::command]
-pub fn preview_opencode_import(app:AppHandle)->Result<OpenCodeImport,String>{
-    let home=app.path().home_dir().map_err(|_|"Could not locate the home folder.")?;
-    let dir=env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|p|p.is_absolute()).unwrap_or_else(||home.join(".config")).join("opencode");
-    Ok(scan_opencode_dir(&dir))
-}
-
-#[tauri::command]
-pub fn apply_opencode_profile(app:AppHandle,profile:ImportedProfile)->Result<ProviderSettings,String>{
-    let fresh=preview_opencode_import(app.clone())?;
-    let chosen=fresh.profiles.into_iter().find(|p|p.available && p==&profile).ok_or("The selected OpenCode profile changed. Review the import again.")?;
-    write_settings(&settings_path(&app)?,ProviderSettings{provider:chosen.id,model:chosen.model,base_url:chosen.base_url,open_code_sync:true})
-}
+pub mod opencode_inventory;
+#[cfg(test)]
+use opencode_inventory::scan_opencode_dir;
 
 pub fn provider_launch_env(settings: &ProviderSettings, key: Option<&str>) -> Result<Vec<(String, String)>, String> {
     let s = validate(settings.clone())?;

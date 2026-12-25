@@ -30,7 +30,7 @@ fn main() {
         .manage(desktop_shell::DesktopState::default())
         .invoke_handler(tauri::generate_handler![
             providers::provider_catalog, providers::provider_settings, providers::save_provider_settings, providers::discover_models,
-            providers::preview_opencode_import, providers::apply_opencode_profile,
+            providers::opencode_inventory::preview_opencode_import, providers::opencode_inventory::apply_opencode_profile,
             providers::codex_status, providers::codex_login, providers::cancel_codex_login,
             runner::engine_status, runner::verify_engine_integrity, runner::start_task, runner::stop_task, runner::answer_consent,
             local_export::export_local_file,

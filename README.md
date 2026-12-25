@@ -12,21 +12,21 @@ Freefall Desktop adds a native graphical shell to the original Freefall engine. 
 
 | Platform | Status |
 | --- | --- |
-| Linux x86-64 | Desktop 0.5.7: Arch/CachyOS package and AppImage (see Releases for published assets) |
-| Windows x64 | Desktop port pending; [original upstream Windows installer](https://github.com/walidboulanouar/freefall/releases/tag/v0.3.1) is separate |
-| macOS Apple Silicon | Desktop port pending; [original upstream macOS installer](https://github.com/walidboulanouar/freefall/releases/tag/v0.3.1) is separate |
+| Linux x86-64 | Desktop 0.5.7: Arch/CachyOS package and AppImage (see the unified release for the latest verified revision) |
+| Windows x64 | 0.5.7 port in verification; [original upstream Windows installer](https://github.com/walidboulanouar/freefall/releases/tag/v0.3.1) is separate |
+| macOS Apple Silicon | 0.5.7 port in verification; [original upstream macOS installer](https://github.com/walidboulanouar/freefall/releases/tag/v0.3.1) is separate |
 
 The installed app appears as Freefall Desktop. Startup failures produce a private diagnostic report, and compatible Wayland rendering is tried once if an early graphics error is detected. The Linux AppImage needs glibc 2.39 or newer, a graphical session, WebKitGTK 4.1, GTK 3, PipeWire and FUSE support. The launcher offers installation of missing runtime packages on supported distributions, using normal package-manager authorization and signature verification. Make it executable in your file manager and open it. On Arch/CachyOS, the package declares the system dependencies; open it in your graphical package manager if available.
 
 ## What's included
 
 - Preview, Guide, and named-application Background tasks; explicit start and screen consent.
-- Model-provider settings, model catalogue, automatic searchable OpenCode inventory and optional local configuration watch.
+- Model-provider settings and a single searchable model picker: configured, cached and live OpenCode models populate automatically, with an optional approved installed-CLI sync. Compatible models can be selected directly.
 - Ten offline interface languages with a persistent language selector; original engine disclosures and user data remain untouched.
 - Auto-growing task composer with optional per-character GSAP cadence-aware rise animation with subtle vertical motion blur, disabled by default.
 - A true no-time-limit task option; the user can stop it and all other original safety/model limits remain.
 - Saved tasks with labels and pins, manual task queue, session history and local workspace import/export.
-- Global shortcut on supported Linux sessions, visible Stop and separate activity panel.
+- Global shortcut on X11 and Hyprland, visible Stop and separate activity panel. The Hyprland option registers a compositor action and checks for conflicts without modifying configuration files.
 - Light and black themes, four six-tone palettes, GSAP and Flip transitions, reduced-motion support.
 - Local diagnostics, credential clearing, engine integrity verification and private exports.
 

@@ -106,7 +106,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Offline test dependencies could not be staged' }
           $py = (Resolve-Path 'desktop/src-tauri/resources/core/windows/runtime/brain/python/python.exe').Path
           $env:PYTEST_DISABLE_PLUGIN_AUTOLOAD = '1'
-          & $py -I -B -c "import sys, importlib, pathlib; sys.path.insert(0,sys.argv[1]); bundled=pathlib.Path(sys.executable).parent/'Lib'/'site-packages'/'freefall'; modules=[importlib.import_module(n) for n in ('freefall.config','freefall.server.session','freefall.brain.loop','freefall.cli')]; assert all(pathlib.Path(m.__file__).resolve().is_relative_to(bundled.resolve()) for m in modules); assert all(not pathlib.Path(m.__file__).with_suffix('.pyc').exists() and not list(pathlib.Path(m.__file__).parent.joinpath('__pycache__').glob(pathlib.Path(m.__file__).stem+'.*.pyc')) for m in modules); import pytest; raise SystemExit(pytest.main(['-q', '-p', 'no:cacheprovider', sys.argv[2]+'/tests/test_session_timeout.py', sys.argv[2]+'/tests/test_config_validation.py', sys.argv[2]+'/tests/test_takeover_recovery.py']))" "$testDeps" "$source"
+          & $py -I -B -c "import sys, importlib, pathlib; sys.path.insert(0,sys.argv[1]); bundled=pathlib.Path(sys.executable).parent/'Lib'/'site-packages'/'freefall'; modules=[importlib.import_module(n) for n in ('freefall.config','freefall.server.session','freefall.brain.loop','freefall.cli')]; assert all(pathlib.Path(m.__file__).resolve().is_relative_to(bundled.resolve()) for m in modules); assert all(not pathlib.Path(m.__file__).with_suffix('.pyc').exists() and not list(pathlib.Path(m.__file__).parent.joinpath('__pycache__').glob(pathlib.Path(m.__file__).stem+'.*.pyc')) for m in modules); import pytest; raise SystemExit(pytest.main(['-q', '-p', 'no:cacheprovider', sys.argv[2]+'/tests/test_session_timeout.py', sys.argv[2]+'/tests/test_config_validation.py', sys.argv[2]+'/tests/test_takeover_recovery.py', sys.argv[2]+'/tests/test_safety_timeout_never_yes.py']))" "$testDeps" "$source"
           if ($LASTEXITCODE -ne 0) { throw 'Offline brain timer and cancellation tests failed' }
       - name: Native Windows tests (offline fixtures)
         shell: pwsh
@@ -148,7 +148,7 @@ jobs:
       - name: Upload Windows verification artifacts (not a release)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: freefall-windows-0.5.7-candidate
+          name: freefall-windows-0.5.7-unified
           path: ${{ runner.temp }}/freefall-windows-candidate/*
           if-no-files-found: error
           compression-level: 0
@@ -164,7 +164,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          name: freefall-windows-0.5.7-candidate
+          name: freefall-windows-0.5.7-unified
           path: candidate
       - name: Verify the packaged Windows runtime without running installers
         shell: bash
