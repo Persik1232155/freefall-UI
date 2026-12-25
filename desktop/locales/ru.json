@@ -698,5 +698,6 @@
   "· unavailable": "· недоступно",
   "Private app control requires the Linux accessibility service (at-spi2-core). Check that it is installed and available in your desktop session before retrying.": "Для управления отдельным приложением нужна служба специальных возможностей Linux (at-spi2-core). Перед повторной попыткой убедитесь, что она установлена и доступна в текущем сеансе рабочего стола.",
   "The Windows temporary folder path is too long for OpenCode. Choose a shorter user-owned temporary folder, then restart Freefall.": "Путь к временной папке Windows слишком длинный для OpenCode. Выберите более короткую временную папку, принадлежащую вам, и перезапустите Freefall.",
-  "The private compatible OpenCode profile could not be prepared. No task started.": "Не удалось подготовить приватный совместимый профиль OpenCode. Задача не запущена."
+  "The private compatible OpenCode profile could not be prepared. No task started.": "Не удалось подготовить приватный совместимый профиль OpenCode. Задача не запущена.",
+  "Stopped": "Остановлено"
 }

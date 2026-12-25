@@ -34,6 +34,9 @@ jobs:
           PYTHONDONTWRITEBYTECODE=1 python3 desktop/scripts/test-invalid-dsl.py
           PYTHONDONTWRITEBYTECODE=1 python3 desktop/scripts/test-owned-task.py
           PYTHONDONTWRITEBYTECODE=1 python3 desktop/scripts/test-terminal-order.py
+          node desktop/stop-terminal-test.cjs
+          node desktop/build-locales.cjs
+          git diff --exit-code -- desktop/ui/locales
       - name: Install ordinary native GUI and verified core build prerequisites
         shell: bash
         run: |
@@ -54,6 +57,7 @@ jobs:
           cd desktop/src-tauri
           (cd resources/core && sha256sum --strict -c SHA256SUMS)
           grep -Fxq 'Visual client observer patch SHA-256: 2603c509aa9976cc85dbe51ad4b0a7d631ebd11d6ac6a43132012ba0bb05f597' resources/core/CORE-BUILD.txt
+          cargo test --locked --features tauri/custom-protocol terminal_outcomes_require_matching_active_run_and_clean_stop
           cargo build --locked --features tauri/custom-protocol
           test -x target/debug/freefall-desktop
           install -Dm755 resources/core/Freefall-linux-x86_64.AppImage target/debug/resources/core/Freefall-linux-x86_64.AppImage

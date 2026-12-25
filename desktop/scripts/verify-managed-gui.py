@@ -404,7 +404,33 @@ def fresh_clipboard_from(label):
         if raw and raw!=sentinel:return raw[:65536]
         time.sleep(.15)
     raise RuntimeError('Actual copied current transcript/report unavailable or stale')
-def terminal_after_owned(tracker,timeout=35,expected_cancel=False,before_ui=None):
+def report_current_terminal(report):
+    active=re.findall(r'^Task active:\s*(yes|no|unknown)\s*$',report,re.M)
+    current=re.findall(r'^Current task run:\s*(\d+|none)\s*$',report,re.M)
+    terminal_id=re.findall(r'^Current task terminal run:\s*(\d+|none)\s*$',report,re.M)
+    outcome=re.findall(r'^Current task terminal outcome:\s*(stopped|exited|error|none)\s*$',report,re.M)
+    if len(active)!=1 or len(current)!=1 or len(terminal_id)!=1 or len(outcome)!=1:raise RuntimeError('Exact fresh native current-run terminal report fields unavailable')
+    if outcome[0]=='none':
+        if terminal_id[0]!='none':raise RuntimeError('Native empty terminal outcome carries an old identity')
+    elif active[0]!='no' or current[0]=='none' or current[0]!=terminal_id[0]:
+        raise RuntimeError('Native terminal outcome is not for exact current inactive run')
+    return {'active':active[0],'current':current[0],'terminal_id':terminal_id[0],'outcome':outcome[0]}
+def fresh_report_via_diagnostics():
+    try:owned_click('Diagnostics')
+    except RuntimeError:clickphrase('Diagnostics',timeout=6)
+    wait('System check',15)
+    try:report=fresh_clipboard_from('Copy report');source='fresh_diagnostic_clipboard'
+    except Exception:report=native_private_export('report');source='fresh_private_diagnostic_export'
+    try:owned_click('Assistant')
+    except RuntimeError:clickphrase('Assistant',timeout=6)
+    return report,source
+def verify_active_current_stop():
+    report,_=fresh_report_via_diagnostics()
+    evidence=report_current_terminal(report)
+    if evidence['active']!='yes' or evidence['current']=='none' or evidence['outcome']!='none' or evidence['terminal_id']!='none':raise RuntimeError('Active actual native run unexpectedly has a terminal receipt')
+    print('Actual held active native run has no terminal outcome: run='+evidence['current'],flush=True)
+    return evidence['current']
+def terminal_after_owned(tracker,timeout=35,expected_cancel=False,before_ui=None,expected_run=None):
     deadline=time.monotonic()+timeout
     while time.monotonic()<deadline:
         state=tracker.poll()
@@ -414,7 +440,7 @@ def terminal_after_owned(tracker,timeout=35,expected_cancel=False,before_ui=None
     print('Actual original brain and client exited; both exact identities gone for >=3s',flush=True)
     if before_ui is not None:before_ui()
     xdo('windowraise',wid);xdo('windowfocus',wid)
-    raw=None;transcript_source='unavailable';idle_source='unavailable';native_active_seen=False
+    raw=None;transcript_source='unavailable';idle_source='unavailable';native_active_seen=False;native_terminal=None
     try:
         try:owned_click('Diagnostics')
         except RuntimeError:clickphrase('Diagnostics',timeout=6)
@@ -425,14 +451,15 @@ def terminal_after_owned(tracker,timeout=35,expected_cancel=False,before_ui=None
             except Exception:
                 report=native_private_export('report');source='fresh_private_diagnostic_export'
             active=re.findall(r'^Task active:\s*(yes|no)\s*$',report,re.M)
-            if active==['no']:idle_source=source;break
+            if active==['no']:
+                idle_source=source;native_terminal=report_current_terminal(report);break
             if active==['yes']:native_active_seen=True
             if active!=['yes'] or time.monotonic()>=idle_deadline:raise RuntimeError('Actual native UI report did not attest task inactive')
             print('Actual owned core quiet; native task still active during cleanup, waiting for fresh report',flush=True)
             time.sleep(.5)
         try:owned_click('Assistant')
         except RuntimeError:clickphrase('Assistant',timeout=6)
-        print('Actual fresh native diagnostic report independently attested Task active: no; reading current Assistant transcript only now',flush=True)
+        print('Actual fresh native diagnostic report independently attested Task active: no; reading current Assistant transcript only now; current terminal='+str(native_terminal),flush=True)
     except Exception:
         try:owned_click('Assistant')
         except RuntimeError:pass
@@ -467,11 +494,15 @@ def terminal_after_owned(tracker,timeout=35,expected_cancel=False,before_ui=None
         except Exception as e:
             print('Actual private task output export unavailable after native idle: '+type(e).__name__,flush=True)
     if raw is not None and explicit_core_failure(raw):status='error'
+    outcome=native_terminal['outcome'] if native_terminal else 'none'
+    if outcome=='error':status='error'
+    elif outcome=='stopped':status='stopped'
+    elif outcome=='exited' and status in (None,'ended_unknown') and raw is not None:status='finished'
     stop_source=None
-    if expected_cancel and raw is not None and explicit_core_user_stop(raw):
-        stop_source='exact_original_core_escape_marker';status='stopped'
-    elif expected_cancel and (native_stopped or stopped_visible):
-        stop_source='exact_owned_native_stopped_ui';status='stopped'
+    if expected_cancel:
+        if native_terminal is not None and outcome=='stopped' and expected_run is not None and native_terminal['current']==expected_run:
+            stop_source='exact_native_current_stopped';status='stopped'
+        if stop_source is None:status='inactive_unknown' if status=='stopped' else status
     elif error_visible and status in (None,'ended_unknown'):
         status='error'
     if raw is None:
@@ -483,10 +514,10 @@ def terminal_after_owned(tracker,timeout=35,expected_cancel=False,before_ui=None
             print('Actual explicit terminal Error, independently inactive and owned core quiet; no current transcript, failure only',flush=True)
         else:raise RuntimeError('No fresh current transcript and no explicit actual terminal error')
         raw=''
-    evidence={'owned_brain_client_exited':True,'transcript_source':transcript_source,'idle_source':idle_source,'explicit_error_without_transcript':transcript_source=='unavailable' and status=='error'}
+    evidence={'owned_brain_client_exited':True,'transcript_source':transcript_source,'idle_source':idle_source,'explicit_error_without_transcript':transcript_source=='unavailable' and status=='error','native_terminal':native_terminal}
     if expected_cancel:
         evidence['stop_source']=stop_source
-        print('Actual explicit Stop evidence source='+str(stop_source)+'; wrapper_stopped='+str(native_stopped or stopped_visible),flush=True)
+        print('Actual explicit Stop evidence source='+str(stop_source)+'; wrapper_stopped='+str(native_stopped or stopped_visible)+'; original_escape_marker='+str(raw is not None and explicit_core_user_stop(raw)),flush=True)
     print('Actual scoped terminal evidence state='+str(status or 'inactive_unknown')+'; transcript_source='+transcript_source+'; owned core quiet',flush=True)
     return status or 'inactive_unknown',raw,evidence
 def verify_new_task_after_terminal():
@@ -840,6 +871,8 @@ try:
             assert first_request.wait(25),'No actual managed image request reached cancellation fixture'
             print('Actual synthetic recipient image request entered bounded no-output hold; requesting normal Stop control',flush=True)
             state=tracker.poll();assert state['live_brain'] and state['live_client'],'Actual task not live at Stop request'
+            active_stop_run=verify_active_current_stop()
+            state=tracker.poll();assert state['live_brain'] and state['live_client'],'Actual task not live after current active diagnostic proof'
             xdo('windowraise',wid);xdo('windowfocus',wid)
             assert int(xdo('getwindowfocus').strip())==int(wid),'Actual exact Freefall window not focused for Stop'
             owned_window_pid()
@@ -862,7 +895,7 @@ try:
             assert cancel_peer_closed.wait(5) and calls[0]['closed_ns']>=stop_request_ns,'Held provider connection did not close after actual Stop request'
             cancel_release.set()
             print('Actual held model request peer closed after Stop, before fixture release; no output delivered',flush=True)
-        terminal,terminal_transcript,terminal_evidence=terminal_after_owned(tracker,expected_cancel=mock_cancel,before_ui=ghost.finish if ghost_mode else None)
+        terminal,terminal_transcript,terminal_evidence=terminal_after_owned(tracker,expected_cancel=mock_cancel,before_ui=ghost.finish if ghost_mode else None,expected_run=active_stop_run if mock_cancel else None)
         if mock_transport:
             assert actual_oracle(),'Synthetic transport stress unexpectedly mutated scoped target'
             assert terminal==('stopped' if mock_cancel else 'error'),'Unexpected actual terminal status for synthetic transport stress'
@@ -870,8 +903,20 @@ try:
             assert all(c['action']==('hold' if mock_cancel else 'invalid_dsl') for c in calls)
             if mock_cancel:
                 assert len(calls)==1,'Cancellation allowed more than one actual provider request'
-                assert terminal_evidence.get('stop_source') in ('exact_original_core_escape_marker','exact_owned_native_stopped_ui'),'No actual explicit Stop receipt'
-            else:assert len(calls)<=8,'Original invalid DSL exceeded bounded retry guard'
+                assert terminal_evidence.get('stop_source')=='exact_native_current_stopped','No actual explicit matching native Stop outcome'
+                footer=actual_visible_text(owned_window_pid(),['Stopped'],(0,770,1240,40),exact=True,max_height=50)
+                hits=[h for h in owned_control_query(['Stopped']) if h['showing'] and len(h['rect'])==4 and h['rect'][1]>=770]
+                regions['Stopped']=[(0,770,1240,40)]
+                assert (footer['owned_access_roots']>0 and footer['matches']['Stopped']) or hits or phrase_visible('Stopped',screen('actual-stopped-footer')),'Actual localized stopped footer not visible'
+                print('Actual explicit current native stopped receipt and visible Stopped footer independently verified',flush=True)
+                verify_new_task_after_terminal();report,_=fresh_report_via_diagnostics();fresh=report_current_terminal(report)
+                assert fresh=={'active':'no','current':'none','terminal_id':'none','outcome':'none'},'Old terminal outcome leaked into fresh task'
+                print('Actual new empty task after Stop has no current or old-run terminal marker',flush=True)
+            else:
+                assert len(calls)<=8,'Original invalid DSL exceeded bounded retry guard'
+                if phase=='direct-mock-invalid':
+                    native_error=terminal_evidence.get('native_terminal') or {}
+                    assert native_error.get('outcome')=='error' and native_error.get('current')==native_error.get('terminal_id') not in (None,'none'),'Actual refused invalid DSL lacks exact native current error outcome'
             assert terminal_evidence['transcript_source']!='unavailable','Actual fresh current transcript required for zero accepted command receipt proof'
             accepted=re.findall(r'c_[A-Za-z0-9]+\s+ok=true',terminal_transcript,re.I)
             assert not accepted,'Synthetic invalid/cancel attempt produced accepted core command receipt'

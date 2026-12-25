@@ -698,5 +698,6 @@
   "· unavailable": "· nicht verfügbar",
   "Private app control requires the Linux accessibility service (at-spi2-core). Check that it is installed and available in your desktop session before retrying.": "Für die Steuerung einer einzelnen Anwendung wird der Linux-Barrierefreiheitsdienst (at-spi2-core) benötigt. Prüfe vor einem erneuten Versuch, ob er installiert und in deiner Desktop-Sitzung verfügbar ist.",
   "The Windows temporary folder path is too long for OpenCode. Choose a shorter user-owned temporary folder, then restart Freefall.": "Der Pfad zum temporären Windows-Ordner ist für OpenCode zu lang. Wählen Sie einen kürzeren, Ihnen gehörenden temporären Ordner und starten Sie Freefall neu.",
-  "The private compatible OpenCode profile could not be prepared. No task started.": "Das private kompatible OpenCode-Profil konnte nicht vorbereitet werden. Es wurde keine Aufgabe gestartet."
+  "The private compatible OpenCode profile could not be prepared. No task started.": "Das private kompatible OpenCode-Profil konnte nicht vorbereitet werden. Es wurde keine Aufgabe gestartet.",
+  "Stopped": "Gestoppt"
 }
