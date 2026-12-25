@@ -1,4 +1,5 @@
 #![cfg(windows)]
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 #[path = "../../src-tauri/src/windows_platform.rs"]
 mod windows_platform;
 #[path = "../../src-tauri/src/windows_service_process.rs"]
