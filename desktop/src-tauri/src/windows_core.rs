@@ -4,7 +4,8 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 const TREE_SHA: &str = include_str!("../resources/core/WINDOWS-CORE-SHA256");
-const FILE_COUNT: usize = 2545;
+const PROVENANCE: &str = include_str!("../resources/core/CORE-BUILD.txt");
+const MAX_FILE_COUNT: usize = 2545;
 pub const CLIENT: &str = "client/bin/freefall-windows.exe";
 pub const PYTHON: &str = "runtime/brain/python/python.exe";
 pub const RESOURCE: &str = "resources/core/windows";
@@ -25,16 +26,16 @@ fn safe_metadata(path: &Path) -> Result<fs::Metadata, String> {
     Ok(metadata)
 }
 
-fn files(root: &Path, path: &Path, paths: &mut Vec<(String, PathBuf)>) -> Result<(), String> {
+fn files(root: &Path, path: &Path, paths: &mut Vec<(String, PathBuf)>, file_count: usize) -> Result<(), String> {
     let meta = safe_metadata(path)?;
     if meta.is_file() {
         let relative = path.strip_prefix(root).map_err(|_| "Invalid runtime path.")?;
         let name = relative.components().map(|p| p.as_os_str().to_str().ok_or("Invalid runtime filename.")).collect::<Result<Vec<_>, _>>()?.join("/");
         paths.push((name, path.to_owned()));
-        if paths.len() > FILE_COUNT { return Err("Windows runtime contains unexpected files.".into()); }
+        if paths.len() > file_count { return Err("Windows runtime contains unexpected files.".into()); }
     } else {
         for entry in fs::read_dir(path).map_err(|_| "Cannot enumerate Windows runtime.")? {
-            files(root, &entry.map_err(|_| "Cannot enumerate runtime entry.")?.path(), paths)?;
+            files(root, &entry.map_err(|_| "Cannot enumerate runtime entry.")?.path(), paths, file_count)?;
         }
     }
     Ok(())
@@ -44,9 +45,10 @@ pub fn verify(root: &Path) -> Result<(), String> {
     if !safe_metadata(root)?.is_dir() {
         return Err("Windows runtime folder is invalid.".into());
     }
+    let file_count = PROVENANCE.lines().find_map(|line| line.strip_prefix("Windows core files: ")).and_then(|value| value.parse::<usize>().ok()).filter(|count| *count > 0 && *count <= MAX_FILE_COUNT).ok_or("Invalid Windows runtime manifest.")?;
     let mut paths = Vec::new();
-    files(root, root, &mut paths)?;
-    if paths.len() != FILE_COUNT { return Err("Windows runtime file count mismatch. Reinstall this build.".into()); }
+    files(root, root, &mut paths, file_count)?;
+    if paths.len() != file_count { return Err("Windows runtime file count mismatch. Reinstall this build.".into()); }
     paths.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
     let mut tree = Sha256::new();
     let mut buffer = [0u8; 65536];

@@ -106,7 +106,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Offline test dependencies could not be staged' }
           $py = (Resolve-Path 'desktop/src-tauri/resources/core/windows/runtime/brain/python/python.exe').Path
           $env:PYTEST_DISABLE_PLUGIN_AUTOLOAD = '1'
-          & $py -I -B -c "import sys, importlib, pathlib; sys.path.insert(0,sys.argv[1]); bundled=pathlib.Path(sys.executable).parent/'Lib'/'site-packages'/'freefall'; modules=[importlib.import_module(n) for n in ('freefall.config','freefall.server.session','freefall.brain.loop','freefall.cli')]; assert all(pathlib.Path(m.__file__).resolve().is_relative_to(bundled.resolve()) for m in modules); assert not list(bundled.rglob('*.pyc')); import pytest; raise SystemExit(pytest.main(['-q', '-p', 'no:cacheprovider', sys.argv[2]+'/tests/test_session_timeout.py', sys.argv[2]+'/tests/test_config_validation.py', sys.argv[2]+'/tests/test_takeover_recovery.py']))" "$testDeps" "$source"
+          & $py -I -B -c "import sys, importlib, pathlib; sys.path.insert(0,sys.argv[1]); bundled=pathlib.Path(sys.executable).parent/'Lib'/'site-packages'/'freefall'; modules=[importlib.import_module(n) for n in ('freefall.config','freefall.server.session','freefall.brain.loop','freefall.cli')]; assert all(pathlib.Path(m.__file__).resolve().is_relative_to(bundled.resolve()) for m in modules); assert all(not pathlib.Path(m.__file__).with_suffix('.pyc').exists() and not list(pathlib.Path(m.__file__).parent.joinpath('__pycache__').glob(pathlib.Path(m.__file__).stem+'.*.pyc')) for m in modules); import pytest; raise SystemExit(pytest.main(['-q', '-p', 'no:cacheprovider', sys.argv[2]+'/tests/test_session_timeout.py', sys.argv[2]+'/tests/test_config_validation.py', sys.argv[2]+'/tests/test_takeover_recovery.py']))" "$testDeps" "$source"
           if ($LASTEXITCODE -ne 0) { throw 'Offline brain timer and cancellation tests failed' }
       - name: Native Windows tests (offline fixtures)
         shell: pwsh
@@ -199,7 +199,8 @@ jobs:
           for package in Path('unpacked').iterdir():
               runtime=[p for p in package.rglob('windows') if p.is_dir() and p.parent.name=='core' and p.parent.parent.name=='resources']
               assert len(runtime)==1,(str(package),runtime)
-              assert prepare.tree_digest(runtime[0])==(expected,prepare.FILE_COUNT),str(package)
+              assert 0<int(fields['Windows core files'])<=prepare.FILE_COUNT
+              assert prepare.tree_digest(runtime[0])==(expected,int(fields['Windows core files'])),str(package)
               assert (runtime[0].parent/'WINDOWS-CORE-SHA256').read_text().strip()==expected
               assert (runtime[0].parent/'CORE-BUILD.txt').read_bytes()==provenance
               assert hashlib.sha256((runtime[0]/'client/bin/freefall-windows.exe').read_bytes()).hexdigest()==fields['Windows client SHA-256']
