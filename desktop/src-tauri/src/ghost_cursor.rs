@@ -228,7 +228,7 @@ mod native_lifecycle_fixture{
         }else if now.duration_since(last_eval)>Duration::from_millis(100){
          last_eval=now;let flag=dom_ready.clone();
          let _=w.eval_with_callback("Boolean(document.documentElement.dataset.phase === 'applied' && getComputedStyle(document.querySelector('svg')).visibility === 'visible')",move|value|{if value.trim()=="true"{flag.store(true,Ordering::Release);}});
-         let _=w.eval_with_callback("JSON.stringify({phase:document.documentElement.dataset.phase,fill:getComputedStyle(document.querySelector('.ghost-shape')).fill,visibility:getComputedStyle(document.querySelector('svg')).visibility,viewport:[innerWidth,innerHeight],documentVisible:document.visibilityState})",|value|{if value.len()<512{eprintln!(\"synthetic frozen DOM paint metadata: {value}\");}});
+         let _=w.eval_with_callback("JSON.stringify({phase:document.documentElement.dataset.phase,fill:getComputedStyle(document.querySelector('.ghost-shape')).fill,visibility:getComputedStyle(document.querySelector('svg')).visibility,viewport:[innerWidth,innerHeight],documentVisible:document.visibilityState})",|value|{if value.len()<512{eprintln!("synthetic frozen DOM paint metadata: {value}");}});
         }
        }
        if clear_at.is_none()&&sent_at.is_some_and(|at|now.duration_since(at)>Duration::from_secs(2)){fail=Some("authenticated pose never reached mapped exact geometry and visible DOM phase");}

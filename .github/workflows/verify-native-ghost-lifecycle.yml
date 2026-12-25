@@ -38,7 +38,10 @@ jobs:
           mkdir -p resources/core
           test ! -e resources/core/SHA256SUMS
           printf 'TEST ONLY: no engine bundled or executed\n' > resources/core/SHA256SUMS
-          rustup run 1.101.0 cargo test --locked --features tauri/custom-protocol --no-run --message-format=json > "$RUNNER_TEMP/ghost-native-build.jsonl"
+          if ! rustup run 1.101.0 cargo test --locked --features tauri/custom-protocol --no-run --message-format=json > "$RUNNER_TEMP/ghost-native-build.jsonl"; then
+            jq -r 'select(.reason=="compiler-message" and .message.level=="error")|.message.rendered' "$RUNNER_TEMP/ghost-native-build.jsonl"
+            exit 1
+          fi
           testbin="$(jq -r 'select(.reason=="compiler-artifact" and .target.name=="freefall-desktop" and .profile.test==true and .executable!=null)|.executable' "$RUNNER_TEMP/ghost-native-build.jsonl")"
           test -f "$testbin" && test -x "$testbin"
           printf 'FREEFALL_NATIVE_TEST_EXE=%s\n' "$testbin" >> "$GITHUB_ENV"
