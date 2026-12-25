@@ -15,6 +15,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             providers::provider_catalog, providers::provider_settings, providers::save_provider_settings, providers::discover_models,
             providers::opencode_inventory::preview_opencode_import, providers::opencode_inventory::apply_opencode_profile,
+            providers::opencode_service::opencode_service_status,providers::opencode_service::prepare_opencode_service,providers::opencode_service::select_opencode_service_profile,providers::opencode_service::disconnect_opencode_service,
             providers::codex_status, providers::codex_login, providers::cancel_codex_login,
             runner::engine_status, runner::verify_engine_integrity, runner::opencode_bridge_status, runner::start_task, runner::stop_task, runner::answer_consent,
             local_export::export_local_file,
@@ -59,6 +60,8 @@ fn main() {
     app.run(|app,event| {
         if let tauri::RunEvent::ExitRequested{..}=event {
             runner::shutdown(&app.state::<runner::RunnerState>());
+            let until=std::time::Instant::now()+std::time::Duration::from_secs(6);while runner::is_running(&app.state::<runner::RunnerState>())&&std::time::Instant::now()<until{std::thread::sleep(std::time::Duration::from_millis(50));}
+            providers::opencode_service::shutdown();
             desktop_shell::shutdown(app);
         }
     });

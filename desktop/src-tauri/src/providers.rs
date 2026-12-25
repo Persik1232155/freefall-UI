@@ -401,6 +401,7 @@ fn parse_opencode_value(data:&Value, additional:&[String],limit:usize,warnings:&
 }
 
 pub mod opencode_inventory;
+pub mod opencode_service;
 #[cfg(test)]
 use opencode_inventory::scan_opencode_dir;
 

@@ -103,7 +103,7 @@ jobs:
           mkdir -p screenshots
           node build-locales.cjs
           git diff --exit-code -- ui/locales
-          for script in integration-test.cjs workspace-test.cjs advanced-test.cjs palette-test.cjs utilities-test.cjs motion-test.cjs composer-test.cjs composer-start-test.cjs localization-test.cjs hotkey-test.cjs opencode-inventory-test.cjs opencode-bridge-ui-test.cjs; do
+          for script in integration-test.cjs workspace-test.cjs advanced-test.cjs palette-test.cjs utilities-test.cjs motion-test.cjs composer-test.cjs composer-start-test.cjs localization-test.cjs hotkey-test.cjs opencode-inventory-test.cjs opencode-bridge-ui-test.cjs service-bridge-ui-test.cjs; do
             timeout 180 node "$script"
           done
 

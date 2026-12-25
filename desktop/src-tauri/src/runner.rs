@@ -1,4 +1,4 @@
-use crate::{bridge_consent::{RemoteConsent, RemotePermit, CORE_CHALLENGE, REMOTE_CHALLENGE}, opencode_bridge::{self, BackendSelection}};
+use crate::{bridge_consent::{RemoteConsent, RemotePermit, CORE_CHALLENGE, REMOTE_CHALLENGE,SERVICE_CHALLENGE}, opencode_bridge::{self, BackendSelection}};
 use portable_pty::{native_pty_system, CommandBuilder, PtySize};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -37,7 +37,7 @@ struct Active {
     phase: &'static str,
     stop: bool,
     awaiting_consent: bool,
-    bridge_requested: bool,
+    remote_challenge: Option<&'static str>,
     remote_consent: RemoteConsent,
     writer: Option<PtyWriter>,
     brain_port: Option<u16>,
@@ -55,6 +55,8 @@ pub struct TaskRequest {
     api_key: Option<String>,
     #[serde(default)]
     use_open_code_key: bool,
+    #[serde(default)]
+    open_code_service_selection_id: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -404,6 +406,10 @@ fn owned_brain_env(r: &TaskRequest, provider_env: Vec<(String, String)>, token: 
 }
 
 struct BridgePlan { root: PathBuf, database: PathBuf, selection: BackendSelection }
+enum BackendPlan{SavedKey(BridgePlan),Service(crate::providers::opencode_service::ServicePlan)}
+impl BackendPlan{fn challenge(&self)->&'static str{match self{Self::SavedKey(_)=>REMOTE_CHALLENGE,Self::Service(_)=>SERVICE_CHALLENGE}}fn disclosure(&self)->String{match self{Self::SavedKey(p)=>p.selection.disclosure(),Self::Service(p)=>p.disclosure()}}}
+enum OwnedCompanion{SavedKey(opencode_bridge::Companion),Service(opencode_bridge::ServiceCompanion)}
+impl OwnedCompanion{fn provider_env(&self)->Vec<(String,String)>{match self{Self::SavedKey(c)=>c.provider_env(),Self::Service(c)=>c.provider_env()}}fn local_token(&self)->String{match self{Self::SavedKey(c)=>c.local_token(),Self::Service(c)=>c.local_token()}}fn exited(&mut self)->bool{match self{Self::SavedKey(c)=>c.exited(),Self::Service(c)=>c.exited()}}fn stop(&mut self)->bool{match self{Self::SavedKey(c)=>{c.stop();true},Self::Service(c)=>c.stop()}}}
 
 fn bridge_candidate(app:&AppHandle, settings:&crate::providers::ProviderSettings)->Result<(PathBuf,PathBuf,crate::providers::opencode_inventory::BridgeSnapshot),String>{
     let root=app.path().resolve("resources/opencode-companion",tauri::path::BaseDirectory::Resource).map_err(|_|"Cannot locate the OpenCode companion.")?;
@@ -434,23 +440,23 @@ pub fn opencode_bridge_status(app:AppHandle)->BridgeStatus{
     }
 }
 
-fn await_remote_consent(app:&AppHandle,state:&RunnerState,id:u64,selection:&BackendSelection)->Result<Option<RemotePermit>,String>{
-    selection.validate()?;
+fn await_remote_consent(app:&AppHandle,state:&RunnerState,id:u64,challenge:&'static str,question:String)->Result<Option<RemotePermit>,String>{
     {
         let mut guard=state.0.lock().unwrap_or_else(|e|e.into_inner());
         let Some(active)=guard.active.as_mut().filter(|a|a.id==id&&!a.stop) else{return Ok(None)};
-        active.remote_consent.begin(Instant::now())?;
+        if active.remote_challenge!=Some(challenge){return Err("OpenCode sharing challenge changed.".into());}
+        active.remote_consent.begin_for(challenge,Instant::now())?;
         active.awaiting_consent=true;active.phase="awaiting-consent";
     }
     emit_state(app,id,"awaiting-consent",Some("Review the actual OpenCode recipient before starting Freefall.".into()),None);
-    app.emit("freefall:consent",ConsentEvent{run_id:id,challenge_id:REMOTE_CHALLENGE,question:selection.disclosure()}).map_err(|_|"Could not display the OpenCode sharing consent.")?;
+    app.emit("freefall:consent",ConsentEvent{run_id:id,challenge_id:challenge,question}).map_err(|_|"Could not display the OpenCode sharing consent.")?;
     loop{
         {
             let mut guard=state.0.lock().unwrap_or_else(|e|e.into_inner());
             let Some(active)=guard.active.as_mut().filter(|a|a.id==id&&!a.stop) else{return Ok(None)};
             match active.remote_consent.poll(Instant::now()){
-                RemoteConsent::Pending(_)=>{},
-                RemoteConsent::Accepted=>{active.awaiting_consent=false;active.phase="starting";return active.remote_consent.consume().map(Some).map_err(str::to_owned);},
+                RemoteConsent::Pending(_,_)=>{},
+                RemoteConsent::Accepted(_)=>{active.awaiting_consent=false;active.phase="starting";return active.remote_consent.consume().map(Some).map_err(str::to_owned);},
                 RemoteConsent::Declined|RemoteConsent::Cancelled=>return Ok(None),
                 RemoteConsent::Expired=>return Err("OpenCode sharing consent expired. No task started.".into()),
                 _=>return Err("OpenCode sharing consent was not accepted.".into()),
@@ -464,12 +470,16 @@ fn await_remote_consent(app:&AppHandle,state:&RunnerState,id:u64,selection:&Back
 pub async fn start_task(app: AppHandle, state: State<'_, RunnerState>, request: TaskRequest) -> Result<StartResult, String> {
     valid_request(&request)?;
     let path = engine_path(&app)?;
-    let settings = crate::providers::provider_settings(app.clone())?;
-    let bridge = if request.use_open_code_key {
-        if request.api_key.as_ref().is_some_and(|k|!k.trim().is_empty()){return Err("Choose one credential method for this task.".into());}
-        Some(bridge_plan(&app,&settings).await?)
-    } else {None};
-    let provider_env = if bridge.is_none(){crate::providers::provider_launch_env(&settings, request.api_key.as_deref())?}else{Vec::new()};
+    let (bridge,provider_env)=if let Some(selection)=request.open_code_service_selection_id.as_deref(){
+        if request.use_open_code_key||request.api_key.is_some(){return Err("Choose one credential method for this task.".into());}
+        (Some(BackendPlan::Service(crate::providers::opencode_service::plan(&app,selection).await?)),Vec::new())
+    }else{
+        let settings=crate::providers::provider_settings(app.clone())?;
+        if request.use_open_code_key{
+            if request.api_key.as_ref().is_some_and(|k|!k.trim().is_empty()){return Err("Choose one credential method for this task.".into());}
+            (Some(BackendPlan::SavedKey(bridge_plan(&app,&settings).await?)),Vec::new())
+        }else{(None,crate::providers::provider_launch_env(&settings,request.api_key.as_deref())?)}
+    };
     let mut guard = state.0.lock().unwrap_or_else(|e| e.into_inner());
     if guard.active.is_some() {
         return Err("A Freefall task is already running; stop it before starting another.".into());
@@ -477,7 +487,7 @@ pub async fn start_task(app: AppHandle, state: State<'_, RunnerState>, request: 
     guard.next = guard.next.checked_add(1).ok_or("Session counter exhausted; restart Freefall.")?;
     let id = guard.next;
     guard.last_diagnostic = None;
-    guard.active = Some(Active { id, phase: "starting", stop: false, awaiting_consent: false, bridge_requested:bridge.is_some(), remote_consent:RemoteConsent::default(), writer: None, brain_port: None, brain_connection: "starting" });
+    guard.active = Some(Active { id, phase: "starting", stop: false, awaiting_consent: false, remote_challenge:bridge.as_ref().map(BackendPlan::challenge), remote_consent:RemoteConsent::default(), writer: None, brain_port: None, brain_connection: "starting" });
     drop(guard);
     let shared = state.inner().clone();
     emit_state(&app, id, "starting", Some(if bridge.is_some(){"Preparing the OpenCode recipient disclosure."}else{"Starting the bundled local engine."}.into()), None);
@@ -494,15 +504,15 @@ pub fn answer_consent(state: State<'_, RunnerState>, run_id: u64, accepted: bool
     let active = guard.active.as_mut()
         .filter(|a| a.id == run_id && a.awaiting_consent && !a.stop)
         .ok_or("No pending Freefall disclosure for this session.")?;
-    if challenge_id.as_deref()==Some(REMOTE_CHALLENGE){
-        if !active.bridge_requested{return Err("No OpenCode sharing consent for this session.".into());}
-        active.remote_consent.answer(REMOTE_CHALLENGE,accepted,Instant::now())?;
+    if let Some(challenge)=challenge_id.as_deref().filter(|s|matches!(*s,REMOTE_CHALLENGE|SERVICE_CHALLENGE)){
+        if active.remote_challenge!=Some(challenge){return Err("No matching OpenCode sharing consent for this session.".into());}
+        active.remote_consent.answer(challenge,accepted,Instant::now())?;
         active.awaiting_consent=false;
         active.phase=if accepted{"starting"}else{"stopping"};
         if !accepted{active.stop=true;}
         return Ok(());
     }
-    if challenge_id.as_deref()!=Some(CORE_CHALLENGE)&&(active.bridge_requested||challenge_id.is_some()){return Err("No matching Freefall core disclosure.".into());}
+    if challenge_id.as_deref()!=Some(CORE_CHALLENGE)&&(active.remote_challenge.is_some()||challenge_id.is_some()){return Err("No matching Freefall core disclosure.".into());}
     let writer = active.writer.as_ref().ok_or("Freefall input is not available.")?.clone();
     active.awaiting_consent = false;
     active.phase = "starting";
@@ -748,14 +758,14 @@ fn read_client(
 
 fn run(
     app: &AppHandle, state: &RunnerState, id: u64, path: &Path,
-    request: TaskRequest, mut provider_env: Vec<(String, String)>, bridge:Option<BridgePlan>,
+    request: TaskRequest, mut provider_env: Vec<(String, String)>, bridge:Option<BackendPlan>,
 ) -> Result<u32, String> {
     verify_engine(path)?;
     if stopped(state, id) { return Ok(130); }
     let mut companion=if let Some(plan)=bridge{
-        let Some(permit)=await_remote_consent(app,state,id,&plan.selection)? else{return Ok(130)};
+        let Some(permit)=await_remote_consent(app,state,id,plan.challenge(),plan.disclosure())? else{return Ok(130)};
         if stopped(state,id){return Ok(130);}
-        let owned=opencode_bridge::start_packaged(&plan.root,&plan.database,&plan.selection,permit,||stopped(state,id))?;
+        let owned=match plan{BackendPlan::SavedKey(plan)=>OwnedCompanion::SavedKey(opencode_bridge::start_packaged(&plan.root,&plan.database,&plan.selection,permit,||stopped(state,id))?),BackendPlan::Service(plan)=>OwnedCompanion::Service(opencode_bridge::start_service_packaged(plan,permit,||stopped(state,id))?)};
         provider_env=owned.provider_env();Some(owned)
     }else{None};
     let redaction_key=companion.as_ref().map(|c|c.local_token()).or(request.api_key.clone());
@@ -851,7 +861,7 @@ fn run(
             let mut input=writer.lock().unwrap_or_else(|e|e.into_inner());let _=input.write_all(&[3]).and_then(|_|input.flush());
         }
         if stopped(state, id) || brain_failed {
-            if let Some(c)=companion.as_mut(){c.stop();}
+            if let Some(c)=companion.as_mut(){let _=c.stop();}
             let since = stopping_at.get_or_insert_with(Instant::now);
             if since.elapsed() >= Duration::from_secs(5) {
                 if let Some(pid) = child.process_id() {
@@ -881,6 +891,7 @@ fn run(
     if output_finished.recv_timeout(Duration::from_secs(2)).is_ok() {
         let _ = output.join();
     }
+    if let Some(c)=companion.as_mut(){if !c.stop(){return Err("The dedicated OpenCode session cleanup was not confirmed; the owned runtime was stopped.".into());}}
     if brain_failed && !stopped(state, id) {
         let diagnostic = state.0.lock().unwrap_or_else(|e| e.into_inner()).last_diagnostic;
         return Err(diagnostic.map(|d| d.message).unwrap_or("The local brain exited unexpectedly.").into());
@@ -892,7 +903,7 @@ fn run(
 mod tests {
     use super::*;
     fn request(mode: &str) -> TaskRequest {
-        TaskRequest { text: "--yes; bad".into(), mode: mode.into(), private_target: None, seconds: None, max_width: None, api_key: None, use_open_code_key:false }
+        TaskRequest { text: "--yes; bad".into(), mode: mode.into(), private_target: None, seconds: None, max_width: None, api_key: None, use_open_code_key:false,open_code_service_selection_id:None }
     }
     #[test]
     fn bundled_engine_passes_integrity_without_launch() {

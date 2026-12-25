@@ -1,6 +1,7 @@
 use std::time::{Duration, Instant};
 
 pub const REMOTE_CHALLENGE: &str = "opencode-remote-v1";
+pub const SERVICE_CHALLENGE: &str = "opencode-service-remote-v1";
 pub const CORE_CHALLENGE: &str = "freefall-core-v1";
 const TTL: Duration = Duration::from_secs(90);
 
@@ -8,40 +9,41 @@ const TTL: Duration = Duration::from_secs(90);
 pub enum RemoteConsent {
     #[default]
     Idle,
-    Pending(Instant),
-    Accepted,
+    Pending(Instant, &'static str),
+    Accepted(&'static str),
     Declined,
     Expired,
     Cancelled,
     Consumed,
 }
 
-pub struct RemotePermit(());
+pub struct RemotePermit(&'static str);
+impl RemotePermit {pub fn challenge(&self)->&'static str{self.0}}
 
 impl RemoteConsent {
-    pub fn begin(&mut self, now: Instant) -> Result<(), &'static str> {
-        if *self != Self::Idle { return Err("A remote consent challenge already exists."); }
-        *self = Self::Pending(now.checked_add(TTL).ok_or("Could not set consent deadline.")?);
+    pub fn begin(&mut self, now: Instant) -> Result<(), &'static str> {self.begin_for(REMOTE_CHALLENGE,now)}
+    pub fn begin_for(&mut self,challenge:&'static str,now:Instant)->Result<(),&'static str>{
+        if *self != Self::Idle || !matches!(challenge,REMOTE_CHALLENGE|SERVICE_CHALLENGE) { return Err("A valid remote consent challenge already exists or was not provided."); }
+        *self = Self::Pending(now.checked_add(TTL).ok_or("Could not set consent deadline.")?,challenge);
         Ok(())
     }
 
     pub fn poll(&mut self, now: Instant) -> Self {
-        if matches!(*self, Self::Pending(deadline) if now >= deadline) { *self = Self::Expired; }
+        if matches!(*self, Self::Pending(deadline,_) if now >= deadline) { *self = Self::Expired; }
         *self
     }
 
     pub fn answer(&mut self, challenge: &str, accepted: bool, now: Instant) -> Result<(), &'static str> {
-        if challenge != REMOTE_CHALLENGE || !matches!(self.poll(now), Self::Pending(_)) {
-            return Err("No matching pending OpenCode sharing consent.");
-        }
-        *self = if accepted { Self::Accepted } else { Self::Declined };
+        let Self::Pending(_,expected)=self.poll(now) else{return Err("No matching pending OpenCode sharing consent.")};
+        if challenge!=expected{return Err("No matching pending OpenCode sharing consent.");}
+        *self = if accepted { Self::Accepted(expected) } else { Self::Declined };
         Ok(())
     }
 
     pub fn consume(&mut self) -> Result<RemotePermit, &'static str> {
-        if *self != Self::Accepted { return Err("OpenCode sharing consent was not accepted."); }
+        let Self::Accepted(challenge)=*self else{return Err("OpenCode sharing consent was not accepted.")};
         *self = Self::Consumed;
-        Ok(RemotePermit(()))
+        Ok(RemotePermit(challenge))
     }
 
     pub fn cancel(&mut self) { if !matches!(*self, Self::Declined | Self::Expired) { *self = Self::Cancelled; } }
@@ -75,6 +77,8 @@ mod tests {
         assert!(accepted.consume().is_err());
     }
 
+    #[test]
+    fn service_and_saved_key_challenges_cannot_cross(){let now=Instant::now();let mut latch=RemoteConsent::default();latch.begin_for(SERVICE_CHALLENGE,now).unwrap();assert!(latch.answer(REMOTE_CHALLENGE,true,now).is_err());assert!(latch.answer(CORE_CHALLENGE,true,now).is_err());latch.answer(SERVICE_CHALLENGE,true,now).unwrap();assert_eq!(latch.consume().unwrap().challenge(),SERVICE_CHALLENGE);assert!(latch.consume().is_err());}
     #[test]
     fn concurrent_answers_allow_only_one_transition() {
         let now=Instant::now();let latch=Arc::new(Mutex::new(RemoteConsent::default()));latch.lock().unwrap().begin(now).unwrap();

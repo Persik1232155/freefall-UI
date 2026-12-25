@@ -307,7 +307,7 @@ fn installed_models(home:&Path)->Result<Catalog,String>{
     cli_catalog(&read_cli(&binary,home,&["models"],Duration::from_secs(35),MAX_CONFIG_BYTES as usize*4)?)
 }
 #[cfg(unix)]
-fn read_cli(binary:&Path,home:&Path,args:&[&str],timeout:Duration,max_bytes:usize)->Result<String,String>{
+pub(super) fn read_cli(binary:&Path,home:&Path,args:&[&str],timeout:Duration,max_bytes:usize)->Result<String,String>{
     use std::{os::{fd::AsRawFd,unix::process::CommandExt},process::{Command,Stdio}};
     let mut command=Command::new(binary);command.args(args).current_dir(home).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).env("NO_COLOR","1").env("TERM","dumb").process_group(0);
     let mut child=command.spawn().map_err(|_|"Could not open the installed OpenCode model list.")?;
