@@ -1,4 +1,4 @@
-name: Freefall Desktop macOS adapter verification
+name: Freefall Desktop macOS compile verification
 
 on:
   push:
@@ -16,7 +16,7 @@ concurrency:
 jobs:
   adapter:
     if: github.repository == 'Persik1232155/freefall-UI' && github.ref == 'refs/heads/desktop-macos'
-    runs-on: xcode-27
+    runs-on: macos-15-intel
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -32,7 +32,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(uname -m)" = arm64
+          test "$(uname -m)" = x86_64
           swift --version
           swiftc -framework AppKit -framework WebKit desktop/ports/macos/DesktopStartupPreflight.swift desktop/ports/macos/DesktopStartupPreflightTests.swift -o "$RUNNER_TEMP/desktop-preflight-tests"
           "$RUNNER_TEMP/desktop-preflight-tests"
@@ -46,8 +46,10 @@ jobs:
           assert source.count(anchor) == 1
           entry.write_text(source.replace(anchor, "} else {\n    if !MainActor.assumeIsolated({ DesktopStartupPreflight.allowLaunch() }) { exit(1) }\n    let delegate = AppDelegate()"))
           PYTHON
-          swift build --package-path upstream-pinned/app --configuration release --product FreefallApp
+          swift build --package-path upstream-pinned/app --configuration release --arch arm64 --product FreefallApp
+          bin="$(swift build --package-path upstream-pinned/app --configuration release --arch arm64 --show-bin-path)/FreefallApp"
+          test "$(lipo -archs "$bin")" = arm64
       - name: Record scope of verification
         shell: bash
         run: |
-          printf '%s\n' 'Adapter and startup gate compiled against the real upstream Swift target; dependency checks tested with local fixtures. The Tauri/AppKit lifecycle is not integrated or runtime-tested. No DMG or release is published.'
+          printf '%s\n' 'Native startup checks ran against local fixtures on Intel macOS; adapter and gate cross-compiled against pinned upstream Swift target for ARM64. No ARM64 execution, Tauri/AppKit integration, DMG or release.'
