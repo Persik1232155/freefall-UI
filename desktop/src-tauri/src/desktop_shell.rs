@@ -18,7 +18,10 @@ fn shortcut(binding: &str) -> Option<Shortcut> {
         _ => None,
     }
 }
+#[cfg(target_os="linux")]
 fn wayland() -> bool { std::env::var_os("WAYLAND_DISPLAY").is_some() && std::env::var("XDG_SESSION_TYPE").map_or(true, |v|v=="wayland") }
+#[cfg(not(target_os="linux"))]
+fn wayland() -> bool {false}
 pub(crate) fn show_main(app: &AppHandle) {
     if let Some(w)=app.get_webview_window("main") { let _=w.unminimize();let _=w.show();let _=w.set_focus();let _=app.emit_to("main","freefall:focus-composer",()); }
 }
@@ -52,6 +55,7 @@ fn overlay_position(app: &AppHandle) {
     }
 }
 fn set_overlay(app: &AppHandle, show: bool) {
+    if cfg!(target_os="macos"){return;}
     if let Some(w)=app.get_webview_window("overlay") {
         if show {overlay_position(app);let _=w.show();} else {let _=w.hide();}
     }
@@ -104,11 +108,12 @@ pub fn initialize(app:&mut tauri::App) {
     };
     *app.state::<DesktopState>().plugin_ready.lock().unwrap_or_else(|e|e.into_inner())=ready;
     let handle=app.handle().clone();
+    #[cfg(target_os="macos")] { let remote=handle.clone();app.listen("freefall:consent",move |_|show_main(&remote)); }
     app.listen("freefall:state",move |event|{
         let Ok(payload)=serde_json::from_str::<serde_json::Value>(event.payload())else{return;};
         match payload.get("status").and_then(|x|x.as_str()) {
             Some("starting"|"running"|"stopping")=>set_overlay(&handle,true),
-            Some("awaiting-consent")=>{set_overlay(&handle,true);show_main(&handle);},
+            Some("awaiting-consent")=>{set_overlay(&handle,true);if !cfg!(target_os="macos"){show_main(&handle);}},
             Some("exited"|"error")=>{set_overlay(&handle,false);show_main(&handle);},
             _=>{}
         }

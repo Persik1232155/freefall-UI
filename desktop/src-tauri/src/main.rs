@@ -7,9 +7,39 @@ mod desktop_shell;
 #[cfg(target_os = "linux")]
 mod hyprland_shortcut;
 mod local_export;
+#[cfg(target_os="macos")]
+mod macos_runtime;
 use tauri::{Manager, menu::{Menu, MenuItem}, tray::{TrayIconBuilder, TrayIconEvent, MouseButton, MouseButtonState}};
 fn main() {
-    let app = tauri::Builder::default()
+    #[cfg(target_os = "macos")]
+    {
+        let args:Vec<_>=std::env::args().skip(1).collect();
+        if args.first().map(String::as_str)==Some("--desktop-opencode-owner"){std::process::exit(macos_runtime::owned_opencode(&args[1..]));}
+        if std::env::args().skip(1).any(|a| a == "--desktop-self-test") {
+            match macos_runtime::self_test() {
+                Ok(()) => std::process::exit(0),
+                Err(message) => { eprintln!("{message}"); std::process::exit(1); }
+            }
+        }
+        if let Err(message) = macos_runtime::preflight() {
+            if message != "The native Freefall startup check did not pass." { macos_runtime::show_startup_error(&message); }
+            std::process::exit(1);
+        }
+    }
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = {
+        let smoke = std::env::args().skip(1).any(|a| a == "--desktop-ui-test");
+        builder.on_page_load(move |webview, payload| {
+            if !smoke || webview.label() != "main" || !matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) { return; }
+            let app = webview.app_handle().clone();
+            if payload.url().scheme() != "tauri" || payload.url().host_str() != Some("localhost") { app.exit(1); return; }
+            let end = app.clone();
+            let script = format!("Boolean(window.__TAURI__?.core?.invoke && typeof APP_VERSION !== 'undefined' && APP_VERSION === '{}' && Object.keys(window.FreefallTranslations || {}).length === 10 && document.querySelector('#platform-label') && document.querySelector('[data-nav=task]'))", env!("CARGO_PKG_VERSION"));
+            if webview.eval_with_callback(&script, move |result| { end.exit(if result.trim() == "true" { 0 } else { 1 }); }).is_err() { app.exit(1); }
+        })
+    };
+    let app = builder
         .manage(runner::RunnerState::default())
         .manage(desktop_shell::DesktopState::default())
         .invoke_handler(tauri::generate_handler![

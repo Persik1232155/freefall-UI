@@ -25,13 +25,13 @@ impl Drop for PrepareGuard{fn drop(&mut self){if let Ok(mut s)=state().lock(){s.
 pub struct PrivateRoot(PathBuf);
 impl Drop for PrivateRoot{fn drop(&mut self){let _=fs::remove_dir_all(&self.0);}}
 fn random_id()->Result<String,String>{let mut b=[0u8;32];fs::File::open("/dev/urandom").and_then(|mut f|f.read_exact(&mut b)).map_err(|_|"Could not create private OpenCode identity.")?;Ok(b.iter().map(|b|format!("{b:02x}")).collect())}
-#[cfg(target_os="linux")]
-fn private_root()->Result<PrivateRoot,String>{use std::os::unix::fs::{DirBuilderExt,MetadataExt};let parent=Path::new("/tmp");let m=fs::symlink_metadata(parent).map_err(|_|"Cannot inspect private OpenCode workspace parent.")?;if !m.is_dir()||![0,unsafe{libc::geteuid()}].contains(&m.uid())||(m.mode()&0o022!=0&&m.mode()&0o1000==0){return Err("OpenCode workspace parent is unsafe.".into());}let path=parent.join(format!("freefall-opencode-service-{}",random_id()?));fs::DirBuilder::new().mode(0o700).create(&path).map_err(|_|"Cannot create private OpenCode workspace.")?;Ok(PrivateRoot(path))}
-#[cfg(not(target_os="linux"))]
+#[cfg(any(target_os="linux",target_os="macos"))]
+fn private_root()->Result<PrivateRoot,String>{use std::os::unix::fs::{DirBuilderExt,MetadataExt};let parent=if cfg!(target_os="macos"){Path::new("/private/tmp")}else{Path::new("/tmp")};let m=fs::symlink_metadata(parent).map_err(|_|"Cannot inspect private OpenCode workspace parent.")?;if !m.is_dir()||![0,unsafe{libc::geteuid()}].contains(&m.uid())||(m.mode()&0o022!=0&&m.mode()&0o1000==0){return Err("OpenCode workspace parent is unsafe.".into());}let path=parent.join(format!("freefall-opencode-service-{}",random_id()?));fs::DirBuilder::new().mode(0o700).create(&path).map_err(|_|"Cannot create private OpenCode workspace.")?;Ok(PrivateRoot(path))}
+#[cfg(not(any(target_os="linux",target_os="macos")))]
 fn private_root()->Result<PrivateRoot,String>{Err("OpenCode service bridge is not verified on this platform.".into())}
-#[cfg(target_os="linux")]
+#[cfg(any(target_os="linux",target_os="macos"))]
 fn child_dir(root:&Path)->Result<PrivateRoot,String>{use std::os::unix::fs::DirBuilderExt;let dir=root.join(format!("task-{}",random_id()?));fs::DirBuilder::new().mode(0o700).create(&dir).map_err(|_|"Could not create a dedicated empty OpenCode task location.")?;Ok(PrivateRoot(dir))}
-#[cfg(not(target_os="linux"))]
+#[cfg(not(any(target_os="linux",target_os="macos")))]
 fn child_dir(_: &Path)->Result<PrivateRoot,String>{Err("OpenCode task locations unavailable.".into())}
 struct ServiceSupervisor{stop:Option<mpsc::Sender<()>>,thread:Option<JoinHandle<()>>,alive:Arc<AtomicBool>}
 impl ServiceSupervisor{fn alive(&self)->bool{self.alive.load(Ordering::Acquire)}fn stop(&mut self){self.alive.store(false,Ordering::Release);if let Some(tx)=self.stop.take(){let _=tx.send(());}if let Some(thread)=self.thread.take(){let _=thread.join();}}}
@@ -54,9 +54,9 @@ impl ServiceInstance{
  async fn recipient(&self,p:&ServiceProfile,d:&Path)->Result<String,String>{project_recipient(&self.get(&format!("/api/provider/{}",p.original_provider),Some(d),1024*1024).await?,p,d)}
 }
 impl Drop for ServiceInstance{fn drop(&mut self){self.stop();}}
-#[cfg(target_os="linux")]
-fn terminate_service(child:&mut Child){if matches!(child.try_wait(),Ok(None)){let pid=child.id() as i32;if pid>1&&unsafe{libc::getpgid(pid)}==pid{unsafe{libc::kill(-pid,libc::SIGTERM);}}let until=Instant::now()+Duration::from_millis(450);while Instant::now()<until{if !matches!(child.try_wait(),Ok(None)){return;}std::thread::sleep(Duration::from_millis(15));}if pid>1&&unsafe{libc::getpgid(pid)}==pid{unsafe{libc::kill(-pid,libc::SIGKILL);}}let _=child.kill();}let _=child.wait();}
-#[cfg(not(target_os="linux"))]
+#[cfg(any(target_os="linux",target_os="macos"))]
+fn terminate_service(child:&mut Child){drop(child.stdin.take());if matches!(child.try_wait(),Ok(None)){let pid=child.id() as i32;if cfg!(target_os="macos"){let until=Instant::now()+Duration::from_secs(2);while Instant::now()<until{if !matches!(child.try_wait(),Ok(None)){return;}thread::sleep(Duration::from_millis(15));}if pid>1&&unsafe{libc::getpgid(pid)}==pid{unsafe{libc::kill(-pid,libc::SIGKILL);}}let _=child.wait();return;}if pid>1&&unsafe{libc::getpgid(pid)}==pid{unsafe{libc::kill(-pid,libc::SIGTERM);}}let until=Instant::now()+Duration::from_millis(450);while Instant::now()<until{if !matches!(child.try_wait(),Ok(None)){return;}std::thread::sleep(Duration::from_millis(15));}if pid>1&&unsafe{libc::getpgid(pid)}==pid{unsafe{libc::kill(-pid,libc::SIGKILL);}}let _=child.kill();}let _=child.wait();}
+#[cfg(not(any(target_os="linux",target_os="macos")))]
 fn terminate_service(child:&mut Child){let _=child.kill();let _=child.wait();}
 fn attest_info(info:&Value,url:&str,pid:u32)->bool{attest_version(info,url,pid,VERSION)}
 fn attest_version(info:&Value,url:&str,pid:u32,version:&str)->bool{info.get("version").and_then(Value::as_str)==Some(version)&&info.get("pid").and_then(Value::as_u64)==Some(pid.into())&&info.get("hostname").and_then(Value::as_str).is_some_and(|s|!s.is_empty()&&s.len()<=255&&!s.chars().any(char::is_control))&&info.get("urls").and_then(Value::as_array).is_some_and(|urls|!urls.is_empty()&&urls.iter().all(|v|v.as_str().is_some_and(|s|s.trim_end_matches('/')==url)))}
@@ -70,12 +70,12 @@ fn projected_endpoint(v:Option<&Value>)->Result<Option<String>,String>{let Some(
 fn profile_from_model(v:&Value)->Option<ServiceProfile>{if v.get("enabled").and_then(Value::as_bool)!=Some(true)||v.get("status").and_then(Value::as_str)==Some("deprecated")||v.get("type").and_then(Value::as_str).is_some_and(|t|t!="chat"){return None;}let provider=v.get("providerID")?.as_str().filter(|s|native_id(s))?;let alias=v.get("id")?.as_str().filter(|s|model_id(s))?;let model=v.get("modelID")?.as_str().filter(|s|model_id(s))?;let package=v.get("package")?.as_str().filter(|s|package_id(s))?;let input=modality(v.pointer("/capabilities/input"))?;let output=modality(v.pointer("/capabilities/output"))?;let has=|list:&Vec<String>,kind:&str|list.iter().any(|s|s==kind||s.starts_with(&format!("{kind}/")));if !has(&input,"text")||!has(&input,"image")||!has(&output,"text"){return None;}let max_output_tokens=u32::try_from(v.pointer("/limit/output")?.as_u64()?).ok().filter(|x|(1..=1_000_000).contains(x))?;let base_url=projected_endpoint(v.pointer("/settings/baseURL")).ok()?;Some(ServiceProfile{reference:format!("{provider}/{alias}"),original_provider:provider.into(),original_model:alias.into(),id:provider.into(),name:provider.into(),model:model.into(),model_name:metadata_name(v.get("name")),package:package.into(),base_url,available:false,listed_live:true,service_available:true,vision:true,auth:"opencode-service".into(),capabilities:opencode_bridge::Modality{input,output},max_output_tokens})}
 fn project_models(data:&Value,d:&Path)->Result<BTreeMap<String,ServiceProfile>,String>{if !exact_location(data,d){return Err("OpenCode model inventory location changed.".into());}let values=data.get("data").and_then(Value::as_array).ok_or("OpenCode service model inventory invalid.")?;let mut result=BTreeMap::new();let mut ambiguous=HashSet::new();for model in values.iter().take(20_000){if let Some(p)=profile_from_model(model){let key=p.reference.clone();if let Some(old)=result.insert(key.clone(),p.clone()){if old!=p{ambiguous.insert(key);}}}}result.retain(|key,_|!ambiguous.contains(key));Ok(result)}
 fn project_recipient(data:&Value,p:&ServiceProfile,d:&Path)->Result<String,String>{if !exact_location(data,d){return Err("OpenCode selected provider location changed.".into());}let provider=data.get("data").ok_or("OpenCode provider metadata unavailable.")?;if provider.get("id").and_then(Value::as_str)!=Some(p.original_provider.as_str())||!matches!(provider.get("activation").and_then(Value::as_str),Some("enabled"|"auto")){return Err("OpenCode selected provider changed or is disabled.".into());}let base=projected_endpoint(provider.pointer("/settings/baseURL"))?;if base.is_some()&&p.base_url.is_some()&&base!=p.base_url{return Err("OpenCode model and provider declared recipient disagree. No task started.".into());}p.base_url.clone().or(base).ok_or("OpenCode has not disclosed a resolved recipient for this exact model. No task started.".into())}
-#[cfg(target_os="linux")]
+#[cfg(any(target_os="linux",target_os="macos"))]
 fn find_opencode(home:&Path)->Option<PathBuf>{let mut dirs=vec![home.join(".opencode/bin"),home.join(".local/bin"),home.join(".nix-profile/bin")];dirs.extend(codex_dirs(home));dirs.into_iter().map(|d|d.join("opencode")).find(|p|trusted_codex(p)).and_then(|p|p.canonicalize().ok())}
-#[cfg(not(target_os="linux"))]
+#[cfg(not(any(target_os="linux",target_os="macos")))]
 fn find_opencode(_: &Path)->Option<PathBuf>{None}
 fn portable_package(p:&str)->bool{matches!(p,"@opencode/ai/providers/deepseek"|"@opencode/ai/providers/openai-compatible"|"@opencode/ai/providers/openai/chat"|"@opencode/ai/providers/groq"|"@opencode/ai/providers/cerebras"|"@opencode/ai/providers/togetherai"|"@opencode/ai/providers/fireworks"|"@opencode/ai/providers/moonshot"|"@opencode/ai/providers/moonshot/chat"|"@opencode/ai/providers/baseten"|"@opencode/ai/providers/openrouter"|"@opencode/ai/providers/deepinfra"|"@opencode/ai/providers/digitalocean")}
-#[cfg(target_os="linux")]
+#[cfg(any(target_os="linux",target_os="macos"))]
 fn spawn_owned(binary:&Path,home:&Path,managed:bool,env_key:Option<(String,String)>)->Result<(Child,ServiceLaunch),String>{
  if !trusted_codex(binary){return Err("The trusted OpenCode executable changed.".into());}
  let version=if managed{VERSION}else{
@@ -87,7 +87,11 @@ fn spawn_owned(binary:&Path,home:&Path,managed:bool,env_key:Option<(String,Strin
  let root=private_root()?;let socket=TcpListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST,0)).map_err(|_|"Could not reserve private OpenCode service port.")?;let port=socket.local_addr().map_err(|_|"Could not determine private service port.")?.port();drop(socket);let url=format!("http://127.0.0.1:{port}");let password=random_id()?;
  let client=reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).connect_timeout(Duration::from_millis(350)).timeout(Duration::from_secs(8)).build().map_err(|_|"Could not initialize private OpenCode service connection.")?;
  let auth=client.get(&url).basic_auth("opencode",Some(&password)).build().map_err(|_|"Could not create private OpenCode authentication.")?.headers().get(reqwest::header::AUTHORIZATION).and_then(|v|v.to_str().ok()).map(str::to_owned).ok_or("Could not create private OpenCode authentication.")?;
- let mut cmd=Command::new(binary);cmd.args(["serve","--hostname","127.0.0.1","--port",&port.to_string(),"--log-level","none"]).current_dir(&root.0).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+ #[cfg(target_os="linux")]
+ let mut cmd={let mut c=Command::new(binary);c.args(["serve","--hostname","127.0.0.1","--port",&port.to_string(),"--log-level","none"]).stdin(Stdio::null()).stdout(Stdio::null());c};
+ #[cfg(target_os="macos")]
+ let mut cmd={let mut c=Command::new(std::env::current_exe().map_err(|_|"Cannot locate the signed OpenCode owner process.")?);c.arg("--desktop-opencode-owner").arg(binary).arg(port.to_string()).stdin(Stdio::piped()).stdout(Stdio::piped());c};
+ cmd.current_dir(&root.0).stderr(Stdio::null());
  if managed{
   cmd.env_clear().env("PATH","/usr/bin:/bin").env("XDG_CONFIG_HOME",home.join("config")).env("XDG_DATA_HOME",home.join("data")).env("XDG_CACHE_HOME",home.join("cache")).env("XDG_STATE_HOME",home.join("state")).env("XDG_RUNTIME_DIR",home.join("runtime")).env("TMPDIR",home.join("tmp")).env("OPENCODE_CONFIG",home.join("config/opencode/opencode.json")).env("OPENCODE_DISABLE_MODELS_FETCH","1").env("OPENCODE_DISABLE_EXTERNAL_PLUGINS","1");
   if let Some((name,value))=env_key{cmd.env(name,value);}
@@ -96,11 +100,16 @@ fn spawn_owned(binary:&Path,home:&Path,managed:bool,env_key:Option<(String,Strin
   let mut dirs=vec![binary.parent().ok_or("Installed OpenCode executable has no directory.")?.to_owned()];dirs.extend(codex_dirs(home));let mut seen=HashSet::new();dirs.retain(|p|p.is_dir()&&safe_owned(p)&&seen.insert(p.clone()));cmd.env("PATH",env::join_paths(dirs).map_err(|_|"Could not set trusted OpenCode runtime path.")?);
  }
  cmd.env("HOME",home).env("OPENCODE_SERVER_PASSWORD",password).env("OPENCODE_DISABLE_AUTOUPDATE","1").env("OPENCODE_CONFIG_CONTENT","{\"automations\":false,\"snapshots\":false}").env("NO_COLOR","1").env("TERM","dumb");
- configure_owned_process(&mut cmd);let child=cmd.spawn().map_err(|_|"Could not start approved OpenCode runtime.")?;let pid=child.id();Ok((child,ServiceLaunch{url,auth,pid,root,client,version,source_db}))
+ configure_owned_process(&mut cmd);let mut child=cmd.spawn().map_err(|_|"Could not start approved OpenCode runtime.")?;
+ #[cfg(target_os="linux")] let pid=child.id();
+ #[cfg(target_os="macos")] let pid=match crate::macos_runtime::child_pid(&mut child){Ok(pid)=>pid,Err(e)=>{terminate_service(&mut child);return Err(e);}};
+ Ok((child,ServiceLaunch{url,auth,pid,root,client,version,source_db}))
 }
 #[cfg(target_os="linux")]
 fn configure_owned_process(cmd:&mut Command){use std::os::unix::process::CommandExt;cmd.process_group(0);let owner=unsafe{libc::getpid()};unsafe{cmd.pre_exec(move||{if libc::prctl(libc::PR_SET_PDEATHSIG,libc::SIGKILL)!=0{return Err(std::io::Error::last_os_error());}if libc::getppid()!=owner{return Err(std::io::Error::other("Desktop exited"));}Ok(())});}}
-#[cfg(not(target_os="linux"))]
+#[cfg(target_os="macos")]
+fn configure_owned_process(cmd:&mut Command){use std::os::unix::process::CommandExt;cmd.process_group(0);}
+#[cfg(not(any(target_os="linux",target_os="macos")))]
 fn spawn_owned(_: &Path,_: &Path,_:bool,_:Option<(String,String)>)->Result<(Child,ServiceLaunch),String>{Err("OpenCode service bridge not verified on this platform.".into())}
 fn start_owned(binary:&Path,home:&Path)->Result<Arc<ServiceInstance>,String>{let binary=binary.to_owned();let home=home.to_owned();let (launch,supervisor)=supervise_child(move||spawn_owned(&binary,&home,false,None))?;Ok(Arc::new(ServiceInstance{supervisor:Mutex::new(supervisor),url:launch.url,auth:launch.auth,pid:launch.pid,root:launch.root,client:launch.client,version:launch.version,source_db:launch.source_db,managed_home:None}))}
 fn start_managed(binary:PathBuf,profile:PrivateRoot,env_key:Option<(String,String)>)->Result<Arc<ServiceInstance>,String>{let home=profile.0.clone();let (launch,supervisor)=supervise_child(move||spawn_owned(&binary,&home,true,env_key))?;Ok(Arc::new(ServiceInstance{supervisor:Mutex::new(supervisor),url:launch.url,auth:launch.auth,pid:launch.pid,root:launch.root,client:launch.client,version:launch.version,source_db:None,managed_home:Some(profile)}))}
@@ -113,9 +122,9 @@ pub async fn prepare_opencode_service(app:AppHandle,approved:bool)->Result<Servi
 #[derive(Clone)]
 struct Selected{instance:Arc<ServiceInstance>,profile:ServiceProfile,recipient:String,id:String}
 impl Selected{fn view(&self)->ServiceSelectionView{ServiceSelectionView{reference:self.profile.reference.clone(),model_id:self.profile.model.clone(),provider_id:self.profile.original_provider.clone(),package:self.profile.package.clone(),recipient:self.recipient.clone(),version:VERSION,selection_id:self.id.clone(),managed_portable:self.instance.managed_home.is_some()}}}
-#[cfg(target_os="linux")]
+#[cfg(any(target_os="linux",target_os="macos"))]
 fn run_portable_helper(node:&Path,helper:&Path,home:&Path,mut input:Vec<u8>)->Result<(),String>{let mut cmd=Command::new(node);cmd.arg(helper).current_dir(home).env_clear().env("HOME",home).env("PATH","/usr/bin:/bin").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());configure_owned_process(&mut cmd);let mut child=cmd.spawn().map_err(|_|"Could not open private portable OpenCode profile helper.")?;let Some(mut stdin)=child.stdin.take()else{terminate_service(&mut child);return Err("Private portable profile control unavailable.".into())};let written=stdin.write_all(&input).and_then(|_|stdin.flush());input.fill(0);drop(stdin);if written.is_err(){terminate_service(&mut child);return Err("Could not prepare private selected connection.".into());}let limit=Instant::now()+Duration::from_secs(25);let status=loop{match child.try_wait(){Ok(Some(status))=>break status,Ok(None)=>{},Err(_)=>{terminate_service(&mut child);return Err("Could not monitor portable profile helper.".into());}}if Instant::now()>=limit{terminate_service(&mut child);return Err("Private portable profile preparation timed out.".into());}std::thread::sleep(Duration::from_millis(40));};let mut bytes=Vec::new();if let Some(stdout)=child.stdout.take(){let _=stdout.take(4096).read_to_end(&mut bytes);}let reply=serde_json::from_slice::<Value>(&bytes).ok();if !status.success()||reply.as_ref().and_then(|r|r.get("type")).and_then(Value::as_str)!=Some("prepared"){let code=reply.as_ref().and_then(|r|r.get("code")).and_then(Value::as_str).unwrap_or("");let message=match code{"unsupported_connection_options"=>"Selected OpenCode model requires connection options not verified for portable compatibility.","unsupported_connection_key"|"invalid_connection"=>"Selected OpenCode authentication cannot be safely reused by the portable runtime.","credential_store_unavailable"|"credential_schema_unsupported"|"active_connection_changed"|"credential_store_changed"=>"Selected saved OpenCode key changed or uses an unsupported private store.","model_changed"|"recipient_changed"=>"Exact selected model or declared recipient changed. No task started.",_=>"Could not prepare the isolated compatible OpenCode runtime."};return Err(message.into());}Ok(())}
-#[cfg(not(target_os="linux"))]
+#[cfg(not(any(target_os="linux",target_os="macos")))]
 fn run_portable_helper(_: &Path,_:&Path,_:&Path,_:Vec<u8>)->Result<(),String>{Err("Portable OpenCode compatibility is not verified for this platform.".into())}
 async fn stage_legacy(app:&AppHandle,instance:&Arc<ServiceInstance>,profile:&ServiceProfile,recipient:&str)->Result<(Arc<ServiceInstance>,ServiceProfile),String>{
  if instance.version!=LEGACY||!profile.service_available||!portable_package(&profile.package){return Err("Selected legacy OpenCode model protocol is not verified for private compatibility.".into());}
@@ -158,7 +167,7 @@ pub async fn plan(app:&AppHandle,id:&str)->Result<ServicePlan,String>{if id.len(
 #[cfg(test)]
 mod tests{use super::*;use serde_json::json;const DIR:&str="/tmp/fixture";const REF:&str="google-vertex/claude-fable-5-1@default";fn model()->Value{json!({"providerID":"google-vertex","id":"claude-fable-5-1@default","modelID":"fixture-vision-wire","name":"Synthetic Fable","package":"@opencode/ai/providers/openai-compatible","type":"chat","enabled":true,"status":"active","settings":{"baseURL":"https://fixture.invalid/v1","apiKey":"SYNTH_SECRET"},"capabilities":{"tools":true,"input":["text","image"],"output":["text"],"temperature":false},"limit":{"output":8192}})}
 #[test]
-#[cfg(target_os="linux")]
+#[cfg(any(target_os="linux",target_os="macos"))]
 fn owned_service_survives_retirement_of_starting_thread_and_reaps_on_stop(){
  let caller=thread::spawn(||supervise_child(||{let mut cmd=Command::new("/bin/sleep");cmd.arg("60").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());configure_owned_process(&mut cmd);let child=cmd.spawn().map_err(|_|"Could not start synthetic lifetime fixture.")?;let pid=child.id();Ok((child,pid))}));
  let (pid,mut supervisor)=caller.join().unwrap().unwrap();

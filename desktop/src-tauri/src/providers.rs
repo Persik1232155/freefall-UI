@@ -452,7 +452,7 @@ fn safe_owned(path: &Path) -> bool {
 }
 
 #[cfg(unix)]
-fn trusted_codex(path: &Path) -> bool {
+pub(crate) fn trusted_codex(path: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
     if !path.is_absolute() { return false; }
     let Ok(real) = path.canonicalize() else { return false; };
