@@ -91,7 +91,7 @@ def safe_diagnostic():
         f=screen('failure')
         stats=cmd('identify','-format','%wx%h colors=%k',str(f),stdout=subprocess.PIPE,text=True).stdout
         visible=norm(ocr(f,'11')+' '+ocr(f,'6'))
-        phrases=['Freefall Desktop','What can I help you with','Assistant','New task','OpenCode sync','Select model','Configure model','Enable synchronization','Connecting OpenCode','Freefall Desktop needs','Install required packages','OpenCode connected','Synthetic migration vision','Start task','Allow this recipient','Cancel','Runtime: OpenCode 2.6.7','Screen sharing consent','OpenCode service remote consent','Session finished','Freefall reported denied access','Error','Cannot start Freefall','WebKit','No additional log output']
+        phrases=['Freefall Desktop','What can I help you with','Assistant','New task','OpenCode sync','Select model','Configure model','Enable synchronization','Connecting OpenCode','Freefall Desktop needs','Install required packages','OpenCode connected','Synthetic migration vision','Start task','Allow this recipient','Cancel','Runtime: OpenCode 2.6.7','Screen sharing consent','OpenCode service remote consent','Session finished','Freefall reported denied access','Error','Cannot start Freefall','Private mode needs the AT-SPI bus','at-spi2-core','target app','no target','WebKit','No additional log output']
         found=[x for x in phrases if norm(x) in visible]
         print('Synthetic GUI diagnostics: '+stats+'; OCR normalized chars='+str(len(visible))+'; known OCR labels='+repr(found),flush=True)
         if app is not None:print('App process return code='+str(app.poll()),flush=True)
@@ -129,6 +129,7 @@ regions={
     'Screen sharing consent':[(380,260,480,280),(395,325,450,60)],
     'Allow this recipient':[(665,620,185,75),(665,465,185,75)],
     'Session finished':[(390,375,710,150)],
+    'Copy':[(850,420,240,150)],
     'Interaction mode':[(800,90,430,700)],
     'Background':[(800,90,430,700)],
     'App or process name':[(800,90,430,700)],
@@ -285,8 +286,36 @@ def window(name,timeout=60):
         try:return xdo('search','--onlyvisible','--name',name).split()[-1]
         except (subprocess.CalledProcessError,IndexError):time.sleep(.3)
     raise RuntimeError('Window unavailable')
+def private_accessibility_ready():
+    from gi.repository import Gio,GLib
+    session=Gio.bus_get_sync(Gio.BusType.SESSION,None)
+    try:session.call_sync('org.a11y.Bus','/org/a11y/bus','org.freedesktop.DBus.Properties','Set',GLib.Variant('(ssv)',('org.a11y.Status','IsEnabled',GLib.Variant('b',True))),None,Gio.DBusCallFlags.NONE,4000,None)
+    except GLib.Error:pass
+    address=session.call_sync('org.a11y.Bus','/org/a11y/bus','org.a11y.Bus','GetAddress',None,None,Gio.DBusCallFlags.NONE,4000,None).unpack()[0]
+    conn=Gio.DBusConnection.new_for_address_sync(address,Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT|Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION,None,None)
+    for _ in range(10):
+        try:
+            conn.call_sync('org.a11y.atspi.Registry','/org/a11y/atspi/accessible/root','org.a11y.atspi.Accessible','GetChildren',None,None,Gio.DBusCallFlags.NONE,1500,None)
+            break
+        except GLib.Error:time.sleep(.4)
+    else:raise RuntimeError('Actual private-mode accessibility registry unavailable')
+    print('Actual isolated private-mode AT-SPI bus and Registry reachable',flush=True)
+def exact_synthetic_error():
+    try:
+        # A visible Copy control on the failed task output is the only clipboard action.
+        clickphrase('Copy',timeout=6)
+        raw=subprocess.run(['xclip','-o','-selection','clipboard'],check=True,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,timeout=4).stdout
+        known=['Private mode needs the AT-SPI bus','at-spi','target','app','private','permission','refused','could not','cannot','failed','error','no graphical session','stop shortcut','stop file','not found','no window']
+        for line in raw.splitlines()[-30:]:
+            if not any(k.lower() in line.lower() for k in known):continue
+            line=line.replace(key,'[redacted]') if key else line
+            line=re.sub(r'(?i)bearer\s+\S+|https?://\S+|ws://\S+|(?:[A-Za-z0-9_=-]{32,})','[redacted]',line)
+            line=re.sub(r'/(?:[^\s]+/)+[^\s]*','[synthetic path]',line)
+            print('Synthetic core error: '+line[:400],flush=True)
+    except Exception:print('Synthetic exact task error output unavailable',flush=True)
 app=None;editor=None;wid=None
 try:
+    if real:private_accessibility_ready()
     with (proof/'app.log').open('wb') as log:
         app=subprocess.Popen([os.environ['FREEFALL_VERIFY_APP']],cwd=root,stdout=log,stderr=subprocess.STDOUT)
     end=time.monotonic()+65
@@ -327,10 +356,17 @@ try:
         editor_file=root/'editor-value.txt';editor_file.write_text('')
         editor=subprocess.Popen([sys.executable,str(pathlib.Path(__file__).with_name('verify-editor.py')),str(editor_file)],cwd=root,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         ed=window('^FreefallFixtureEditor$')
-        xdo('windowmove',ed,200,120);xdo('windowsize',ed,650,300);xdo('windowraise',wid)
+        xdo('windowmove',ed,200,120);xdo('windowsize',ed,650,300)
+        props=cmd('xprop','-id',ed,'_NET_WM_PID','WM_CLASS',stdout=subprocess.PIPE,text=True).stdout
+        assert re.search(r'_NET_WM_PID\(CARDINAL\) = '+str(editor.pid)+r'\s*$',props,re.M), 'Synthetic target PID mismatch'
+        assert 'FreefallFixtureEditor' in props and geometry(ed)==(200,120,650,300),'Synthetic target class or geometry mismatch'
+        target='pid:'+str(editor.pid)
+        regions[target]=[(390,270,440,120),(800,90,430,700)]
+        print('Actual private target fixture PID/class/geometry independently verified',flush=True)
+        xdo('windowraise',wid)
         click(1150,64);wait('Interaction mode');clickphrase('Background');wait('App or process name')
         clickphrase('App or process name')
-        xdo('type','--clearmodifiers','pid:'+str(editor.pid))
+        xdo('key','--clearmodifiers','ctrl+a');xdo('type','--clearmodifiers',target)
         clickphrase('60 seconds');xdo('key','Home','Down','Down','Down','Return');wait('300 seconds')
         screen('background-settings')
         click(1150,64)
@@ -338,7 +374,9 @@ try:
         assert editor_file.read_text()=='','Synthetic editor must be empty before actual task'
     else:
         click(670,373);xdo('type','--clearmodifiers','Describe the synthetic test screen without clicking or typing.')
-    task_started=time.monotonic();click(1036,414);wait('Start task');screen('start-consent');primary_button('Start task',(620,380,235,320),(390,160,450,180))
+    task_started=time.monotonic();click(1036,414);wait('Start task');screen('start-consent')
+    if real:wait(target);wait('300 seconds')
+    primary_button('Start task',(620,380,235,320),(390,160,450,180))
     wait('OpenCode service remote consent');wait('Runtime: OpenCode 2.6.7');screen('remote-consent');primary_button('OpenCode service remote consent',(620,530,235,180),(390,145,450,115))
     wait('Screen sharing consent',80);screen('core-consent');consent_at=time.monotonic();primary_button('Screen sharing consent',(620,380,235,300),(390,205,450,190))
     if real:
@@ -347,14 +385,18 @@ try:
             if editor_file.read_text()=='FREEFALL TEST OK':break
             time.sleep(.5)
         assert editor_file.read_text()=='FREEFALL TEST OK','Actual editor value did not match the requested text'
-        screen('actual-editor-result');print('PASS: actual offline model and unchanged core typed exact benign editor value; task_elapsed_ms='+str(round((time.monotonic()-task_started)*1000))+'; consent_to_action_ms='+str(round((time.monotonic()-consent_at)*1000)),flush=True)
-        xdo('windowraise',wid)
+        screen('actual-editor-result');action_at=time.monotonic()
+        time.sleep(2);xdo('windowraise',wid)
+        wait('Session finished',45)
+        assert editor_file.read_text()=='FREEFALL TEST OK','Synthetic editor value changed before session completion'
+        print('PASS: actual offline model and unchanged core typed exact benign editor value; task_elapsed_ms='+str(round((time.monotonic()-task_started)*1000))+'; consent_to_action_ms='+str(round((action_at-consent_at)*1000)),flush=True)
     else:
         wait('Session finished',90);screen('session-finished')
         assert len(calls)==1 and calls[0]['image'] and calls[0]['tools']==0
         print('PASS: actual managed 2.3 -> 2.6.7 AppImage Preview complete: one accepted screenshot request, zero tools',flush=True)
 except Exception:
     safe_diagnostic()
+    if real:exact_synthetic_error()
     raise
 finally:
     stop(editor);stop(app)

@@ -29,7 +29,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends build-essential cmake ninja-build pkg-config curl ca-certificates unzip \
             libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libdbus-1-dev libpipewire-0.3-dev libx11-dev libxdo-dev clang file \
-            libarchive-tools squashfs-tools desktop-file-utils zstd xvfb xdotool imagemagick tesseract-ocr tesseract-ocr-eng bubblewrap dbus-x11 xauth iproute2 python3-gi gir1.2-gtk-3.0
+            libarchive-tools squashfs-tools desktop-file-utils zstd xvfb xdotool imagemagick tesseract-ocr tesseract-ocr-eng bubblewrap dbus-x11 xauth iproute2 python3-gi gir1.2-gtk-3.0 at-spi2-core x11-utils xclip
           rustup toolchain install 1.101.0 --profile minimal
           rustup override set 1.101.0
       - name: Recover exact unchanged core from verified prior CI artifact
