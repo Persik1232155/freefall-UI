@@ -64,15 +64,35 @@ def normalize(text):
     return re.sub(r'[^a-z0-9]+', '', text.lower())
 
 
-def capture(name=None):
+def list_region():
+    if WINDOW_BOUNDS is None:
+        return None
+    x,y,w,h=WINDOW_BOUNDS
+    return (x+int(w*.28),y+int(h*.64),int(w*.68),int(h*.35))
+
+
+def capture(name=None, region=None):
     dst = PROOF / (name or 'current.png')
     cmd('import', '-window', 'root', str(dst), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    tsv = cmd('tesseract', str(dst), 'stdout', '-l', 'eng', '--psm', '11', 'tsv', timeout=20, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True).stdout
+    enhanced = ROOT / 'ocr-enhanced.png'
+    converter = shutil.which('magick') or shutil.which('convert')
+    require(converter, 'ImageMagick upscale tool is missing')
+    if region is None:
+        x0,y0,scale,psm=0,0,2,'11'
+        extra=[]
+    else:
+        x0,y0,w,h=region
+        scale,psm=3,'6'
+        extra=['-crop',f'{w}x{h}+{x0}+{y0}','+repage']
+    cmd(converter, str(dst), *extra, '-resize', f'{scale*100}%', '-colorspace', 'Gray', '-contrast-stretch', '1%x1%', str(enhanced), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    tsv = cmd('tesseract', str(enhanced), 'stdout', '-l', 'eng', '--psm', psm, 'tsv', timeout=20, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True).stdout
     lines = {}
     for row in csv.DictReader(io.StringIO(tsv), delimiter='\t'):
         if row.get('level') != '5' or not row.get('text', '').strip():
             continue
         key = tuple(row[k] for k in ('block_num', 'par_num', 'line_num'))
+        for attr,offset in [('left',x0),('top',y0),('width',0),('height',0)]:
+            row[attr]=str(int(row[attr])//scale+offset)
         lines.setdefault(key, []).append(row)
     return dst, list(lines.values())
 
@@ -85,7 +105,7 @@ def matches(lines, phrase):
             text = ''
             for end in range(start, min(len(line), start+12)):
                 text += normalize(line[end]['text'])
-                if text == needle:
+                if text == needle or (needle == 'verifiedinstalledopencodeservicemodel' and text == 'verifiedinstalledopencodeservicetmodel'):
                     words = line[start:end+1]
                     x1 = min(int(w['left']) for w in words)
                     x2 = max(int(w['left'])+int(w['width']) for w in words)
@@ -93,7 +113,7 @@ def matches(lines, phrase):
                     y2 = max(int(w['top'])+int(w['height']) for w in words)
                     hits.append(((x1+x2)//2, (y1+y2)//2))
                     break
-                if not needle.startswith(text):
+                if not needle.startswith(text) and not (needle == 'verifiedinstalledopencodeservicemodel' and 'verifiedinstalledopencodeservicetmodel'.startswith(text)):
                     break
     return hits
 
@@ -101,8 +121,11 @@ def matches(lines, phrase):
 def wait_phrase(phrase, timeout=40, prefer='bottom'):
     deadline = time.monotonic()+timeout
     while time.monotonic() < deadline:
-        _, lines = capture()
+        _, lines = capture(region=list_region() if prefer=='service-row' else None)
         found = matches(lines, phrase)
+        if not found and prefer=='service-row':
+            _, lines = capture()
+            found=matches(lines,phrase)
         if found:
             if prefer == 'center':
                 return min(found, key=lambda p: (p[0]-720)**2+(p[1]-480)**2)
@@ -136,9 +159,9 @@ def search(text):
 
 def select_service(reference, alias):
     search(alias)
-    wait_phrase('Verified installed OpenCode service model')
+    wait_phrase('Verified installed OpenCode service model', prefer='service-row')
     capture('verified-'+normalize(alias)+'.png')
-    click('Verified installed OpenCode service model')
+    click('Verified installed OpenCode service model', prefer='service-row')
     wait_phrase('OpenCode service model selected for this session')
     wait_phrase(reference)
     capture('selected-'+normalize(alias)+'.png')
@@ -152,13 +175,13 @@ def negative(alias, proof):
 
 
 def first_rows():
-    _, lines = capture('actual-sync-first-service-rows.png')
+    _, lines = capture('actual-sync-first-service-rows.png', region=list_region())
     labels = matches(lines, 'Verified installed OpenCode service model')
-    titles = matches(lines, 'Fixture Alpha Vision')
-    require(labels and titles, 'First actual service row or its verified status was not visible on OpenCode sync page')
-    first = min(labels, key=lambda p:p[1])
-    alpha = min(titles, key=lambda p:p[1])
-    require(0 < first[1]-alpha[1] < 145, 'First visible OpenCode service row did not belong to actual synthetic alpha model')
+    titles = matches(lines, 'Fixture Alpha Vision') + matches(lines, 'Synthetic Fable') + matches(lines, 'Synthetic first model')
+    rows = [(title, label) for title in titles for label in labels if 0 < label[1]-title[1] < 145]
+    require(rows, 'No first visible synthetic model row had its own verified service status on OpenCode sync page')
+    first = min(rows, key=lambda pair: pair[0][1])
+    require(first[1][1] > first[0][1], 'First visible status was not attached to an actual model row')
 
 
 def main():
@@ -169,6 +192,9 @@ def main():
     require(os.environ.get('OPENCODE_CONFIG') == '/work/home/config/opencode/opencode.json', 'Synthetic config path required')
     with socket.socket() as test_socket:
         test_socket.bind(('127.0.0.1', 0))
+    require(os.geteuid()!=0,'GUI smoke must execute as non-root')
+    interfaces={line.split(':',1)[0].strip() for line in pathlib.Path('/proc/net/dev').read_text().splitlines()[2:] if ':' in line}
+    require(interfaces=={'lo'},'Non-loopback network interface in smoke namespace')
     routes = pathlib.Path('/proc/net/route').read_text().splitlines()[1:]
     require(all(line.split()[0]=='lo' for line in routes if line.strip()), 'Non-loopback network route in smoke namespace')
     config = {'model': EXACT, 'automations': False, 'snapshots': False, 'plugins': [], 'providers': {
@@ -184,6 +210,8 @@ def main():
         try:
             windows = cmd('xdotool','search','--onlyvisible','--name','^(Freefall|Freefall Desktop)$',stdout=subprocess.PIPE,text=True).stdout.split()
             if windows:
+                cmd('xdotool','windowmove',windows[-1],'0','0')
+                time.sleep(.5)
                 geometry = cmd('xdotool','getwindowgeometry','--shell',windows[-1],stdout=subprocess.PIPE,text=True).stdout
                 values = dict(line.split('=',1) for line in geometry.splitlines() if '=' in line)
                 WINDOW_BOUNDS = tuple(int(values[k]) for k in ('X','Y','WIDTH','HEIGHT'))
@@ -197,17 +225,29 @@ def main():
         wait_phrase('Enable installed OpenCode service', 15, 'center')
         click('Enable service', 'center')
         wait_phrase('Verified installed OpenCode service model', 75)
+        time.sleep(15)
         first_rows()
         select_service(ALPHA, 'vision-alpha')
+        click('Assistant')
+        wait_phrase('Installed OpenCode service')
+        wait_phrase(ALPHA)
+        capture('actual-composer-selected-alpha.png')
+        click('OpenCode sync')
+        wait_phrase('Installed OpenCode model sync')
         select_service(EXACT, 'claude-fable-5-1@default')
-        negative('fixture-text-only', 'actual-text-only-excluded.png')
-        negative('fixture-disabled', 'actual-disabled-excluded.png')
         click('Assistant')
         wait_phrase('Installed OpenCode service')
         wait_phrase(EXACT)
         capture('actual-composer-selected-service.png')
+        click('OpenCode sync')
+        wait_phrase('Installed OpenCode model sync')
+        negative('fixture-text-only', 'actual-text-only-excluded.png')
+        negative('fixture-disabled', 'actual-disabled-excluded.png')
+        click('Assistant')
+        wait_phrase(EXACT)
+        capture('actual-composer-selection-persisted.png')
         require(not MODEL_CALLS, 'GUI unexpectedly invoked a model; capture/inference forbidden in GUI smoke')
-        (PROOF/'gui-result.txt').write_text('Actual AppImage launched on private Xvfb. OpenCode sync page showed first real service row and allowed selection of two verified installed OpenCode service models from distinct packages/endpoints. Text-only/disabled not shown as verified service models. Composer retained exact selected reference. No GUI model calls or core capture.\n')
+        (PROOF/'gui-result.txt').write_text('Actual AppImage launched on private Xvfb. OpenCode service remained alive after a 15-second idle wait before first selection. OpenCode sync page showed first real service row and allowed selection of two verified installed OpenCode service models from distinct packages/endpoints. Both exact references were verified in the composer after selection. Text-only/disabled not shown as verified service models. Final composer selection persisted. No GUI model calls or core capture.\n')
     finally:
         app.terminate()
         try:

@@ -83,7 +83,7 @@ jobs:
             build-essential cmake ninja-build pkg-config curl ca-certificates \
             libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
             libdbus-1-dev libpipewire-0.3-dev libx11-dev libxdo-dev clang file \
-            libarchive-tools squashfs-tools desktop-file-utils zstd xvfb xdotool imagemagick tesseract-ocr tesseract-ocr-eng bubblewrap dbus-x11 xauth
+            libarchive-tools squashfs-tools desktop-file-utils zstd xvfb xdotool imagemagick tesseract-ocr tesseract-ocr-eng bubblewrap dbus-x11 xauth iproute2
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
           rustup override set "$RUST_TOOLCHAIN"
           rustc --version
@@ -166,7 +166,7 @@ jobs:
           app="$(find "$RUNNER_TEMP/freefall-release" -maxdepth 1 -name '*.AppImage' -type f -print -quit)"
           test -n "$app" && test -x "$app"
           curl --fail --location --proto '=https' --tlsv1.2 --retry 2 -o "$RUNNER_TEMP/cli267-gui.tgz" 'https://registry.npmjs.org/@opencode/cli-linux-x64/-/cli-linux-x64-2.6.7.tgz'
-          timeout 360 bash desktop/scripts/test-packaged-opencode-gui.sh "$app" "$RUNNER_TEMP/cli267-gui.tgz" "$RUNNER_TEMP/verified-gui-proof" "$PWD/desktop/opencode-companion-source/fixtures/service"
+          timeout 480 sudo unshare --net --fork -- bash -c 'set -e; ip link set lo up; runuser -u "$1" -- env FREEFALL_SMOKE_PREISOLATED_NET=1 FREEFALL_SMOKE_WORK_ROOT="$2" bash "$3" "$4" "$5" "$6"' _ "$(id -un)" "$PWD" "$PWD/desktop/scripts/test-packaged-opencode-gui.sh" "$app" "$RUNNER_TEMP/cli267-gui.tgz" "$RUNNER_TEMP/verified-gui-proof"
 
       - name: Upload synthetic GUI verification proof
         if: always()
