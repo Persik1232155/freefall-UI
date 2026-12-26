@@ -18,6 +18,8 @@ public static class GhostFixture {
  public delegate bool EnumProc(IntPtr h,IntPtr data);
  [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
  [DllImport("user32.dll")] public static extern IntPtr GetThreadDpiAwarenessContext();
+ [StructLayout(LayoutKind.Sequential)] public struct GuiInfo {public uint cbSize,flags;public IntPtr active,focus,capture,menuOwner,moveSize,caret;public Rect caretRect;}
+ [DllImport("user32.dll")] public static extern bool GetGUIThreadInfo(uint threadId,ref GuiInfo info);
  [DllImport("user32.dll")] public static extern IntPtr GetDC(IntPtr h);
  [DllImport("user32.dll")] public static extern int ReleaseDC(IntPtr h,IntPtr dc);
  [DllImport("gdi32.dll",SetLastError=true)] public static extern bool BitBlt(IntPtr dst,int x,int y,int w,int h,IntPtr src,int sx,int sy,uint rop);
@@ -48,6 +50,11 @@ public static class GhostFixture {
  public static bool OldRejected(Rect r) {
   using(var b=new Bitmap(r.R-r.L,r.B-r.T))using(var g=Graphics.FromImage(b)){try{g.CopyFromScreen(r.L,r.T,0,0,b.Size,CopyPixelOperation.SourceCopy|CopyPixelOperation.CaptureBlt);return false;}catch(System.ComponentModel.InvalidEnumArgumentException){return true;}}
  }
+ public static IntPtr FocusBaseline=IntPtr.Zero;
+ public static bool FocusKnown=false;
+ public static GuiInfo Gui(){var g=new GuiInfo{cbSize=(uint)Marshal.SizeOf(typeof(GuiInfo))};if(!GetGUIThreadInfo(0,ref g))throw new System.ComponentModel.Win32Exception();return g;}
+ public static void SetFocusBaseline(IntPtr surface){var g=Gui();if(GetAncestor(GetForegroundWindow(),2)!=surface||GetAncestor(g.active,2)!=surface)throw new InvalidOperationException("Native foreground baseline not exact");if(g.focus!=IntPtr.Zero&&GetAncestor(g.focus,2)!=surface)throw new InvalidOperationException("Native focused control outside synthetic surface");FocusBaseline=g.focus;FocusKnown=true;}
+ public static string FocusKind(IntPtr ghost,IntPtr surface){var g=Gui();var foreground=GetAncestor(GetForegroundWindow(),2);if(foreground==ghost||GetAncestor(g.active,2)==ghost||(g.focus!=IntPtr.Zero&&GetAncestor(g.focus,2)==ghost))return "ghost";if(foreground==surface&&GetAncestor(g.active,2)==surface&&FocusKnown&&g.focus==FocusBaseline)return "stable";return "other";}
  public static int ExactBand=0,TransparentCorners=0,AfterEqual=0,HiddenBaseline=0,OpaqueSamples=0;
  public static string BaselineReason="capture-failed";
  static Rect Recorded;static int[] Corners=null;
@@ -106,11 +113,11 @@ $probePoint=New-Object GhostFixture+Point;$probePoint.X=$rect.L+12;$probePoint.Y
 Stage 'hidden-surface'
 if(![GhostFixture]::OwnedSurface($probePoint,$TargetPid)){Stage ('hidden-surface-'+[GhostFixture]::SurfaceKind($probePoint,$TargetPid));throw 'Hidden cursor not over owned synthetic background'}
 Stage 'hidden-pixel-baseline'
-try{[GhostFixture]::Baseline($rect)}catch{Stage ('hidden-baseline-'+[GhostFixture]::BaselineReason);throw}
+try{[GhostFixture]::Baseline($rect);[GhostFixture]::SetFocusBaseline($surface[0])}catch{Stage ('hidden-baseline-'+[GhostFixture]::BaselineReason);throw}
 Stage 'hidden-baseline-attested'
 [IO.File]::WriteAllText($ready,'ready')
 Stage 'ready'
-$visible=0;$painted=0;$paintErrors=0;$oldRejected=0;$clickThrough=0;$pointerStable=$true;$notFocused=$true;$multiple=$false;$preConsent=$false
+$visible=0;$foregroundGhost=0;$foregroundStable=0;$foregroundOther=0;$noActivate=0;$painted=0;$paintErrors=0;$oldRejected=0;$clickThrough=0;$pointerStable=$true;$notFocused=$true;$multiple=$false;$preConsent=$false
 $arm=Join-Path $Root 'ghost-armed';$deadline=[DateTime]::UtcNow.AddSeconds(150)
 while (![IO.File]::Exists($stop) -and [DateTime]::UtcNow -lt $deadline) {
  $windows=@([GhostFixture]::Find($TargetPid))
@@ -122,7 +129,9 @@ while (![IO.File]::Exists($stop) -and [DateTime]::UtcNow -lt $deadline) {
    $visible++
    if(![GhostFixture]::OwnedSurface($probePoint,$TargetPid)){throw 'Visible cursor not over owned synthetic background'}
    if ($p.X -ne $baseline.X -or $p.Y -ne $baseline.Y) {$pointerStable=$false}
-   if ([GhostFixture]::GetForegroundWindow() -eq $h) {$notFocused=$false}
+   $f=[GhostFixture]::FocusKind($h,$surface[0])
+   if($f -eq 'ghost'){$foregroundGhost++;$notFocused=$false}elseif($f -eq 'stable'){$foregroundStable++}else{$foregroundOther++;$notFocused=$false}
+   if(([GhostFixture]::GetWindowLong($h,-20) -band 0x08000000) -ne 0){$noActivate++}
    try {if ([GhostFixture]::OldRejected($r)){$oldRejected++};if ([GhostFixture]::Paint($r) -ge 20) {$painted++}} catch {$paintErrors++}
    $point=New-Object GhostFixture+Point;$point.X=$r.L+12;$point.Y=$r.T+12
    $under=[GhostFixture]::GetAncestor([GhostFixture]::WindowFromPoint($point),2)
@@ -135,5 +144,6 @@ if(@([GhostFixture]::Find($TargetPid)).Count -ne 0){throw 'Cursor remains visibl
 $after=New-Object GhostFixture+Rect
 if(![GhostFixture]::GetWindowRect($hidden[0],[ref]$after)){throw 'After-hide cursor geometry unavailable'}
 [GhostFixture]::After($after)
+$afterFocus=[GhostFixture]::FocusKind($hidden[0],$surface[0])
 Stage 'finished'
-[IO.File]::WriteAllText($out,([pscustomobject]@{visible=$visible;painted=$painted;paintErrors=$paintErrors;oldRejected=$oldRejected;exactBand=[GhostFixture]::ExactBand;transparentCorners=[GhostFixture]::TransparentCorners;opaqueSamples=[GhostFixture]::OpaqueSamples;geometryBefore=$geometryBefore;geometryAfter=$geometryAfter;hiddenBaseline=[GhostFixture]::HiddenBaseline;afterEqual=[GhostFixture]::AfterEqual;clickThrough=$clickThrough;pointerStable=$pointerStable;notFocused=$notFocused;multiple=$multiple;preConsent=$preConsent} | ConvertTo-Json -Compress))
+[IO.File]::WriteAllText($out,([pscustomobject]@{visible=$visible;foregroundGhost=$foregroundGhost;foregroundStable=$foregroundStable;foregroundOther=$foregroundOther;noActivate=$noActivate;afterFocus=$afterFocus;painted=$painted;paintErrors=$paintErrors;oldRejected=$oldRejected;exactBand=[GhostFixture]::ExactBand;transparentCorners=[GhostFixture]::TransparentCorners;opaqueSamples=[GhostFixture]::OpaqueSamples;geometryBefore=$geometryBefore;geometryAfter=$geometryAfter;hiddenBaseline=[GhostFixture]::HiddenBaseline;afterEqual=[GhostFixture]::AfterEqual;clickThrough=$clickThrough;pointerStable=$pointerStable;notFocused=$notFocused;multiple=$multiple;preConsent=$preConsent} | ConvertTo-Json -Compress))

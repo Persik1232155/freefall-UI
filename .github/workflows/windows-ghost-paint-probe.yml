@@ -34,32 +34,44 @@ jobs:
         run: |
           $ErrorActionPreference='Stop'
           $env:FREEFALL_CI_LOOPBACK_GUARD='1'
-          $root=Join-Path $env:RUNNER_TEMP 'native-ghost-paint-proof'
-          New-Item -ItemType Directory -Force $root|Out-Null
           $probe=(Resolve-Path "$env:RUNNER_TEMP/ghost-paint-target/debug/ghost-paint-probe.exe").Path
           $script=(Resolve-Path 'desktop/windows-service-probe/ghost-proof.ps1').Path
           $ps=(Get-Command powershell.exe).Source
-          $p=Start-Process $probe -ArgumentList ('"'+$root+'"') -PassThru
-          function Await([string]$path,[int]$seconds,$child=$null){$end=[DateTime]::UtcNow.AddSeconds($seconds);while(!(Test-Path -LiteralPath $path)){if(($child -and $child.HasExited) -or [DateTime]::UtcNow -gt $end){$stageFile=Join-Path $root 'ghost-stage';$stage=if(Test-Path $stageFile){Get-Content $stageFile -Raw}else{'none'};if($stage -notmatch '^[a-z-]{1,60}$'){$stage='unknown'};Write-Host ('Safe native stage='+$stage+' exited='+[bool]($child -and $child.HasExited));throw 'Native stage timeout or exit'};Start-Sleep -Milliseconds 100}}
-          try{
-            Await (Join-Path $root 'probe-ready') 30
-            $o=Start-Process $ps -WindowStyle Hidden -ArgumentList @('-NoProfile','-NonInteractive','-File',('"'+$script+'"'),'-TargetPid',$p.Id,'-Root',('"'+$root+'"')) -PassThru
-            Await (Join-Path $root 'ghost-ready') 15 $o
-            Start-Sleep -Milliseconds 500
-            [IO.File]::WriteAllText((Join-Path $root 'ghost-armed'),'armed')
-            [IO.File]::WriteAllText((Join-Path $root 'paint-show'),'show')
-            Start-Sleep -Seconds 3
-            $decoy=Join-Path $root 'decoy'
-            New-Item -ItemType Directory -Force $decoy|Out-Null
-            $d=Start-Process $ps -WindowStyle Hidden -ArgumentList @('-NoProfile','-NonInteractive','-File',('"'+$script+'"'),'-TargetPid',$p.Id,'-Root',('"'+$decoy+'"')) -PassThru
-            if(!$d.WaitForExit(15000)){Stop-Process -Id $d.Id -Force;throw 'Decoy observer did not reject'}
-            if($d.ExitCode -eq 0 -or (Get-Content (Join-Path $decoy 'ghost-stage') -Raw) -ne 'pre-consent-visible'){throw 'Visible decoy oracle accepted'}
-            Remove-Item -LiteralPath (Join-Path $root 'paint-show')
-            Start-Sleep -Seconds 1
-            [IO.File]::WriteAllText((Join-Path $root 'ghost-stop'),'stop')
-            if(!$o.WaitForExit(15000)){Stop-Process -Id $o.Id -Force;throw 'Observer did not finish'}
-            if($o.ExitCode){throw 'Native observer failed'}
-            $r=Get-Content (Join-Path $root 'ghost-result.json') -Raw|ConvertFrom-Json
-            Write-Host ('Native cursor paint A/B '+($r|ConvertTo-Json -Compress))
-            if($r.visible -lt 3 -or $r.painted -lt 3 -or $r.clickThrough -lt 3 -or !$r.pointerStable -or !$r.notFocused -or $r.multiple -or $r.preConsent -or $r.paintErrors -or $r.oldRejected -lt 3 -or $r.exactBand -lt 200 -or $r.transparentCorners -lt 3 -or $r.hiddenBaseline -ne 1 -or $r.afterEqual -ne 1 -or $r.opaqueSamples -gt 3){throw 'Actual native independent desktop paint incomplete'}
-          }finally{[IO.File]::WriteAllText((Join-Path $root 'probe-stop'),'stop');if(!$p.WaitForExit(5000)){Stop-Process -Id $p.Id -Force}}
+          function Await([string]$path,[int]$seconds,$child=$null){$end=[DateTime]::UtcNow.AddSeconds($seconds);while(!(Test-Path -LiteralPath $path)){if(($child -and $child.HasExited) -or [DateTime]::UtcNow -gt $end){$stageFile=Join-Path (Split-Path $path) 'ghost-stage';$stage=if(Test-Path $stageFile){Get-Content $stageFile -Raw}else{'none'};if($stage -notmatch '^[a-z-]{1,60}$'){$stage='unknown'};Write-Host ('Safe native stage='+$stage+' exited='+[bool]($child -and $child.HasExited));throw 'Native stage timeout or exit'};Start-Sleep -Milliseconds 100}}
+          $tauriSteal=$false
+          foreach($mode in @('tauri','native')){
+            $root=Join-Path $env:RUNNER_TEMP ('native-ghost-paint-'+$mode)
+            New-Item -ItemType Directory -Force $root|Out-Null
+            $p=Start-Process $probe -ArgumentList @(('"'+$root+'"'),$mode) -PassThru
+            try{
+              Await (Join-Path $root 'probe-ready') 30 $p
+              $o=Start-Process $ps -WindowStyle Hidden -ArgumentList @('-NoProfile','-NonInteractive','-File',('"'+$script+'"'),'-TargetPid',$p.Id,'-Root',('"'+$root+'"')) -PassThru
+              Await (Join-Path $root 'ghost-ready') 15 $o
+              Start-Sleep -Milliseconds 500
+              [IO.File]::WriteAllText((Join-Path $root 'ghost-armed'),'armed')
+              [IO.File]::WriteAllText((Join-Path $root 'paint-show'),'show')
+              Start-Sleep -Seconds 2
+              $decoy=Join-Path $root 'decoy'
+              New-Item -ItemType Directory -Force $decoy|Out-Null
+              $d=Start-Process $ps -WindowStyle Hidden -ArgumentList @('-NoProfile','-NonInteractive','-File',('"'+$script+'"'),'-TargetPid',$p.Id,'-Root',('"'+$decoy+'"')) -PassThru
+              if(!$d.WaitForExit(15000)){Stop-Process -Id $d.Id -Force;throw 'Decoy observer did not reject'}
+              if($d.ExitCode -eq 0 -or (Get-Content (Join-Path $decoy 'ghost-stage') -Raw) -ne 'pre-consent-visible'){throw 'Visible decoy oracle accepted'}
+              Remove-Item -LiteralPath (Join-Path $root 'paint-show')
+              Start-Sleep -Seconds 1
+              if($mode -eq 'native'){
+                [IO.File]::WriteAllText((Join-Path $root 'paint-show'),'show')
+                Start-Sleep -Seconds 2
+                Remove-Item -LiteralPath (Join-Path $root 'paint-show')
+                Start-Sleep -Seconds 1
+              }
+              [IO.File]::WriteAllText((Join-Path $root 'ghost-stop'),'stop')
+              if(!$o.WaitForExit(15000)){Stop-Process -Id $o.Id -Force;throw 'Observer did not finish'}
+              if($o.ExitCode){$st=Get-Content (Join-Path $root 'ghost-stage') -Raw;if($st -match '^[a-z-]{1,60}$'){Write-Host ('Observer stage '+$st)};throw 'Native observer failed'}
+              $r=Get-Content (Join-Path $root 'ghost-result.json') -Raw|ConvertFrom-Json
+              Write-Host ('Native cursor paint focus '+$mode+' '+($r|ConvertTo-Json -Compress))
+              if($r.visible -lt 3 -or $r.painted -lt 3 -or $r.clickThrough -lt 3 -or !$r.pointerStable -or $r.multiple -or $r.preConsent -or $r.paintErrors -or $r.oldRejected -lt 3 -or $r.exactBand -lt 200 -or $r.transparentCorners -lt 3 -or $r.hiddenBaseline -ne 1 -or $r.afterEqual -ne 1 -or $r.opaqueSamples -gt 3){throw 'Actual native independent desktop paint incomplete'}
+              if($mode -eq 'tauri'){$tauriSteal=$r.foregroundGhost -gt 0}
+              if($mode -eq 'native' -and (!$r.notFocused -or $r.foregroundGhost -ne 0 -or $r.foregroundOther -ne 0 -or $r.foregroundStable -ne $r.visible -or $r.afterFocus -ne 'stable' -or $r.noActivate -ne $r.visible)){throw 'Native no-activation did not preserve actual foreground and focus'}
+            }finally{[IO.File]::WriteAllText((Join-Path $root 'probe-stop'),'stop');if(!$p.WaitForExit(5000)){Stop-Process -Id $p.Id -Force}}
+          }
+          if(!$tauriSteal){throw 'Original Tauri focus steal not reproduced'}

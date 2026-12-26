@@ -1,8 +1,11 @@
 use std::{path::PathBuf,thread,time::Duration};
-use tauri::{Emitter,Manager,PhysicalPosition,PhysicalSize,Position,Size,WebviewUrl,WebviewWindowBuilder};
+use tauri::{Emitter,Manager,PhysicalPosition,PhysicalSize,Position,Size,WebviewUrl,WebviewWindowBuilder,WebviewWindow};
+use windows_sys::Win32::UI::WindowsAndMessaging::{SetWindowPos,HWND_TOPMOST,SWP_NOACTIVATE,SWP_NOMOVE,SWP_NOSIZE,SWP_NOZORDER,SWP_SHOWWINDOW,SWP_HIDEWINDOW};
+fn native_visibility(w:&WebviewWindow,show:bool){let hwnd=w.hwnd().unwrap().0 as _;let flags=SWP_NOACTIVATE|SWP_NOMOVE|SWP_NOSIZE|if show{SWP_SHOWWINDOW}else{SWP_HIDEWINDOW|SWP_NOZORDER};assert_ne!(unsafe{SetWindowPos(hwnd,HWND_TOPMOST,0,0,0,0,flags)},0);}
 fn main(){
  if std::env::var("GITHUB_ACTIONS").as_deref()!=Ok("true")||std::env::var("FREEFALL_CI_LOOPBACK_GUARD").as_deref()!=Ok("1"){return;}
  let root=PathBuf::from(std::env::args_os().nth(1).unwrap());
+ let mode=std::env::args().nth(2).unwrap();assert!(matches!(mode.as_str(),"tauri"|"native"));let direct=mode=="native";
  tauri::Builder::default().setup(move|app|{
  let background=WebviewWindowBuilder::new(app,"main",WebviewUrl::App("ghost-paint-probe.html".into())).title("Freefall synthetic paint surface").inner_size(640.0,480.0).decorations(false).center().always_on_top(true).build()?;
  let ghost=WebviewWindowBuilder::new(app,"ghost-cursor",WebviewUrl::App("ghost-cursor.html".into())).title("Freefall virtual cursor").inner_size(48.0,48.0).visible(false).decorations(false).transparent(true).shadow(false).resizable(false).always_on_top(true).skip_taskbar(true).focused(false).focusable(false).build()?;
@@ -28,8 +31,8 @@ fn main(){
  let show=root.join("paint-show").exists();
  let h=a.clone();let _=a.run_on_main_thread(move||{
  let w=h.get_webview_window("ghost-cursor").unwrap();
- if show{w.emit("freefall:ghost-phase","applied").unwrap();if !w.is_visible().unwrap(){w.show().unwrap();}}
- else{w.emit("freefall:ghost-phase","hidden").unwrap();if w.is_visible().unwrap(){w.hide().unwrap();}}
+ if show{w.emit("freefall:ghost-phase","applied").unwrap();if !w.is_visible().unwrap(){if direct{native_visibility(&w,true)}else{w.show().unwrap();}}}
+ else{w.emit("freefall:ghost-phase","hidden").unwrap();if w.is_visible().unwrap(){if direct{native_visibility(&w,false)}else{w.hide().unwrap();}}}
  });
  thread::sleep(Duration::from_millis(100));
  }
