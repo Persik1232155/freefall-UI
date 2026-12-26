@@ -1,0 +1,13 @@
+[package]
+name = "freefall-focus-preflight"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+tao = { version = "=0.38.0", default-features = false, features = ["rwh_06", "x11", "dbus"] }
+gtk = "=0.19.0"
+global-hotkey = { version = "=0.8.0", features = ["serde"] }
+
+[profile.dev]
+debug = 0
