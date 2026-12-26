@@ -9,7 +9,7 @@ UPSTREAM = "88520b21c6afdb85ad616d3486ca6cf988a40eeb"
 PATCH_SHA = "78e954c5a5ab084f900990597c459eeaf43274da5607acd8d3d4ad1dabe197d6"
 OBSERVER_SHA = "2603c509aa9976cc85dbe51ad4b0a7d631ebd11d6ac6a43132012ba0bb05f597"
 FRESH_CONSENT_SHA = "b7e869a41530ac922804fed31ccd2cc0cdeedf76fac2e88301fe204f8ec5c1c8"
-DESKTOP_SERVER_SHA = "3cb5df841f7bc66005c476fa25b4328599d98a30893c0cf07e2f386bf355c125"
+DESKTOP_SERVER_SHA = "8d4b00c810cff7f7771f58a5531f6ecd690dc393448143b09c824d57174bbc36"
 PATHS = ("config.py", "server/session.py", "brain/loop.py", "cli.py")
 DESKTOP_SERVER_PATHS = ("elements.py", "brain/prompt.py", "server/dispatch.py")
 

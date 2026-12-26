@@ -19,7 +19,7 @@ assert fields['Timer patch SHA-256'] == '78e954c5a5ab084f900990597c459eeaf43274d
 assert fields['Observer patch SHA-256'] == '2603c509aa9976cc85dbe51ad4b0a7d631ebd11d6ac6a43132012ba0bb05f597'
 assert fields['Fresh consent patch SHA-256'] == 'b7e869a41530ac922804fed31ccd2cc0cdeedf76fac2e88301fe204f8ec5c1c8'
 assert fields['Original MSI SHA-256'] == prepare.MSI_SHA
-assert fields['Desktop-background server patch SHA-256'] == '3cb5df841f7bc66005c476fa25b4328599d98a30893c0cf07e2f386bf355c125'
+assert fields['Desktop-background server patch SHA-256'] == '8d4b00c810cff7f7771f58a5531f6ecd690dc393448143b09c824d57174bbc36'
 assert fields['Desktop-background candidate overlay SHA-256'] == hashlib.sha256((script.parent/'desktop-background-candidate-upstream/manifest.json').read_bytes()).hexdigest()
 for line in (candidate/'SHA256SUMS-windows-0.5.8.txt').read_text().splitlines():
     digest, filename = line.split('  ',1)

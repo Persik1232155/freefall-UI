@@ -104,7 +104,7 @@
              "session.created",
              session=self.id,
 @@ -543,9 +587,10 @@
-             screen_local=egress.screen_stays_local(self.cfg),
+             voice_local=voice_stays_local(self.cfg),
              **({"routines": True} if "routines" in self.capabilities else {}),
              **({"owner_proof": self.owner_proof} if self.owner_proof else {}),
 +            **({"desktop_scope": DESKTOP_SCOPE} if self.desktop_scope else {}),

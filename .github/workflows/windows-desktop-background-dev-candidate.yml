@@ -94,7 +94,7 @@ jobs:
           git -C "$source" apply "$fresh"
           if ($LASTEXITCODE -ne 0) { throw 'Fresh consent patch failed' }
           $server = Join-Path $env:RUNNER_TEMP 'upstream-desktop-background-server.patch'
-          python -c "import hashlib,pathlib,subprocess,sys; b=subprocess.check_output(['git','show','HEAD:desktop/core-patches/upstream-desktop-background-server.patch']); assert hashlib.sha256(b).hexdigest()=='3cb5df841f7bc66005c476fa25b4328599d98a30893c0cf07e2f386bf355c125'; pathlib.Path(sys.argv[1]).write_bytes(b)" "$server"
+          python -c "import hashlib,pathlib,subprocess,sys; b=subprocess.check_output(['git','show','HEAD:desktop/core-patches/upstream-desktop-background-server.patch']); assert hashlib.sha256(b).hexdigest()=='8d4b00c810cff7f7771f58a5531f6ecd690dc393448143b09c824d57174bbc36'; pathlib.Path(sys.argv[1]).write_bytes(b)" "$server"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           git -C "$source" apply --check "$server"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
