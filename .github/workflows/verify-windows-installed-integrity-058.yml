@@ -1,0 +1,48 @@
+name: Reproduce actual Windows installed runtime integrity (no release, no inference)
+
+on:
+  push:
+    branches:
+      - verify-windows-installed-integrity-058
+
+permissions:
+  contents: read
+
+jobs:
+  installed:
+    if: github.repository == 'Persik1232155/freefall-UI' && github.ref == 'refs/heads/verify-windows-installed-integrity-058'
+    runs-on: windows-2025
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Download exact publicly released previous and corrected Windows bytes
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $root=Join-Path $env:RUNNER_TEMP ('freefall-installed-integrity-'+[guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $root | Out-Null
+          $assets=@(
+            @{name='old';url='https://github.com/Persik1232155/freefall-UI/releases/download/desktop-v0.5.8-windows-desktop-background-dev-51921636013/Freefall-Desktop-0.5.8-desktop-background-DEV-windows-x86_64-setup.exe';sha='bd68991ede9aeebb902757a4156906087231166757f274067ffa59aa0b974e86';size=168257824},
+            @{name='new';url='https://github.com/Persik1232155/freefall-UI/releases/download/desktop-v0.5.8-windows-desktop-background-dev-51925579237/Freefall-Desktop-0.5.8-desktop-background-DEV-windows-x86_64-setup.exe';sha='a1a6bb796ac5ab66252e161c7b8562753b975b0d90f6a22bb31a551f97b12e02';size=168270966}
+          )
+          $seven=(Get-Command 7z.exe -ErrorAction SilentlyContinue).Source
+          if(!$seven){$seven=Join-Path $env:ProgramFiles '7-Zip/7z.exe'}
+          foreach($a in $assets){
+            $file=Join-Path $root ($a.name+'.exe')
+            curl.exe --fail --location --proto '=https' --tlsv1.2 --retry 2 -o $file $a.url
+            if($LASTEXITCODE -ne 0){throw 'Public asset download failed'}
+            if((Get-Item -LiteralPath $file).Length -ne $a.size -or (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -cne $a.sha){throw 'Exact public installer identity mismatch'}
+            $dest=Join-Path $root ($a.name+'-extract')
+            New-Item -ItemType Directory -Path $dest|Out-Null
+            & $seven x -y "-o$dest" $file | Out-Null
+            if($LASTEXITCODE -ne 0){throw 'Exact public installer extraction failed'}
+            Write-Host ('Public exact verified installer '+$a.name+' '+$a.sha)
+          }
+          "FREEFALL_INTEGRITY_PROOF_ROOT=$root" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Actual clean install and prior-to-corrected NSIS upgrade, native shell startup and owned layout audit
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          & desktop/scripts/verify-installed-integrity-gui.ps1 -Root $env:FREEFALL_INTEGRITY_PROOF_ROOT
