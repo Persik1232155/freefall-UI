@@ -42,6 +42,7 @@ jobs:
               content=p.read_text()
               assert line not in content
               p.write_text(content+"\n"+line+"\n")
+          shutil.copyfile(Path("clients/windows/src/frame.rs"),dst/"windows/src/frame.rs")
           p=dst/"windows/Cargo.toml"
           content=p.read_text()
           for f in ["Win32_Security","Win32_System_StationsAndDesktops"]:
