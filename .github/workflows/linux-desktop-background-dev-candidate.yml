@@ -1,0 +1,122 @@
+name: Linux DesktopBackground DEV candidate - package and private transfer
+on:
+  push:
+    branches:
+      - linux-desktop-background-dev-candidate
+permissions:
+  contents: read
+concurrency:
+  group: linux-desktop-background-dev-${{ github.sha }}
+  cancel-in-progress: false
+jobs:
+  build:
+    if: github.repository == 'Persik1232155/freefall-UI' && github.ref == 'refs/heads/linux-desktop-background-dev-candidate'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Verify source and install signed runner prerequisites
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          printf '%s  %s\n' 36ea3bf350340808a30a4aace2ab523b000ce00f8a7896dd5ef09cf15b57536f desktop/desktop-background-linux-candidate-upstream/manifest.json | sha256sum --strict -c -
+          node desktop/build-locales.cjs
+          git diff --exit-code -- desktop/ui/locales
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential cmake ninja-build pkg-config curl ca-certificates unzip \
+            libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libdbus-1-dev libpipewire-0.3-dev libx11-dev libxdo-dev clang file \
+            libarchive-tools squashfs-tools desktop-file-utils zstd xvfb xdotool imagemagick dbus-x11 xauth python3-gi gir1.2-gtk-3.0 at-spi2-core x11-utils
+          rustup toolchain install 1.101.0 --profile minimal
+          rustup override set 1.101.0
+      - name: Compile exact Linux X11 development candidate and package AppImage plus Arch
+        id: package
+        env:
+          FREEFALL_DESKTOP_PACKAGE_REVISION: '2'
+          FREEFALL_NATIVE_X11_FIXTURE: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash desktop/scripts/package-linux.sh "$RUNNER_TEMP/freefall-linux-dev"
+          cp desktop/src-tauri/resources/core/CORE-BUILD.txt "$RUNNER_TEMP/freefall-linux-dev/CORE-BUILD-linux.txt"
+          cd "$RUNNER_TEMP/freefall-linux-dev"
+          sha256sum --strict -c SHA256SUMS-desktop-0.5.8-r2.txt
+          test -x Freefall-Desktop-0.5.8-linux-x86_64-r2.AppImage
+          test -f freefall-desktop-bin-0.5.8-2-x86_64.pkg.tar.zst
+      - name: Verify packaged core denies unsupported Wayland and record actual native fixture status
+        shell: bash
+        run: |
+          set -euo pipefail
+          core="$PWD/desktop/src-tauri/resources/core/Freefall-linux-x86_64.AppImage"
+          temp="$(mktemp -d)"
+          set +e
+          result="$(timeout 30 env -i HOME="$temp" PATH=/usr/bin:/bin APPIMAGE_EXTRACT_AND_RUN=1 XDG_SESSION_TYPE=wayland WAYLAND_DISPLAY=freefall-test-unsupported "$core" client --desktop-status 2>/dev/null)"
+          rc=$?
+          set -e
+          rm -rf "$temp"
+          test "$rc" = 2 && test "$result" = 'desktop-background-v1 unavailable'
+          python3 - "$RUNNER_TEMP/freefall-linux-dev" "$RUNNER_TEMP/freefall-x11-fixture-result" "$GITHUB_SHA" "$GITHUB_RUN_ID" <<'PY'
+          import hashlib,json,pathlib,sys
+          p,receipt,commit,run=sys.argv[1:];p=pathlib.Path(p);r=pathlib.Path(receipt)
+          assert r.is_file();rc=int(r.read_text().strip());assert 0<=rc<=255
+          files=['Freefall-Desktop-0.5.8-linux-x86_64-r2.AppImage','freefall-desktop-bin-0.5.8-2-x86_64.pkg.tar.zst','SHA256SUMS-desktop-0.5.8-r2.txt','CORE-BUILD-linux.txt']
+          assets={n:{'size':(p/n).stat().st_size,'sha256':hashlib.file_digest((p/n).open('rb'),'sha256').hexdigest()} for n in files}
+          proof={'schema':1,'development':True,'source':commit,'run':int(run),'packageIntegrity':True,'waylandUnavailable':True,'nativeX11FixtureExit':rc,'nativeX11FixturePassed':rc==0,'realModelCertification':False,'scope':'Local single-display X11, compatible direct-root opaque 24-bit native AT-SPI application windows only. No Wayland or Hyprland; reparented, undecidable and protected surfaces refused. No physical pointer takeover.' ,'assets':assets}
+          (p/'FREEFALL-LINUX-DEVELOPMENT.json').write_text(json.dumps(proof,indent=2,sort_keys=True)+'\n');print('LINUX_DEV_PROOF '+json.dumps(proof,separators=(',',':')))
+          PY
+      - name: Stage exact compiled Linux development assets in a private draft (do not publish)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo=Persik1232155/freefall-UI
+          tag="desktop-v0.5.8-linux-desktop-background-dev-$GITHUB_RUN_ID"
+          cd "$RUNNER_TEMP/freefall-linux-dev"
+          files=(Freefall-Desktop-0.5.8-linux-x86_64-r2.AppImage freefall-desktop-bin-0.5.8-2-x86_64.pkg.tar.zst SHA256SUMS-desktop-0.5.8-r2.txt CORE-BUILD-linux.txt FREEFALL-LINUX-DEVELOPMENT.json)
+          sha256sum --strict -c "${files[2]}"
+          existing="$(gh api --paginate "repos/$repo/releases?per_page=100" --jq ".[] | select(.tag_name==\"$tag\" or ((.body // \"\") | contains(\"$tag\"))) | .id")"
+          test -z "$existing"
+          test -z "$(git -c credential.helper= ls-remote --tags "https://github.com/$repo.git" "refs/tags/$tag")"
+          python3 - "$RUNNER_TEMP/linux-dev-draft-request.json" "$tag" "$GITHUB_SHA" <<'PY'
+          import json,pathlib,sys
+          p,tag,target=sys.argv[1:];body='PRIVATE DEVELOPMENT CANDIDATE. DO NOT PUBLISH FROM THIS WORKFLOW. Compiled Linux x86_64 AppImage and Arch package; no universal native or real-model certification. See exact development verification JSON. Wayland/Hyprland unsupported. Intended tag: '+tag+'\nSource: '+target
+          pathlib.Path(p).write_text(json.dumps({'tag_name':tag,'target_commitish':target,'name':'Freefall Desktop 0.5.8 Linux development candidate (private)','body':body,'draft':True,'prerelease':True})+'\n')
+          PY
+          gh api --method POST "repos/$repo/releases" --input "$RUNNER_TEMP/linux-dev-draft-request.json" > "$RUNNER_TEMP/linux-dev-draft-created.json"
+          release="$(python3 - "$RUNNER_TEMP/linux-dev-draft-created.json" "$RUNNER_TEMP/linux-dev-draft-request.json" <<'PY'
+          import json,sys
+          d=json.load(open(sys.argv[1]));r=json.load(open(sys.argv[2]));assert type(d['id']) is int and d['id']>0 and d['draft'] is True and not d.get('published_at') and d['target_commitish']==r['target_commitish'] and d['name']==r['name'] and d['body']==r['body'] and d['assets']==[] and (d['tag_name']==r['tag_name'] or d['tag_name'].startswith('untagged-'))
+          print(d['id'])
+          PY
+          )"
+          gh api "repos/$repo/releases/$release" > "$RUNNER_TEMP/linux-dev-draft-before.json"
+          upload_url="$(python3 - "$RUNNER_TEMP/linux-dev-draft-before.json" "$RUNNER_TEMP/linux-dev-draft-request.json" "$repo" "$release" <<'PY'
+          import json,sys,urllib.parse
+          d=json.load(open(sys.argv[1]));r=json.load(open(sys.argv[2]));repo,rid=sys.argv[3:];assert str(d['id'])==rid and d['draft'] is True and not d.get('published_at') and d['target_commitish']==r['target_commitish'] and d['name']==r['name'] and d['body']==r['body'] and d['assets']==[]
+          url=d['upload_url'];assert url.endswith('{?name,label}');url=url[:-len('{?name,label}')];p=urllib.parse.urlsplit(url);assert p.scheme=='https' and p.netloc=='uploads.github.com' and p.path.casefold()==('/repos/'+repo+'/releases/'+rid+'/assets').casefold() and not p.query and not p.fragment
+          print(url)
+          PY
+          )"
+          for file in "${files[@]}"; do
+            name="$(python3 -c 'import sys,urllib.parse; print(urllib.parse.quote(sys.argv[1],safe=""))' "$file")"
+            gh api --method POST "$upload_url?name=$name" -H 'Content-Type: application/octet-stream' --input "$file" > "$RUNNER_TEMP/linux-dev-draft-asset.json"
+            python3 - "$RUNNER_TEMP/linux-dev-draft-asset.json" "$file" <<'PY'
+          import hashlib,json,pathlib,sys
+          a=json.load(open(sys.argv[1]));p=pathlib.Path(sys.argv[2]);expected='sha256:'+hashlib.file_digest(p.open('rb'),'sha256').hexdigest();assert a['name']==p.name and a['state']=='uploaded' and a['size']==p.stat().st_size and a.get('digest')==expected
+          print('LINUX_PRIVATE_DRAFT_ASSET '+json.dumps({k:a[k] for k in ('id','name','size','digest','state')},separators=(',',':')))
+          PY
+          done
+          gh api "repos/$repo/releases/$release" > "$RUNNER_TEMP/linux-dev-draft-final.json"
+          python3 - "$RUNNER_TEMP/linux-dev-draft-final.json" "$RUNNER_TEMP/linux-dev-draft-request.json" "${files[@]}" <<'PY'
+          import hashlib,json,pathlib,sys
+          d=json.load(open(sys.argv[1]));r=json.load(open(sys.argv[2]));assert d['draft'] is True and not d.get('published_at') and d['name']==r['name'] and d['body']==r['body'] and d['target_commitish']==r['target_commitish'];a={x['name']:x for x in d['assets']};assert set(a)==set(sys.argv[3:]);assert len(d['assets'])==len(a)
+          for name,x in a.items():
+              p=pathlib.Path(name);assert x['state']=='uploaded' and x['size']==p.stat().st_size and x.get('digest')=='sha256:'+hashlib.file_digest(p.open('rb'),'sha256').hexdigest()
+          print('LINUX_PRIVATE_DEV_DRAFT_VERIFIED '+json.dumps({'id':d['id'],'tag':d['tag_name'],'target':d['target_commitish'],'draft':d['draft'],'assets':{n:{'id':x['id'],'size':x['size'],'digest':x['digest']} for n,x in a.items()}},separators=(',',':')))
+          PY

@@ -12,8 +12,8 @@ function cleanModel(raw){
 }
 function cleanConfig(raw){
  if(!raw)return null;const model=cleanModel(raw.model);
- if(!model||!['dry-run','guide','background'].includes(raw.mode)||!['screen','app'].includes(raw.scope)||!([0,30,60,120,300].includes(raw.seconds))||!([960,1280,1920].includes(raw.maxWidth))||typeof raw.target!=='string'||new TextEncoder().encode(raw.target).length>256||raw.mode==='background'&&raw.scope!=='app')return null;
- return {model,mode:raw.mode,scope:raw.scope,target:raw.scope==='app'?raw.target:'',seconds:raw.seconds,maxWidth:raw.maxWidth};
+ if(!model||!['dry-run','guide','background'].includes(raw.mode)||!['screen','app'].includes(raw.scope)||!([0,30,60,120,300].includes(raw.seconds))||!([960,1280,1920].includes(raw.maxWidth))||typeof raw.target!=='string'||new TextEncoder().encode(raw.target).length>256||raw.desktopBackground===true&&(raw.mode!=='background'||raw.scope!=='screen'||raw.target!=='')||raw.mode==='background'&&raw.scope!=='app'&&raw.desktopBackground!==true)return null;
+ return {model,mode:raw.mode,scope:raw.scope,target:raw.scope==='app'?raw.target:'',seconds:raw.seconds,maxWidth:raw.maxWidth,...(raw.desktopBackground===true?{desktopBackground:true}:{})};
 }
 function cleanTask(raw){
  if(!raw||typeof raw.id!=='string'||raw.id.length>120||typeof raw.text!=='string'||!raw.text.trim()||new TextEncoder().encode(raw.text).length>65536)return null;

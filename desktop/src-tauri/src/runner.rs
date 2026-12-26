@@ -17,6 +17,9 @@ use tauri::{AppHandle, Emitter, Manager, State};
 const VERSION: &str = "0.3.1+desktop-timer.1";
 const ENGINE: &str = "resources/core/Freefall-linux-x86_64.AppImage";
 const CORE_SUMS: &str = include_str!("../resources/core/SHA256SUMS");
+const DESKTOP_CHALLENGE: &str = "desktop-background-v1";
+const DESKTOP_PROMPT: &str = "Freefall Desktop: allow background actions across the visible compatible applications on 1 selected display(s) for this task only. The app will not take over your physical pointer or keyboard focus; unknown, protected or stale targets are refused. Screen and recipient sharing still requires separate consent. Stop revokes this permission. Type ALLOW DESKTOP to approve, or n to cancel: ";
+const DESKTOP_READY: &str = "desktop background consent verified: this owned session";
 const CONSENT_START: &str = "Freefall sends your screen, the text you type and the text of the app you use to ";
 const CONSENT_END: &str = "Press Enter to accept, or type n and Enter to stop: ";
 const LINE_LIMIT: usize = 64 * 1024;
@@ -42,6 +45,12 @@ struct Active {
     stop: bool,
     awaiting_consent: bool,
     fresh_core_approved: bool,
+    desktop_requested: bool,
+    desktop_scope_seen: bool,
+    desktop_scope_approved: bool,
+    desktop_scope_approved_at: Option<Instant>,
+    desktop_ack_verified: bool,
+    pending_native: Option<&'static str>,
     remote_challenge: Option<&'static str>,
     remote_consent: RemoteConsent,
     writer: Option<PtyWriter>,
@@ -54,6 +63,8 @@ struct Active {
 pub struct TaskRequest {
     text: String,
     mode: String,
+    #[serde(default)]
+    desktop_background: bool,
     private_target: Option<String>,
     seconds: Option<u64>,
     max_width: Option<u32>,
@@ -68,6 +79,8 @@ pub struct TaskRequest {
 #[serde(rename_all = "camelCase")]
 pub struct EngineStatus {
     available: bool,
+    desktop_background_available: bool,
+    desktop_background_reason: String,
     running: bool,
     awaiting_consent: bool,
     run_id: Option<u64>,
@@ -165,14 +178,33 @@ pub async fn verify_engine_integrity(app: AppHandle) -> IntegrityResult {
     }
 }
 
+fn desktop_background_probe(path:&Path)->bool{
+    use std::os::unix::process::CommandExt;
+    if option_env!("FREEFALL_DESKTOP_BACKGROUND_CANDIDATE")!=Some("1")||display_session().0!="x11"||verify_engine(path).is_err(){return false}
+    let mut command=Command::new(path);command.args(["client","--desktop-status"]).env_clear().stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).process_group(0);
+    for (k,v) in process_env(){command.env(k,v);}
+    let Ok(mut child)=command.spawn()else{return false};let deadline=Instant::now()+Duration::from_secs(12);
+    loop{match child.try_wait(){Ok(Some(status))=>{let mut bytes=Vec::new();let ok=child.stdout.take().is_some_and(|o|o.take(256).read_to_end(&mut bytes).is_ok());return status.success()&&ok&&String::from_utf8_lossy(&bytes).trim()=="desktop-background-v1 available";},Ok(None) if Instant::now()<deadline=>thread::sleep(Duration::from_millis(25)),_=>{signal_owned_group(child.id(),true);let _=child.kill();let _=child.wait();return false;}}}
+}
+fn desktop_background_status(app:&AppHandle,fresh:bool)->bool{
+    if option_env!("FREEFALL_DESKTOP_BACKGROUND_CANDIDATE")!=Some("1"){return false}
+    static CACHE:std::sync::OnceLock<Mutex<Option<(Instant,bool)>>> = std::sync::OnceLock::new();
+    let mut cache=CACHE.get_or_init(||Mutex::new(None)).lock().unwrap_or_else(|e|e.into_inner());
+    if !fresh{if let Some((at,value))=*cache{if at.elapsed()<Duration::from_secs(30){return value}}}
+    let value=engine_path(app).ok().is_some_and(|p|desktop_background_probe(&p));*cache=Some((Instant::now(),value));value
+}
+
 #[tauri::command]
 pub fn engine_status(app: AppHandle, state: State<'_, RunnerState>) -> EngineStatus {
     let available = engine_path(&app).is_ok_and(|p| p.is_file());
+    let desktop_background_available=available&&desktop_background_status(&app,false);
     let guard = state.0.lock().unwrap_or_else(|e| e.into_inner());
     let active = guard.active.as_ref();
     let (display_session, display_available) = display_session();
     EngineStatus {
         available,
+        desktop_background_available,
+        desktop_background_reason:if desktop_background_available{"Desktop Background is available for compatible visible X11 application windows."}else if display_session=="wayland"{"Desktop Background is not supported on Wayland or Hyprland."}else{"Desktop Background requires a local X11 session with compatible application support."}.into(),
         running: active.is_some(),
         awaiting_consent: active.is_some_and(|a| a.awaiting_consent),
         run_id: active.map(|a| a.id),
@@ -316,7 +348,8 @@ fn update_phase(state: &RunnerState, id: u64, phase: &'static str, consent: bool
     let Some(active) = s.active.as_mut().filter(|a| a.id == id && !a.stop) else {
         return false;
     };
-    if phase == "running" && !active.fresh_core_approved { return false; }
+    if phase == "running" && (!active.fresh_core_approved || active.desktop_requested&&(!active.desktop_scope_approved||!active.desktop_ack_verified)) { return false; }
+    if consent { active.pending_native=Some(CORE_CHALLENGE); }
     active.phase = phase;
     active.awaiting_consent = consent;
     true
@@ -360,7 +393,8 @@ fn valid_request(r: &TaskRequest) -> Result<(), String> {
     if target.len() > 256 || target.chars().any(char::is_control) {
         return Err("Choose a valid private app name or pid:N.".into());
     }
-    if r.mode == "background" && target.is_empty() {
+    if r.desktop_background&&(r.mode!="background"||r.private_target.is_some()){return Err("Desktop background cannot be combined with a private target or another mode.".into());}
+    if r.mode == "background" && target.is_empty() && !r.desktop_background {
         return Err("Background mode requires an explicit private app.".into());
     }
     let seconds = r.seconds.unwrap_or(60);
@@ -486,6 +520,7 @@ fn await_remote_consent(app:&AppHandle,state:&RunnerState,id:u64,challenge:&'sta
 pub async fn start_task(app: AppHandle, state: State<'_, RunnerState>, request: TaskRequest) -> Result<StartResult, String> {
     valid_request(&request)?;
     let path = engine_path(&app)?;
+    if request.desktop_background&&!desktop_background_status(&app,true){return Err("Desktop Background requires a supported local X11 session; Wayland and Hyprland are unavailable.".into());}
     let (bridge,provider_env)=if let Some(selection)=request.open_code_service_selection_id.as_deref(){
         if request.use_open_code_key||request.api_key.is_some(){return Err("Choose one credential method for this task.".into());}
         (Some(BackendPlan::Service(crate::providers::opencode_service::plan(&app,selection).await?)),Vec::new())
@@ -504,7 +539,7 @@ pub async fn start_task(app: AppHandle, state: State<'_, RunnerState>, request: 
     let id = guard.next;
     guard.last_diagnostic = None;
     guard.last_terminal = None;
-    guard.active = Some(Active { id, phase: "starting", stop: false, awaiting_consent: false, fresh_core_approved: false, remote_challenge:bridge.as_ref().map(BackendPlan::challenge), remote_consent:RemoteConsent::default(), writer: None, brain_port: None, brain_connection: "starting" });
+    guard.active = Some(Active { id, phase: "starting", stop: false, awaiting_consent: false, fresh_core_approved: false, desktop_requested:request.desktop_background, desktop_scope_seen:false, desktop_scope_approved:false, desktop_scope_approved_at:None, desktop_ack_verified:false, pending_native:None, remote_challenge:bridge.as_ref().map(BackendPlan::challenge), remote_consent:RemoteConsent::default(), writer: None, brain_port: None, brain_connection: "starting" });
     drop(guard);
     let shared = state.inner().clone();
     emit_state(&app, id, "starting", Some(if bridge.is_some(){"Preparing the OpenCode recipient disclosure."}else{"Starting the bundled local engine."}.into()), None);
@@ -529,7 +564,13 @@ pub fn answer_consent(state: State<'_, RunnerState>, run_id: u64, accepted: bool
         if !accepted{active.stop=true;}
         return Ok(());
     }
-    if challenge_id.as_deref()!=Some(CORE_CHALLENGE){return Err("No matching Freefall core disclosure.".into());}
+    if challenge_id.as_deref()==Some(DESKTOP_CHALLENGE){
+        if !active.desktop_requested||!active.desktop_scope_seen||active.desktop_scope_approved||active.pending_native!=Some(DESKTOP_CHALLENGE){return Err("No matching desktop scope disclosure.".into());}
+        let writer=active.writer.as_ref().ok_or("Freefall input is not available.")?.clone();let mut input=writer.lock().unwrap_or_else(|e|e.into_inner());
+        input.write_all(if accepted{b"ALLOW DESKTOP\n"}else{b"n\n"}).and_then(|_|input.flush()).map_err(|_|"Could not send desktop approval.")?;
+        active.desktop_scope_approved=accepted;active.desktop_scope_approved_at=accepted.then(Instant::now);active.pending_native=None;active.awaiting_consent=false;active.phase=if accepted{"starting"}else{"stopping"};if !accepted{active.stop=true;}return Ok(());
+    }
+    if challenge_id.as_deref()!=Some(CORE_CHALLENGE)||active.pending_native!=Some(CORE_CHALLENGE)||active.desktop_requested&&!active.desktop_scope_approved{return Err("No matching Freefall core disclosure.".into());}
     let writer = active.writer.as_ref().ok_or("Freefall input is not available.")?.clone();
     active.awaiting_consent = false;
     active.phase = "starting";
@@ -537,7 +578,7 @@ pub fn answer_consent(state: State<'_, RunnerState>, run_id: u64, accepted: bool
     input.write_all(if accepted { b"y\n" } else { b"n\n" })
         .and_then(|_| input.flush())
         .map_err(|_| "Could not send the consent response.".to_string())?;
-    active.fresh_core_approved = accepted;
+    active.fresh_core_approved = accepted;active.pending_native=None;
     Ok(())
 }
 
@@ -684,12 +725,17 @@ struct Transcript {
     owner_verified: bool,
     gate_complete: bool,
     prompt_seen: bool,
+    desktop_requested: bool,
+    desktop_prompt_seen: bool,
+    desktop_ready_seen: bool,
 }
 
 #[derive(Debug, PartialEq)]
 enum TranscriptEvent {
     Line(String),
     Consent(String),
+    DesktopConsent,
+    DesktopReady,
     GateReady,
     OwnerVerified,
 }
@@ -724,9 +770,10 @@ impl Transcript {
                 }
                 if self.owner_verified && self.prompt_seen && !self.gate_complete && line.starts_with("consent: accepted for ") {
                     self.gate_complete = true;
-                    events.push(TranscriptEvent::GateReady);
+                    if !self.desktop_requested{events.push(TranscriptEvent::GateReady);}
                 }
-                if !line.is_empty() && !(self.prompt_seen && matches!(line.as_str(), "y" | "n")) {
+                if self.desktop_requested&&self.owner_verified&&self.gate_complete&&self.desktop_prompt_seen&&!self.desktop_ready_seen&&line==DESKTOP_READY{self.desktop_ready_seen=true;events.push(TranscriptEvent::DesktopReady);}
+                if !line.is_empty() && !(self.prompt_seen && matches!(line.as_str(), "y" | "n")) && !(self.desktop_prompt_seen&&matches!(line.as_str(),"ALLOW DESKTOP"|"n")) {
                     events.push(TranscriptEvent::Line(line));
                 }
             } else if self.buf.len() == LINE_LIMIT {
@@ -734,7 +781,8 @@ impl Transcript {
                 self.discarding = true;
             } else {
                 self.buf.push(b);
-                if self.owner_verified && !self.gate_complete && !self.prompt_seen
+                if self.desktop_requested&&!self.desktop_prompt_seen&&!self.owner_verified&&self.buf==DESKTOP_PROMPT.as_bytes(){self.desktop_prompt_seen=true;events.push(TranscriptEvent::DesktopConsent);self.buf.clear();}
+                else if self.owner_verified && !self.gate_complete && !self.prompt_seen
                     && self.buf.starts_with(CONSENT_START.as_bytes())
                     && self.buf.ends_with(CONSENT_END.as_bytes())
                 {
@@ -757,7 +805,8 @@ fn read_client(
     app: AppHandle, state: RunnerState, id: u64,
     mut reader: Box<dyn Read + Send>, key: Option<String>,
 ) {
-    let mut parser = Transcript::default();
+    let desktop_requested=state.0.lock().unwrap_or_else(|e|e.into_inner()).active.as_ref().is_some_and(|a|a.id==id&&a.desktop_requested);
+    let mut parser = Transcript{desktop_requested,..Transcript::default()};
     let mut buf = [0u8; 8192];
     loop {
         let n = match reader.read(&mut buf) { Ok(n) => n, Err(_) => break };
@@ -773,6 +822,14 @@ fn read_client(
                     emit_line(&app, id, display_transcript_line(line));
                 }
                 TranscriptEvent::OwnerVerified => update_connection(&state, id, None, "verified"),
+                TranscriptEvent::DesktopConsent=>{
+                    let begin={let mut guard=state.0.lock().unwrap_or_else(|e|e.into_inner());if let Some(a)=guard.active.as_mut().filter(|a|a.id==id&&!a.stop&&a.desktop_requested&&!a.desktop_scope_seen&&!a.awaiting_consent&&a.phase=="starting"){a.desktop_scope_seen=true;a.pending_native=Some(DESKTOP_CHALLENGE);a.awaiting_consent=true;a.phase="awaiting-consent";true}else{false}};
+                    if begin{emit_state(&app,id,"awaiting-consent",Some("Review desktop background scope before screen sharing.".into()),None);let _=app.emit("freefall:consent",ConsentEvent{run_id:id,challenge_id:DESKTOP_CHALLENGE,question:DESKTOP_PROMPT.into()});}
+                }
+                TranscriptEvent::DesktopReady=>{
+                    {let mut guard=state.0.lock().unwrap_or_else(|e|e.into_inner());if let Some(a)=guard.active.as_mut().filter(|a|a.id==id&&!a.stop&&a.desktop_requested&&a.desktop_scope_approved&&a.fresh_core_approved&&a.brain_connection=="verified"){a.desktop_ack_verified=true;}}
+                    if update_phase(&state,id,"running",false){emit_state(&app,id,"running",Some("Desktop background scope and screen sharing were accepted for this session.".into()),None);}
+                }
                 TranscriptEvent::GateReady => {
                     if update_phase(&state, id, "running", false) {
                         emit_state(&app, id, "running", Some("Screen sharing was accepted for this session.".into()), None);
@@ -798,6 +855,7 @@ fn run(
 ) -> Result<u32, String> {
     verify_engine(path)?;
     if stopped(state, id) { return Ok(130); }
+    if request.desktop_background&&!desktop_background_probe(path){return Err("Desktop Background is unavailable on this desktop session.".into());}
     let service_limit=match bridge.as_ref(){Some(BackendPlan::Service(plan))=>Some(plan.profile.max_output_tokens),_=>None};
     let mut companion=if let Some(plan)=bridge{
         let Some(permit)=await_remote_consent(app,state,id,plan.challenge(),plan.disclosure())? else{return Ok(130)};
@@ -856,7 +914,7 @@ fn run(
     let mut command = CommandBuilder::new(path);
     command.env_clear();
     for (k, v) in client_env { command.env(k, v); }
-    command.args(client_args(&request, &brain_url));
+    let mut args=client_args(&request,&brain_url);if request.desktop_background{args.extend(["--desktop-background".into(),id.to_string()]);}command.args(args);
     let mut child = pair.slave.spawn_command(command).map_err(|_| "Could not start the bundled Freefall client.")?;
     drop(pair.slave);
     {
@@ -942,7 +1000,7 @@ fn run(
 mod tests {
     use super::*;
     fn request(mode: &str) -> TaskRequest {
-        TaskRequest { text: "--yes; bad".into(), mode: mode.into(), private_target: None, seconds: None, max_width: None, api_key: None, use_open_code_key:false,open_code_service_selection_id:None }
+        TaskRequest { text: "--yes; bad".into(), mode: mode.into(), desktop_background:false, private_target: None, seconds: None, max_width: None, api_key: None, use_open_code_key:false,open_code_service_selection_id:None }
     }
     #[test]
     fn bundled_engine_passes_integrity_without_launch() {

@@ -699,5 +699,16 @@
   "Private app control requires the Linux accessibility service (at-spi2-core). Check that it is installed and available in your desktop session before retrying.": "Tek bir uygulamayı ayrı olarak kontrol etmek için Linux erişilebilirlik hizmeti (at-spi2-core) gerekir. Tekrar denemeden önce hizmetin kurulu ve masaüstü oturumunuzda kullanılabilir olduğundan emin olun.",
   "The Windows temporary folder path is too long for OpenCode. Choose a shorter user-owned temporary folder, then restart Freefall.": "Windows geçici klasör yolu OpenCode için çok uzun. Size ait daha kısa yollu bir geçici klasör seçin ve Freefall’u yeniden başlatın.",
   "The private compatible OpenCode profile could not be prepared. No task started.": "Uyumlu özel OpenCode profili hazırlanamadı. Hiçbir görev başlatılmadı.",
-  "Stopped": "Durduruldu"
+  "Windows uses the topmost visible app with this executable name. Close other instances first.": "Windows bu yürütülebilir dosya adına sahip en üstteki görünür uygulamayı kullanır. Önce diğer örnekleri kapatın.",
+  "Use the app executable name on Windows, not a PID (for example notepad.exe).": "Windows’ta PID yerine uygulamanın yürütülebilir dosya adını kullanın (örneğin notepad.exe).",
+  "Screenshot width is managed by the original Windows engine.": "Ekran görüntüsü genişliğini özgün Windows motoru yönetir.",
+  "Stopped": "Durduruldu",
+  "Whole-desktop background control": "Tüm masaüstünün arka planda kontrolü",
+  "Whole-desktop background control is not available on this system. No task can start.": "Tüm masaüstünün arka planda kontrolü bu sistemde kullanılamıyor. Hiçbir görev başlatılamaz.",
+  "Screen and application contents may be shared with the selected model. Actions may affect any supported app on this desktop. Freefall uses a separate virtual cursor and does not move your physical pointer. Stop remains available.": "Ekran ve uygulama içerikleri seçilen modelle paylaşılabilir. İşlemler bu masaüstündeki desteklenen herhangi bir uygulamayı etkileyebilir. Freefall ayrı bir sanal imleç kullanır ve fiziksel işaretçinizi hareket ettirmez. Görevi her zaman durdurabilirsiniz.",
+  "Describe a task for Freefall to carry out on your desktop.": "Freefall’un masaüstünüzde gerçekleştirmesini istediğiniz görevi açıklayın.",
+  "Load prompt": "İsteği yükle",
+  "This saved task used a different interaction scope. Load its prompt into a whole-desktop task? Nothing starts until you approve the task and separate native consent.": "Bu kayıtlı görev farklı bir etkileşim kapsamı kullanıyordu. İsteğini tüm masaüstü görevi olarak yüklemek ister misiniz? Görevi onaylamadan ve ayrı yerel izin vermeden hiçbir şey başlatılmaz.",
+  "Desktop control consent": "Masaüstü kontrolü izni",
+  "Allow desktop control": "Masaüstü kontrolüne izin ver"
 }

@@ -699,5 +699,16 @@
   "Private app control requires the Linux accessibility service (at-spi2-core). Check that it is installed and available in your desktop session before retrying.": "Để điều khiển riêng một ứng dụng, cần có dịch vụ trợ năng của Linux (at-spi2-core). Hãy kiểm tra xem dịch vụ đã được cài đặt và có sẵn trong phiên làm việc trên máy tính của bạn trước khi thử lại.",
   "The Windows temporary folder path is too long for OpenCode. Choose a shorter user-owned temporary folder, then restart Freefall.": "Đường dẫn thư mục tạm của Windows quá dài đối với OpenCode. Hãy chọn thư mục tạm thuộc sở hữu của bạn có đường dẫn ngắn hơn, rồi khởi động lại Freefall.",
   "The private compatible OpenCode profile could not be prepared. No task started.": "Không thể chuẩn bị hồ sơ riêng tư tương thích của OpenCode. Chưa có tác vụ nào được bắt đầu.",
-  "Stopped": "Đã dừng"
+  "Windows uses the topmost visible app with this executable name. Close other instances first.": "Windows dùng ứng dụng đang hiển thị trên cùng có tên tệp thực thi này. Hãy đóng các phiên bản khác trước.",
+  "Use the app executable name on Windows, not a PID (for example notepad.exe).": "Trên Windows, hãy dùng tên tệp thực thi của ứng dụng, không dùng PID (ví dụ notepad.exe).",
+  "Screenshot width is managed by the original Windows engine.": "Chiều rộng ảnh chụp màn hình do bộ máy Windows gốc quản lý.",
+  "Stopped": "Đã dừng",
+  "Whole-desktop background control": "Điều khiển nền toàn bộ màn hình nền",
+  "Whole-desktop background control is not available on this system. No task can start.": "Hệ thống này không hỗ trợ điều khiển nền toàn bộ màn hình nền. Không thể bắt đầu tác vụ.",
+  "Screen and application contents may be shared with the selected model. Actions may affect any supported app on this desktop. Freefall uses a separate virtual cursor and does not move your physical pointer. Stop remains available.": "Nội dung màn hình và ứng dụng có thể được chia sẻ với mô hình đã chọn. Thao tác có thể ảnh hưởng đến bất kỳ ứng dụng được hỗ trợ nào trên màn hình nền. Freefall dùng con trỏ ảo riêng, không di chuyển con trỏ vật lý của bạn. Bạn luôn có thể dừng tác vụ.",
+  "Describe a task for Freefall to carry out on your desktop.": "Mô tả tác vụ bạn muốn Freefall thực hiện trên màn hình nền.",
+  "Load prompt": "Tải yêu cầu",
+  "This saved task used a different interaction scope. Load its prompt into a whole-desktop task? Nothing starts until you approve the task and separate native consent.": "Tác vụ đã lưu này dùng phạm vi tương tác khác. Tải yêu cầu của nó thành tác vụ cho toàn bộ màn hình nền? Không có gì bắt đầu trước khi bạn xác nhận tác vụ và cấp quyền hệ thống riêng.",
+  "Desktop control consent": "Đồng ý điều khiển màn hình nền",
+  "Allow desktop control": "Cho phép điều khiển màn hình nền"
 }

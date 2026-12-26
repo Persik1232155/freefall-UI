@@ -699,5 +699,16 @@
   "Private app control requires the Linux accessibility service (at-spi2-core). Check that it is installed and available in your desktop session before retrying.": "Para controlar um aplicativo isoladamente, é necessário o serviço de acessibilidade do Linux (at-spi2-core). Verifique se ele está instalado e disponível na sua sessão de área de trabalho antes de tentar novamente.",
   "The Windows temporary folder path is too long for OpenCode. Choose a shorter user-owned temporary folder, then restart Freefall.": "O caminho da pasta temporária do Windows é longo demais para o OpenCode. Escolha uma pasta temporária sua com um caminho mais curto e reinicie o Freefall.",
   "The private compatible OpenCode profile could not be prepared. No task started.": "Não foi possível preparar o perfil privado compatível do OpenCode. Nenhuma tarefa foi iniciada.",
-  "Stopped": "Interrompido"
+  "Windows uses the topmost visible app with this executable name. Close other instances first.": "O Windows usa o aplicativo visível mais à frente com esse nome de executável. Feche as outras instâncias primeiro.",
+  "Use the app executable name on Windows, not a PID (for example notepad.exe).": "No Windows, use o nome do executável do aplicativo, não um PID (por exemplo, notepad.exe).",
+  "Screenshot width is managed by the original Windows engine.": "A largura das capturas é gerenciada pelo motor original do Windows.",
+  "Stopped": "Interrompido",
+  "Whole-desktop background control": "Controle em segundo plano de toda a área de trabalho",
+  "Whole-desktop background control is not available on this system. No task can start.": "O controle em segundo plano de toda a área de trabalho não está disponível neste sistema. Nenhuma tarefa pode ser iniciada.",
+  "Screen and application contents may be shared with the selected model. Actions may affect any supported app on this desktop. Freefall uses a separate virtual cursor and does not move your physical pointer. Stop remains available.": "O conteúdo da tela e dos aplicativos pode ser compartilhado com o modelo selecionado. As ações podem afetar qualquer aplicativo compatível na área de trabalho. O Freefall usa um cursor virtual separado sem mover o ponteiro físico. É sempre possível interromper a tarefa.",
+  "Describe a task for Freefall to carry out on your desktop.": "Descreva uma tarefa para o Freefall executar na sua área de trabalho.",
+  "Load prompt": "Carregar solicitação",
+  "This saved task used a different interaction scope. Load its prompt into a whole-desktop task? Nothing starts until you approve the task and separate native consent.": "Esta tarefa salva usava outro escopo de interação. Carregar a solicitação como tarefa para toda a área de trabalho? Nada será iniciado antes da confirmação da tarefa e do consentimento nativo separado.",
+  "Desktop control consent": "Consentimento para controle da área de trabalho",
+  "Allow desktop control": "Permitir controle da área de trabalho"
 }

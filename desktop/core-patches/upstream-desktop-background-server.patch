@@ -1,0 +1,756 @@
+--- a/src/freefall/server/session.py
++++ b/src/freefall/server/session.py
+@@ -33,7 +33,7 @@
+ from ..audio.utterance import clean_transcript, heard_speech, is_stop
+ from ..brain import BrainConfig
+ from ..brain.loop import REFUSED_STUCK
+-from ..brain.prompt import BACKGROUND_HINT
++from ..brain.prompt import BACKGROUND_HINT, DESKTOP_BACKGROUND_HINT
+ from ..commands import PIXELS
+ from ..config import split_spec
+ from ..platforms import PLATFORMS, resolve_platform  # `platform` in session.create (platforms.py)
+@@ -59,6 +59,8 @@
+ OVERLAY_CHARS = 40  # the app's overlay label (CompanionNotice.limit)
+ ACTION_TIMES_KEPT = 200
+ MODES = {"dry-run", "background", "drive", "guide"}
++DESKTOP_SCOPE = "desktop-background-v1"
++DESKTOP_CAPABILITY = "desktop.background.v1"
+ GUIDE_HISTORY = 6  # earlier question/answer pairs a Guide follow-up sees
+ # Planners with a local process to start before the first request (Codex's
+ # app-server). HTTP providers already reuse one pooled connection.
+@@ -359,6 +361,10 @@
+         self.live_starts = 0
+         # Set from session.create: the app the client aims input at, if any.
+         self.target_app = None
++        self.desktop_scope = False
++        self.desktop_approved = False
++        self.desktop_revoked = False
++        self.desktop_task_started = False
+         # What the client's frames show: "screen" (the whole display, the
+         # default) or "app" (Private mode: only target_app's windows, masked
+         # and cropped). The pointer lane needs "app": it never sees the whole
+@@ -473,6 +479,8 @@
+             future.set_result(value)
+ 
+     def validate_mode(self, mode):
++        if self.desktop_scope and mode != "background":
++            raise ValueError("desktop scope supports background only")
+         if mode not in MODES or mode not in self.modes:
+             raise ValueError("mode unavailable on this client")
+         if mode == "drive" and not self.consent:
+@@ -484,9 +492,40 @@
+         mode for a client that limits capture and input to one declared app
+         (`target_app`, e.g. FixtureApp in tests and benches): events then go
+         to that app's pid and nowhere else."""
++        if self.desktop_scope:
++            return False
+         return mode in ("dry-run", "guide") or (mode == "background" and bool(self.target_app) and not self.local)
+ 
++    def require_desktop_consent(self):
++        if self.desktop_scope and (not self.desktop_approved or self.desktop_revoked):
++            raise ValueError("fresh desktop consent required")
++
++    def revoke_desktop_consent(self):
++        if self.desktop_scope:
++            self.desktop_revoked = True
++            self.desktop_approved = False
++            self.elements.clear()
++
+     async def create(self, data):
++        caps = data.get("capabilities", [])
++        if not isinstance(caps, list):
++            raise ValueError("invalid session capabilities")
++        if "desktop_scope" in data or DESKTOP_CAPABILITY in caps:
++            if (
++                data.get("desktop_scope") != DESKTOP_SCOPE
++                or DESKTOP_CAPABILITY not in caps or "ax.elements" not in caps
++                or self.local or not self.owner or not self.owner_proof
++                or data.get("mode") != "background"
++                or data.get("capture") != "screen"
++                or "target_app" in data
++                or data.get("platform") not in ("windows", "linux")
++                or ("drive_consent" in data and data["drive_consent"] is not False)
++                or data.get("confirmations") is not True
++                or data.get("app_notes") is not False
++            ):
++                raise ValueError("invalid or unowned desktop scope")
++            self.desktop_scope = True
++            self.elements = ElementStore(strict_frames=True)
+         modes = data.get("modes", [])
+         displays = data.get("displays", [])
+         if not isinstance(modes, list) or not isinstance(displays, list):
+@@ -504,7 +543,10 @@
+         if data.get("displays"):
+             self.display = data["displays"][0]["id"]
+         self.displays = {d["id"]: d for d in displays if isinstance(d, dict) and type(d.get("id")) is int}
+-        self.capabilities = {c for c in data.get("capabilities", []) if isinstance(c, str)}
++        self.capabilities = {c for c in caps if isinstance(c, str)}
++        if self.desktop_scope:
++            self.capabilities.intersection_update({DESKTOP_CAPABILITY, "ax.elements"})
++            self.modes = {"background"}
+         target = data.get("target_app")
+         if target is not None and not (isinstance(target, str) and len(target) <= 256 and target.isprintable()):
+             raise ValueError("invalid target_app")
+@@ -524,8 +566,10 @@
+         if platform is not None and platform not in PLATFORMS:
+             raise ValueError("invalid platform")
+         self.platform = platform
+-        if data.get("app_notes") is False:
++        if data.get("app_notes") is False or self.desktop_scope:
+             self.app_notes = False
++        if self.desktop_scope:
++            self.confirmations = True
+         await self.emit(
+             "session.created",
+             session=self.id,
+@@ -543,9 +587,10 @@
+             voice_local=voice_stays_local(self.cfg),
+             **({"routines": True} if "routines" in self.capabilities else {}),
+             **({"owner_proof": self.owner_proof} if self.owner_proof else {}),
++            **({"desktop_scope": DESKTOP_SCOPE} if self.desktop_scope else {}),
+         )
+         await self.emit("computer.label.updated", label=self.status)
+-        if self.warming is None and split_spec(self.cfg.provider)[0] in WARM_VENDORS:
++        if not self.desktop_scope and self.warming is None and split_spec(self.cfg.provider)[0] in WARM_VENDORS:
+             self.warming = asyncio.create_task(self.warm_provider())
+ 
+     async def warm_provider(self):
+@@ -562,7 +607,10 @@
+             log(f"provider warm-up skipped: {type(exc).__name__}")
+ 
+     def media(self, msg):
++        self.require_desktop_consent()
+         kind, ts, seq = HEADER.unpack_from(msg)
++        if self.desktop_scope and kind != 1:
++            raise ValueError("desktop scope accepts screen frames only")
+         if not math.isfinite(ts) or ts < 0:
+             raise ValueError("invalid timestamp")
+         payload = msg[HEADER.size :]
+@@ -804,7 +852,26 @@
+         d = event["data"]
+         if not isinstance(d, dict):
+             raise ValueError("invalid event data")
++        if self.desktop_scope and event["type"] != "desktop.consent":
++            kind = event["type"]
++            if kind not in {
++                "media.frame.meta", "input.text.append", "client.state",
++                "computer.command.results", "confirm.reply", "computer.input.nack", "ax.elements",
++            }:
++                raise ValueError("event unavailable in desktop scope")
++            if kind not in {"computer.input.nack", "computer.command.results", "client.state"}:
++                self.require_desktop_consent()
++            if kind == "input.text.append" and any(d.get(k, False) is not False for k in ("replay", "spoken", "routine_only")):
++                raise ValueError("desktop scope accepts only a fresh typed user task")
+         match event["type"]:
++            case "desktop.consent":
++                if (
++                    not self.desktop_scope or self.desktop_approved or self.desktop_revoked
++                    or d.keys() != {"approved"} or d.get("approved") is not True
++                ):
++                    raise ValueError("invalid desktop consent")
++                self.desktop_approved = True
++                await self.emit("desktop.consent.accepted", approved=True)
+             case "media.frame.meta":
+                 if type(d["seq"]) is not int or (
+                     "display" in d and (type(d["display"]) is not int or not 0 <= d["display"] <= 0xFFFFFFFF)
+@@ -902,7 +969,7 @@
+                 self.state.update(d)
+                 self.state_t = time.monotonic()
+                 if "drive_consent" in d:
+-                    self.consent = self.drive_consent(d["drive_consent"])
++                    self.consent = not self.desktop_scope and self.drive_consent(d["drive_consent"])
+                     if not self.consent and self.mode == "drive":
+                         await self.stop()
+                         self.mode = "dry-run"
+@@ -947,7 +1014,15 @@
+             case "ax.elements":
+                 # Only from a client bound to one target app: its tables hold
+                 # that app's elements and nothing else (PROTOCOL.md).
+-                if not self.target_app or self.local:
++                if self.desktop_scope:
++                    self.require_desktop_consent()
++                    f = self.ring.newest()
++                    if (
++                        "ax.elements" not in self.capabilities or f is None or self.frame_hold(f) is not None
++                        or d.get("frame_seq") != f.seq or d.get("frame") != [f.width, f.height]
++                    ):
++                        raise ValueError("desktop element table needs the newest exact frame")
++                elif not self.target_app or self.local:
+                     raise ValueError("element tables need a client with a target app")
+                 self.elements.receive(d)
+             case "task.activate" | "task.dismiss" | "task.finish":
+@@ -1079,7 +1154,7 @@
+             gate=WireGate(self, decision),
+             printer=lambda _: None,
+             pointer=None if guide else self.pointer(),  # the pointer lane clicks: never in Guide
+-            elements=self.elements if self.target_app and not self.local else None,
++            elements=self.elements if (self.target_app or self.desktop_scope) and not self.local else None,
+             app_notes=AppNotes.in_data_dir(cfg.data_dir) if self.app_notes and getattr(cfg, "data_dir", "") else None,
+             telemetry=self.telemetry,
+             frames_held=lambda: self.frames_held,
+@@ -1104,7 +1179,9 @@
+                 draw_visible="draw.visible" in self.capabilities and not self.local,
+             ),
+         )
+-        if planning and not self.local and self.mode == "background" and resolve_platform(self.platform) == "macos":
++        if planning and self.desktop_scope:
++            b.hints.append(DESKTOP_BACKGROUND_HINT)
++        elif planning and not self.local and self.mode == "background" and resolve_platform(self.platform) == "macos":
+             b.hints.append(BACKGROUND_HINT)
+         if planning and self.draw_notes:
+             b.hints.extend(self.draw_notes)
+@@ -1112,7 +1189,11 @@
+         # ax_focus (app text: a name and dialog text) is for the safety gate
+         # only; the planner sees the app through the screenshot and the
+         # element table. drive_consent is not the planner's business either.
+-        state_hint = {k: v for k, v in self.state.items() if k not in ("ax_focus", "drive_consent")}
++        state_hint = (
++            {k: v for k, v in self.state.items() if k in ("held", "frames_held", "frames_held_since")}
++            if self.desktop_scope else
++            {k: v for k, v in self.state.items() if k not in ("ax_focus", "drive_consent")}
++        )
+         if state_hint:
+             b.hints.append("Client state (untrusted): " + json.dumps(state_hint)[:1024])
+         if planning and self.memory:
+@@ -1175,6 +1256,10 @@
+         if not text.strip():
+             raise ValueError("empty task")
+         self.validate_mode(mode or self.mode)
++        if self.desktop_scope:
++            self.require_desktop_consent()
++            if not user or key is not None or provider is not None or decider is not None or self.desktop_task_started:
++                raise ValueError("desktop scope requires one fresh user task per session")
+         routine = None
+         if user and key is None and provider is None:
+             routine = routines.match(self.routines, text)
+@@ -1185,7 +1270,7 @@
+         # Instant commands ("scroll down", "next tab", ...) run without a model.
+         # A task re-activated from the list or sent to a named provider is
+         # always planned by the model.
+-        if routine is None and key is None and provider is None:
++        if not self.desktop_scope and routine is None and key is None and provider is None:
+             # Browser shortcuts need the app input goes to: the target, else
+             # the app the client reports in front (None when it does not say).
+             front = self.state.get("frontmost_app")
+@@ -1218,6 +1303,8 @@
+         self.stopped.discard(t.id)
+         self.asked.discard(t.id)
+         self.current = t.id
++        if self.desktop_scope:
++            self.desktop_task_started = True
+         if not routine and user and self.private_capture and "routines" in self.capabilities and not b.cfg.guide:
+             b.recording = Recording(t.title, self.target_app)
+         self.job = asyncio.create_task(self.plan(b, t, routine))
+@@ -1764,6 +1851,7 @@
+         return self.job
+ 
+     async def stop(self, notify=True):
++        self.revoke_desktop_consent()
+         self.stopping = True
+         try:
+             cancelled = []
+@@ -1827,6 +1915,8 @@
+             await self.stop(False)
+ 
+     async def call(self, op, **args):
++        if self.desktop_scope and op not in ("tasks", "task_status", "stop"):
++            raise ValueError("desktop scope is limited to the approved native user task")
+         if self.local and op == "run_task":
+             self.validate_mode(args.get("mode") or self.mode)
+         if self.local and op in ("observe", "run_task", "act", "decide") and not self.capture:
+--- a/src/freefall/server/dispatch.py
++++ b/src/freefall/server/dispatch.py
+@@ -287,6 +287,15 @@
+         self.stopping = lambda: False
+         self.releasing = lambda: False
+ 
++    def desktop_element_current(self, cmd, frame):
++        table = self.s.elements.latest
++        return (
++            table is not None
++            and table.frame_seq == frame.seq
++            and table.table == cmd.args.get("table")
++            and table.get(cmd.args.get("el")) is not None
++        )
++
+     async def execute(self, cmd, frame):
+         s = self.s
+         if self.scripted and not s.scripted_ok(s.mode):
+@@ -305,6 +314,15 @@
+                 s.last_scroll = (s.clock.now(), cmd.args["dx"], cmd.args["dy"])
+             return res
+         s.validate_mode(s.mode)
++        if getattr(s, "desktop_scope", False) and cmd.verb != "release":
++            if not s.desktop_approved or s.desktop_revoked:
++                return ExecResult(cmd, error="desktop_consent_required")
++            if cmd.verb in MUTATING and cmd.verb not in {
++                "click", "double", "scroll", "type", "press", "el_press", "el_type", "el_focus",
++            }:
++                return ExecResult(cmd, error="desktop_action_unsupported")
++            if cmd.verb in ELEMENT_REF_VERBS and not self.desktop_element_current(cmd, frame):
++                return ExecResult(cmd, error="stale_target")
+         if stale(cmd, frame, s.ring.newest(), s.clock.now()):
+             return ExecResult(cmd, error="stale_target")
+         if cmd.verb == "inspect":
+@@ -340,6 +358,11 @@
+             item["confirmed"] = True
+         decided = s.clock.now()
+         await s.label("Working")
++        if getattr(s, "desktop_scope", False) and cmd.verb != "release":
++            if not s.desktop_approved or s.desktop_revoked:
++                return ExecResult(cmd, error="desktop_consent_required")
++            if cmd.verb in ELEMENT_REF_VERBS and not self.desktop_element_current(cmd, frame):
++                return ExecResult(cmd, error="stale_target")
+         if self.stopping():
+             # A stop or interrupt landed while the label went out: post nothing.
+             return ExecResult(cmd, error=STOPPED_BEFORE_SEND)
+@@ -526,6 +549,8 @@
+     def frontmost_app(self):
+         """The client's last report (client.state); None in Private mode when
+         another app is in front, or before the first report."""
++        if getattr(self.executor.s, "desktop_scope", False):
++            return None
+         name = self.executor.s.state.get("frontmost_app")
+         return name if isinstance(name, str) else None
+ 
+@@ -552,6 +577,8 @@
+         to Slack (a move or scroll does not mark focus as moved). No report
+         that fresh: None, and Return asks."""
+         s = self.executor.s
++        if getattr(s, "desktop_scope", False):
++            return None
+         bundle = s.state.get("frontmost_bundle")
+         if not isinstance(bundle, str) or len(bundle) > 255 or self.client_focus() is None:
+             return None
+@@ -582,6 +609,8 @@
+         Also, a report counts only once it arrived FOCUS_REPORT_LAG_S after
+         that line ran."""
+         s = self.executor.s
++        if getattr(s, "desktop_scope", False):
++            return None
+         if getattr(s, "state_t", 0.0) < getattr(s, "focus_moved_t", 0.0) + FOCUS_REPORT_LAG_S:
+             return None
+         f = s.state.get("ax_focus")
+--- a/src/freefall/elements.py
++++ b/src/freefall/elements.py
+@@ -22,7 +22,7 @@
+ from dataclasses import dataclass, field
+ from typing import Any
+ 
+-from .commands import element_name, element_role, quote
++from .commands import MAX_ELEMENT_ID, element_name, element_role, quote
+ 
+ # Password field roles (macOS AXSecureTextField; "password" from the Windows
+ # and Linux clients; AT-SPI's own name, password text).
+@@ -211,7 +211,8 @@
+     """The newest table from the client, and a way to wait for one that
+     matches a frame (the client reads AX right after it sends the frame)."""
+ 
+-    def __init__(self) -> None:
++    def __init__(self, *, strict_frames: bool = False) -> None:
++        self.strict_frames = strict_frames
+         self.latest: ElementTable | None = None
+         self._changed = asyncio.Event()  # frame updates, including unchanged tables
+         self._replaced = asyncio.Event()  # Live lookups wait for new contents only
+@@ -226,6 +227,16 @@
+     def receive(self, data: dict) -> None:
+         """An `ax.elements` payload: a full table, or `unchanged: true` saying
+         the table it names still holds for a newer frame."""
++        if self.strict_frames:
++            if data.get("unchanged") is True:
++                raise ValueError("desktop element table cannot reuse an earlier frame")
++            table = parse_table(data)
++            if any(n > MAX_ELEMENT_ID for n in table.elements):
++                raise ValueError("invalid desktop element id")
++            if self.latest and (table.frame_seq <= self.latest.frame_seq or table.table == self.latest.table):
++                raise ValueError("stale desktop element table")
++            self.put(table)
++            return
+         if data.get("unchanged") is True:
+             t, seq, frame = self.latest, data.get("frame_seq"), data.get("frame")
+             if (
+@@ -272,4 +283,7 @@
+                     await self._changed.wait()
+             except TimeoutError:
+                 break
+-        return self.for_frame(width, height)
++        result = self.for_frame(width, height)
++        if self.strict_frames and (result is None or result.frame_seq != seq):
++            return None
++        return result
+--- a/src/freefall/brain/prompt.py
++++ b/src/freefall/brain/prompt.py
+@@ -145,6 +145,18 @@
+     "pressing keys there. An app you open stays behind the window in front in this mode (it never comes to "
+     "the front), and keys go to it all the same: never open it again to bring it forward."
+ )
++
++DESKTOP_BACKGROUND_HINT = (
++    "Mode: desktop background, with explicit user approval of the shared display. "
++    "You may work in different visible eligible app windows using the normal commands. "
++    "Do not move the user's physical pointer, steal keyboard focus, use system shortcuts, or assume an app is "
++    "frontmost or that a hidden window can be reached. Do not use open, copy, hold or drag commands in this scope. "
++    "Click an eligible visible window before typing into "
++    "its verified editable control. Each action and element ID is bound to the exact observed frame and "
++    "checked again by the client. If the screen or target changes, re-observe; never bypass a refusal. "
++    "Use only controls and actions that the client attests, and respect confirmation and Stop."
++)
++
+ 
+ GRID_NOTE = "coordinates are on a 0-1000 grid over the attached screenshot: 0 0 is top-left, 1000 1000 bottom-right"
+ 
+--- a/src/freefall/brain/loop.py
++++ b/src/freefall/brain/loop.py
+@@ -3238,7 +3238,11 @@
+         # Never wait here (a decision is on the critical path) and never use a
+         # table read before this frame: its values could contradict the image.
+         table = self.elements.for_frame(frame.width, frame.height)
+-        state = table.state_text() if table and table.frame_seq >= frame.seq else ""
++        matches = table and (
++            table.frame_seq == frame.seq if getattr(self.elements, "strict_frames", False)
++            else table.frame_seq >= frame.seq
++        )
++        state = table.state_text() if matches else ""
+         return f"\nApp state from accessibility (untrusted app text): {state}" if state else ""
+ 
+     def frontmost_app(self) -> str | None:
+--- /dev/null
++++ b/tests/test_desktop_scope.py
+@@ -0,0 +1,337 @@
++import asyncio
++import json
++import unittest
++from io import BytesIO
++from types import SimpleNamespace
++from unittest.mock import AsyncMock, patch
++
++from PIL import Image
++
++from freefall.commands import parse_line
++from freefall.config import Config
++from freefall.server import Hub, OWNER_APP_ROLE, OWNER_BRAIN_ROLE, owner_proof
++from freefall.server.dispatch import DryRunOnly, WireGate, WireSink
++from freefall.server.session import DESKTOP_CAPABILITY, DESKTOP_SCOPE, HEADER, Session
++from freefall.types import Frame
++
++
++def spec(**changes):
++    return dict(
++        desktop_scope=DESKTOP_SCOPE,
++        capabilities=[DESKTOP_CAPABILITY, "ax.elements", "routines", "live", "draw"],
++        mode="background",
++        modes=["dry-run", "background", "drive", "guide"],
++        platform="windows",
++        capture="screen",
++        confirmations=True,
++        app_notes=False,
++    ) | changes
++
++
++def event(kind, **data):
++    return json.dumps({"type": kind, "data": data})
++
++
++def jpeg(seq):
++    b = BytesIO()
++    Image.new("RGB", (128, 96), "blue").save(b, "JPEG")
++    return HEADER.pack(1, float(seq), seq) + b.getvalue()
++
++
++def table(seq, key="t1"):
++    return {
++        "table": key,
++        "frame_seq": seq,
++        "frame": [128, 96],
++        "elements": [
++            {"n": 1, "role": "button", "title": "Synthetic app A", "x": 10, "y": 5, "w": 20, "h": 15},
++            {"n": 2, "role": "button", "title": "Synthetic app B", "x": 100, "y": 5, "w": 20, "h": 15},
++            {"n": 3, "role": "password", "value": "discard this", "x": 20, "y": 60, "w": 20, "h": 15},
++        ],
++    }
++
++
++class DesktopScopeTests(unittest.IsolatedAsyncioTestCase):
++    def make(self, *, owner=True, local=False):
++        self.events = []
++        async def send(value):
++            self.events.append(json.loads(value))
++        s = Session(Config(provider="fake:demo", decider="fake", stt="off"), None if local else SimpleNamespace(send=send))
++        s.owner = owner
++        s.owner_proof = "synthetic-owner-proof" if owner else None
++        return s
++
++    async def create(self):
++        s = self.make()
++        await s.create(spec())
++        return s
++
++    async def approve(self, s):
++        await s.receive(event("desktop.consent", approved=True))
++        self.assertEqual(self.events[-1]["type"], "desktop.consent.accepted")
++        self.assertEqual(self.events[-1]["data"], {"approved": True})
++
++    async def test_actual_hub_owner_proof_and_preapproval_event_order(self):
++        token = "synthetic-only-" + "0" * 48
++        nonce = "1" * 32
++        config = Config(provider="fake:demo", decider="fake", stt="off")
++        hub = Hub(config, owner_token=token)
++
++        class Wire:
++            request = SimpleNamespace(path="/v1/session")
++            def __init__(self, data, messages):
++                self.initial = event("session.create", **data)
++                self.messages = messages
++                self.outputs = []
++                self.closed = None
++            async def recv(self):
++                return self.initial
++            async def send(self, value):
++                self.outputs.append(json.loads(value))
++            async def close(self, code, why):
++                self.closed = (code, why)
++            async def __aiter__(self):
++                for message in self.messages:
++                    yield message
++
++        proof = owner_proof(token, OWNER_APP_ROLE, nonce)
++        data = spec(owner_nonce=nonce, owner_proof=proof)
++        wire = Wire(data, [
++            jpeg(1),
++            event("input.text.append", text="before approval"),
++            event("desktop.consent", approved=True),
++            jpeg(1),
++            event("ax.elements", **table(1)),
++            event("computer.input.nack", scope="escape"),
++            jpeg(2),
++        ])
++        await hub.websocket(wire)
++        created = wire.outputs[0]["data"]
++        self.assertEqual(created["owner_proof"], owner_proof(token, OWNER_BRAIN_ROLE, nonce))
++        self.assertEqual(created["desktop_scope"], DESKTOP_SCOPE)
++        kinds = [e["type"] for e in wire.outputs]
++        self.assertEqual(kinds.count("desktop.consent.accepted"), 1)
++        self.assertEqual(kinds.count("error"), 3)
++        self.assertNotIn("computer.commands", kinds)
++        self.assertFalse(hub.sessions)
++        for rejected in (Wire(data, []), Wire(spec(owner_nonce="2" * 32, owner_proof="0" * 64), [])):
++            await hub.websocket(rejected)
++            self.assertEqual(rejected.closed[0], 1008)
++            self.assertFalse(rejected.outputs)
++
++    async def test_exact_scope_rejects_unowned_legacy_partial_or_wrong_mode(self):
++        for changes in (
++            {"desktop_scope": "desktop-background-v2"},
++            {"capabilities": []},
++            {"capabilities": [DESKTOP_CAPABILITY]},
++            {"target_app": "FakeApp"},
++            {"target_app": None},
++            {"capture": "app"},
++            {"mode": "drive"},
++            {"mode": "guide"},
++            {"platform": "macos"},
++            {"confirmations": False},
++            {"confirmations": None},
++            {"app_notes": True},
++            {"app_notes": None},
++            {"drive_consent": True},
++            {"drive_consent": None},
++            {"drive_consent": 0},
++        ):
++            s = self.make()
++            with self.assertRaises(ValueError, msg=str(changes)):
++                await s.create(spec(**changes))
++            await s.close()
++        for owner, local in ((False, False), (True, True)):
++            s = self.make(owner=owner, local=local)
++            with self.assertRaises(ValueError):
++                await s.create(spec())
++            await s.close()
++
++    async def test_no_frame_task_or_early_provider_until_fresh_approval(self):
++        s = await self.create()
++        created = self.events[0]["data"]
++        self.assertEqual(created["desktop_scope"], DESKTOP_SCOPE)
++        self.assertTrue(s.confirmations)
++        self.assertEqual(s.modes, {"background"})
++        self.assertFalse(s.private_capture)
++        self.assertIsNone(s.target_app)
++        self.assertIsNone(s.warming)
++        self.assertFalse(s.scripted_ok("background"))
++        self.assertEqual(s.capabilities, {DESKTOP_CAPABILITY, "ax.elements"})
++        self.assertFalse(s.app_notes)
++        for msg in (jpeg(1), event("input.text.append", text="test"), event("ax.elements", **table(1))):
++            with self.assertRaises(ValueError):
++                await s.receive(msg)
++        self.assertIsNone(s.ring.newest())
++        self.assertIsNone(s.job)
++        with self.assertRaises(ValueError):
++            await s.receive(event("desktop.consent", approved=1))
++        await self.approve(s)
++        with self.assertRaises(ValueError):
++            await s.receive(event("desktop.consent", approved=True))
++        await s.receive(jpeg(1))
++        self.assertEqual(s.ring.newest().seq, 1)
++        with self.assertRaises(DryRunOnly):
++            await s.receive(event("input.text.append", text="act on synthetic window"))
++        self.assertIsNone(s.job)
++        for kind in ("live.start", "input.audio.end", "answer.insert", "routines.set"):
++            with self.assertRaises(ValueError):
++                await s.receive(event(kind))
++        for mode in ("drive", "guide", "dry-run"):
++            with self.assertRaises(ValueError):
++                s.validate_mode(mode)
++        for op in ("act", "run_task", "observe", "decide", "set_mode"):
++            with self.assertRaises(ValueError):
++                await s.call(op)
++        await s.close()
++
++    async def test_stop_permanently_revokes_and_denies_new_frames_and_tasks(self):
++        s = await self.create()
++        await self.approve(s)
++        await s.receive(jpeg(1))
++        await s.receive(event("ax.elements", **table(1)))
++        await s.receive(event("computer.input.nack", scope="escape"))
++        self.assertTrue(s.desktop_revoked)
++        self.assertFalse(s.desktop_approved)
++        self.assertIsNone(s.elements.latest)
++        for msg in (jpeg(2), event("input.text.append", text="new task"), event("desktop.consent", approved=True)):
++            with self.assertRaises(ValueError):
++                await s.receive(msg)
++        await s.close()
++
++    async def test_exact_frame_unique_opaque_synthetic_ids_and_redaction(self):
++        s = await self.create()
++        await self.approve(s)
++        await s.receive(jpeg(1))
++        await s.receive(event("ax.elements", **table(1)))
++        stored = s.elements.latest
++        self.assertEqual(stored.get(1)["title"], "Synthetic app A")
++        self.assertEqual(stored.get(2)["title"], "Synthetic app B")
++        self.assertNotIn("value", stored.get(3))
++        cmd = parse_line("press #2", elements=stored)
++        self.assertEqual(cmd.args["table"], "t1")
++        self.assertEqual(cmd.args["el"], 2)
++        await s.receive(jpeg(2))
++        with self.assertRaises(ValueError):
++            await s.receive(event("ax.elements", **table(1)))
++        with self.assertRaises(ValueError):
++            await s.receive(event("ax.elements", **(table(2) | {"unchanged": True})))
++        with self.assertRaises(ValueError):
++            await s.receive(event("ax.elements", **table(2)))
++        self.assertIsNone(await s.elements.wait_for(2, 128, 96, timeout=0))
++        await s.receive(event("ax.elements", **table(2, "t2")))
++        self.assertIsNone(await s.elements.wait_for(1, 128, 96, timeout=0))
++        self.assertEqual((await s.elements.wait_for(2, 128, 96, timeout=0)).table, "t2")
++        sink = WireSink(s)
++        stale = await sink.execute(cmd, Frame(b"", 128, 96, s.clock.now(), seq=1))
++        self.assertEqual(stale.error, "stale_target")
++        self.assertFalse(any(e["type"]=="computer.commands" for e in self.events))
++        sink = WireSink(s)
++        for line in ('open "Synthetic"', 'copy 0 0 20 20', 'hold mouse', 'drag 1 1 10 10'):
++            cmd = parse_line(line, width=128, height=96)
++            result = await sink.execute(cmd, Frame(b"", 128, 96, s.clock.now(), seq=2))
++            self.assertEqual(result.error, "desktop_action_unsupported")
++        self.assertFalse(any(e["type"] == "computer.commands" for e in self.events))
++        await s.close()
++
++    async def test_opaque_two_app_element_routing_exact_wire_and_recheck_after_label(self):
++        s = await self.create()
++        await self.approve(s)
++        await s.receive(jpeg(1))
++        await s.receive(event("ax.elements", **table(1)))
++        s.cmd_id = "c_000000000001"
++        f = s.ring.newest()
++        sink = WireSink(s)
++        for n in (1, 2):
++            c = parse_line(f"press #{n}", elements=s.elements.latest)
++            pending = asyncio.create_task(sink.execute(c, f))
++            for _ in range(20):
++                await asyncio.sleep(0)
++                commands = [e for e in self.events if e["type"] == "computer.commands"]
++                if len(commands) == n:
++                    break
++            self.assertEqual(len(commands), n)
++            item = commands[-1]["data"]["cmds"][0]
++            self.assertEqual(item["element"], {"table": "t1", "n": n})
++            self.assertEqual(item["frame_seq"], 1)
++            self.assertNotIn("target_app", item)
++            await s.receive(event("computer.command.results", results=[{"cmd_id": s.cmd_id, "ok": True}]))
++            self.assertIsNone((await pending).error)
++            s.cmd_id = f"c_{n+1:012d}"
++        c = parse_line("press #1", elements=s.elements.latest)
++        old_label = s.label
++        async def change_frame(label):
++            await old_label(label)
++            await s.receive(jpeg(2))
++            await s.receive(event("ax.elements", **table(2, "t2")))
++        with patch.object(s, "label", side_effect=change_frame):
++            result = await sink.execute(c, f)
++        self.assertEqual(result.error, "stale_target")
++        self.assertEqual(len([e for e in self.events if e["type"]=="computer.commands"]), 2)
++        await s.close()
++
++    async def test_existing_safety_confirmation_not_bypassed_by_desktop_scope(self):
++        s = await self.create()
++        await self.approve(s)
++        await s.receive(jpeg(1))
++        data = table(1)
++        data["elements"][1]["title"] = "Send"
++        await s.receive(event("ax.elements", **data))
++        command = parse_line("press #2", elements=s.elements.latest)
++        gate = WireGate(s, None)
++        verdict = await gate.assess(command, None, "Tidy the synthetic form")
++        self.assertEqual(verdict.action, "confirm")
++        self.assertTrue(s.confirmations)
++        s.cmd_id = "c_000000000001"
++        pending = asyncio.create_task(gate.finalize(command, verdict))
++        for _ in range(20):
++            await asyncio.sleep(0)
++            requests = [e for e in self.events if e["type"] == "confirm.request"]
++            if requests:
++                break
++        self.assertTrue(requests)
++        self.assertIn("Send", requests[-1]["data"]["summary"])
++        await s.receive(event("confirm.reply", confirm_id=requests[-1]["data"]["confirm_id"], approved=False))
++        self.assertEqual((await pending).action, "deny")
++        self.assertFalse(any(e["type"] == "computer.commands" for e in self.events))
++        await s.close()
++
++    async def test_legacy_target_and_unbound_table_rules_unchanged(self):
++        s = self.make()
++        await s.create({"mode": "background", "modes": ["background"], "target_app": "Fixture"})
++        self.assertTrue(s.scripted_ok("background"))
++        self.assertFalse(s.elements.strict_frames)
++        await s.receive(event("ax.elements", **table(1)))
++        await s.receive(event("ax.elements", **(table(2) | {"unchanged": True})))
++        self.assertEqual(s.elements.latest.frame_seq, 2)
++        await s.close()
++        s = self.make()
++        await s.create({"mode": "background", "modes": ["background"]})
++        self.assertFalse(s.scripted_ok("background"))
++        with self.assertRaises(ValueError):
++            await s.receive(event("ax.elements", **table(1)))
++        with self.assertRaises(ValueError):
++            await s.receive(event("desktop.consent", approved=True))
++        await s.close()
++        s = self.make(local=True)
++        s.owner = False
++        with self.assertRaises(ValueError):
++            await s.create({"mode":"drive","modes":["drive"],"drive_consent":True})
++        await s.close()
++
++    async def test_single_typed_user_launch_and_prompt_without_model_network(self):
++        s = await self.create()
++        await self.approve(s)
++        await s.receive(jpeg(1))
++        with patch.object(s, "require_key"), patch("freefall.server.session.scripted", return_value=False), patch.object(s, "brain", return_value=SimpleNamespace()), patch.object(s, "plan", new=AsyncMock()):
++            await s.receive(event("input.text.append", text="click synthetic app"))
++            await s.job
++            self.assertTrue(s.desktop_task_started)
++            with self.assertRaises(ValueError):
++                await s.receive(event("input.text.append", text="second task"))
++        await s.close()
++
++
++if __name__ == "__main__":
++    unittest.main()

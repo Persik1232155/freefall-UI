@@ -61,6 +61,7 @@ cd "$desktop/src-tauri"
 find ../ui -type f -print0 | sort -z | xargs -0 sha256sum > "$tmp/ui.sha256"
 bash "$desktop/scripts/test-preflight.sh"
 bash "$desktop/scripts/test-launcher.sh"
+export FREEFALL_DESKTOP_BACKGROUND_CANDIDATE=1
 cargo test --release --locked --features tauri/custom-protocol
 cargo build --release --locked --features tauri/custom-protocol
 sha256sum -c "$tmp/ui.sha256"

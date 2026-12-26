@@ -699,5 +699,16 @@
   "Private app control requires the Linux accessibility service (at-spi2-core). Check that it is installed and available in your desktop session before retrying.": "Le contrôle d’une application isolée nécessite le service d’accessibilité de Linux (at-spi2-core). Vérifiez qu’il est installé et disponible dans votre session de bureau avant de réessayer.",
   "The Windows temporary folder path is too long for OpenCode. Choose a shorter user-owned temporary folder, then restart Freefall.": "Le chemin du dossier temporaire Windows est trop long pour OpenCode. Choisissez un dossier temporaire plus court dont vous êtes propriétaire, puis redémarrez Freefall.",
   "The private compatible OpenCode profile could not be prepared. No task started.": "Impossible de préparer le profil privé compatible OpenCode. Aucune tâche n’a été lancée.",
-  "Stopped": "Arrêté"
+  "Windows uses the topmost visible app with this executable name. Close other instances first.": "Windows utilise l’application visible au premier plan portant ce nom d’exécutable. Fermez d’abord les autres instances.",
+  "Use the app executable name on Windows, not a PID (for example notepad.exe).": "Sous Windows, utilisez le nom de l’exécutable de l’application, pas un PID (par exemple notepad.exe).",
+  "Screenshot width is managed by the original Windows engine.": "La largeur des captures est gérée par le moteur Windows d’origine.",
+  "Stopped": "Arrêté",
+  "Whole-desktop background control": "Contrôle en arrière-plan de tout le bureau",
+  "Whole-desktop background control is not available on this system. No task can start.": "Le contrôle en arrière-plan de tout le bureau est indisponible sur ce système. Aucune tâche ne peut démarrer.",
+  "Screen and application contents may be shared with the selected model. Actions may affect any supported app on this desktop. Freefall uses a separate virtual cursor and does not move your physical pointer. Stop remains available.": "Le contenu de l’écran et des applications peut être transmis au modèle sélectionné. Les actions peuvent affecter toute application compatible du bureau. Freefall utilise un curseur virtuel distinct sans déplacer votre pointeur physique. Vous pouvez toujours arrêter la tâche.",
+  "Describe a task for Freefall to carry out on your desktop.": "Décrivez une tâche à effectuer par Freefall sur votre bureau.",
+  "Load prompt": "Charger la demande",
+  "This saved task used a different interaction scope. Load its prompt into a whole-desktop task? Nothing starts until you approve the task and separate native consent.": "Cette tâche enregistrée utilisait un autre périmètre d’interaction. Charger sa demande pour tout le bureau ? Rien ne démarre avant la confirmation de la tâche et le consentement natif distinct.",
+  "Desktop control consent": "Consentement au contrôle du bureau",
+  "Allow desktop control": "Autoriser le contrôle du bureau"
 }
