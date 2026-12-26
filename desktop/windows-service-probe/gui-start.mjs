@@ -8,6 +8,7 @@ import {mkdir,writeFile,copyFile,rm,realpath,access,readFile} from 'node:fs/prom
 import {DatabaseSync} from 'node:sqlite';
 import path from 'node:path';
 import {groundedEditorField} from './grounded-editor.mjs';
+import {terminalUiEvidence} from './terminal-ui-evidence.mjs';
 assert.equal(process.platform,'win32');
 assert.equal(process.env.GITHUB_ACTIONS,'true');assert.equal(process.env.FREEFALL_CI_LOOPBACK_GUARD,'1');
 const probe=path.resolve(process.env.FREEFALL_WIN_PROBE),oldCLI=path.resolve(process.env.FREEFALL_OPENCODE_230),desktop=path.resolve(process.env.FREEFALL_WIN_DESKTOP),python=path.resolve(process.env.FREEFALL_WIN_CORE_PYTHON),managedCLI=path.resolve(process.env.FREEFALL_WIN_MANAGED_CLI),analyzer=path.resolve('desktop/windows-service-probe/verify-image.py'),editorBinary=path.resolve(process.env.FREEFALL_WIN_EDITOR);
@@ -228,18 +229,39 @@ try{
      return await eventually(()=>{const q=ps(classify);if(q.status===2)return false;assert.equal(q.status,0,'Native sanitized report classification failed');return JSON.parse(q.stdout.trim());},'Fresh sanitized native terminal report',10000);
    }finally{ps("$ErrorActionPreference='Stop';Set-Clipboard -Value ''");}
  };
+
+ const awaitTerminalProjection=async(outcome,timeout)=>{
+   const deadline=Date.now()+timeout,other=outcome==='stopped'?'error':'stopped';let last=null,lastOther=null;
+   while(Date.now()<deadline){
+     try{const native=snapshot();last=terminalUiEvidence(native,outcome);lastOther=terminalUiEvidence(native,other);if(last.ok)return last;if(lastOther.ok)break;}catch{}
+     await wait(250);
+   }
+   console.log('Native terminal projection mismatch',JSON.stringify({expected:outcome,observed:last,opposite:lastOther,gateway:gatewayEvidence(),counts:ownedCoreCounts()}));
+   throw Error('Actual native terminal projection not verified: '+outcome);
+ };
+ const terminalFailureEvidence=async(expected,knownReport=null)=>{
+   let current=knownReport;try{if(!current)current=await copyCurrentNativeOutcome();}catch{}
+   console.log('Actual native terminal failure evidence',JSON.stringify({expected,report:current,gateway:gatewayEvidence(),counts:ownedCoreCounts()}));
+ };
  const verifyHeldStop=async(method,n,previous=null)=>{
    await eventually(()=>{const info=freshApprovalInfo();if(issues.length||info.labels?.includes('Error'))throw Error('Native stop fixture failed before Stop');return info.modal==='closed'&&calls===n&&captured.length===n&&gatewayStage==='held-for-stop'&&found('Stop','Button','exact','stop-task').length===1;},'Actual held native request and visible Stop',90000);
    assert.equal(await readFile(editorFile,'utf8'),'');assert.equal(ended,0);assert.equal(closed,n-1);
    const active=await copyCurrentNativeOutcome();assert.equal(active.active,'yes');assert(/^[1-9][0-9]*$/.test(active.run));assert.equal(active.terminal,'none');assert.equal(active.outcome,'none');if(previous!==null)assert(Number(active.run)>Number(previous),'Old native stopped receipt survived new task');
    await click('Assistant','Button');await eventually(()=>found('Stop','Button','exact','stop-task').length===1,'Actual composer restored with Stop');
    if(method==='composer')await click('Stop','Button','exact','stop-task');else{const r=uia('escape-stop','Stop','Button','exact','','stop-task');assert(r.ok&&r.id==='stop-task'&&r.method==='native-escape-twice');console.log('PASS native focused Escape twice');}
-   await eventually(()=>{const items=controls();return !modalTitle(items)&&!items.some(x=>x.Id==='stop-task'&&x.Enabled)&&items.some(x=>x.Id==='footer-status'&&x.Name==='Stopped')&&items.some(x=>x.Id!=='footer-status'&&x.Name==='Stopped')&&!items.some(x=>x.Name==='Error'&&x.Type==='Text');},'Actual distinct native Stopped status and footer',30000);
-   await eventually(()=>closed===n,'Actual held peer EOF after Stop',30000);await wait(1800);
-   assert.equal(calls,n);assert.equal(captured.length,n);assert.equal(closed,n);assert.equal(ended,0);assert.equal(issues.length,0);assert.equal(await readFile(editorFile,'utf8'),'');
-   const terminalReceipts=await originalTerminalReceipts();assert(terminalReceipts.available&&terminalReceipts.owner&&terminalReceipts.accepted&&terminalReceipts.commandsOk===0&&terminalReceipts.commandsFailed===0,'No-action original terminal receipt not verified');
-   const terminal=await copyCurrentNativeOutcome();assert.deepEqual(terminal,{active:'no',run:active.run,terminal:active.run,outcome:'stopped'});
-   console.log('PASS actual installed Windows '+method+' Stop: matching native run, old terminal cleared, peer EOF, quiet, no action and distinct visible Stopped',JSON.stringify({active,terminal,calls,closed,terminalReceipts}));return active.run;
+   let terminal=null;
+   try{
+     const projection=await awaitTerminalProjection('stopped',30000);
+     await eventually(()=>closed===n,'Actual held peer EOF after Stop',30000);await wait(1800);
+     const editorUnchanged=await readFile(editorFile,'utf8')==='';
+     const terminalReceipts=await originalTerminalReceipts();
+     terminal=await copyCurrentNativeOutcome();
+     console.log('Actual native '+method+' Stop evidence',JSON.stringify({active,terminal,projection,calls,closed,ended,captured:captured.length,issues:issues.length,editorUnchanged,terminalReceipts}));
+     assert.equal(calls,n);assert.equal(captured.length,n);assert.equal(closed,n);assert.equal(ended,0);assert.equal(issues.length,0);assert(editorUnchanged);
+     assert(terminalReceipts.available&&terminalReceipts.owner&&terminalReceipts.accepted&&terminalReceipts.commandsOk===0&&terminalReceipts.commandsFailed===0,'No-action original terminal receipt not verified');
+     assert.deepEqual(terminal,{active:'no',run:active.run,terminal:active.run,outcome:'stopped'});
+     console.log('PASS actual native Windows '+method+' Stop: matching native run, old terminal cleared, peer EOF, quiet, no action and distinct visible Stopped');return active.run;
+   }catch(err){await terminalFailureEvidence('stopped',terminal);throw err}
  };
  const nextScopedTask=async(previousCalls,reference)=>{
    await click('New task','Button');await waitText('Assistant');
@@ -252,12 +274,19 @@ try{
    await coreConsentState();assert.equal(calls,previousCalls);assert(attestEditor());coreApproved=true;await click('Allow this recipient','Button','exact','dialog-confirm');
  };
  const verifyInvalidTerminal=async(previous)=>{
-   await eventually(()=>{const items=controls();return !modalTitle(items)&&items.some(x=>x.Name==='Error'&&x.Type!=='Button')&&!items.some(x=>x.Id==='stop-task'&&x.Enabled)&&items.some(x=>x.Id==='footer-status'&&x.Name!=='Stopped')&&!items.some(x=>x.Name==='Stopped'&&x.Type==='Text');},'Actual invalid DSL shows Error rather than stale Stopped',120000);
-   await eventually(()=>calls>=3&&closed===calls&&ended===calls-2,'Bounded invalid DSL requests closed',30000);
-   const n=calls;await wait(1800);assert.equal(calls,n);assert(n<=10&&issues.length===0);assert.equal(captured.length,n);assert(captured.slice(2).every(x=>x.element?.role==='field'));assert.equal(await readFile(editorFile,'utf8'),'');
-   const terminalReceipts=await originalTerminalReceipts();assert(terminalReceipts.available&&terminalReceipts.owner&&terminalReceipts.accepted&&terminalReceipts.commandsOk===0,'Invalid command affected native editor');
-   const terminal=await copyCurrentNativeOutcome();assert.equal(terminal.active,'no');assert.equal(terminal.run,terminal.terminal);assert(Number(terminal.run)>Number(previous));assert.equal(terminal.outcome,'error');
-   console.log('PASS actual installed Windows invalid DSL terminal Error, no stale Stopped or native side effect',JSON.stringify({terminal,calls:n,ended,closed,terminalReceipts}));
+   let terminal=null;
+   try{
+     const projection=await awaitTerminalProjection('error',120000);
+     await eventually(()=>calls>=3&&closed===calls&&ended===calls-2,'Bounded invalid DSL requests closed',30000);
+     const n=calls;await wait(1800);
+     const editorUnchanged=await readFile(editorFile,'utf8')==='';
+     const terminalReceipts=await originalTerminalReceipts();terminal=await copyCurrentNativeOutcome();
+     console.log('Actual native Windows invalid DSL evidence',JSON.stringify({terminal,projection,calls:n,ended,closed,captured:captured.length,issues:issues.length,editorUnchanged,terminalReceipts}));
+     assert.equal(calls,n);assert(n<=10&&issues.length===0);assert.equal(captured.length,n);assert(captured.slice(2).every(x=>x.element?.role==='field'));assert(editorUnchanged);
+     assert(terminalReceipts.available&&terminalReceipts.owner&&terminalReceipts.accepted&&terminalReceipts.commandsOk===0,'Invalid command affected native editor');
+     assert.equal(terminal.active,'no');assert.equal(terminal.run,terminal.terminal);assert(Number(terminal.run)>Number(previous));assert.equal(terminal.outcome,'error');
+     console.log('PASS actual native Windows invalid DSL terminal Error, no stale Stopped or native side effect');
+   }catch(err){await terminalFailureEvidence('error',terminal);throw err}
  };
  const coreConsentState=async()=>{
    let lastSignal='',lastCount='',lastCountAt=0;
