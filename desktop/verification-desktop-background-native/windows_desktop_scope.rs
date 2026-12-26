@@ -243,3 +243,22 @@ pub fn redact_unapproved(snapshot: &DesktopSnapshot) -> Result<Vec<[f64;4]>, &'s
     }
     Ok(redactions)
 }
+
+pub fn snapshot_diagnostic(display:u32, region:DesktopRect)->&'static str {
+    if display==0 || region.w==0 || region.h==0 {return "display_region_invalid"}
+    if !ordinary_input_desktop(){return "nonordinary_input_desktop"}
+    let Ok(h)= (unsafe {OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,false,GetCurrentProcessId())}) else {return "client_process_query_failed"};
+    let process=Handle(h);
+    let mut raw=HANDLE::default();
+    if unsafe{OpenProcessToken(process.0,TOKEN_QUERY,&mut raw)}.is_err(){return "client_token_query_failed"}
+    let token=Handle(raw);
+    match fixed_token_info::<u32>(token.0,TokenElevation){Some(0)=>{},Some(_)=>return "client_token_elevated",None=>return "client_elevation_unverified"}
+    match fixed_token_info::<u32>(token.0,TokenUIAccess){Some(0)=>{},Some(_)=>return "client_token_uiaccess",None=>return "client_uiaccess_unverified"}
+    match fixed_token_info::<u32>(token.0,TokenSessionId){Some(0)=>return "client_session_zero",Some(_)=>{},None=>return "client_session_unverified"}
+    if token_identity(unsafe{GetCurrentProcessId()}).is_none(){return "client_integrity_or_logon_unverified"}
+    let raws=probe::raw_windows();
+    if raws.is_empty(){return "window_enumeration_empty"}
+    if raws.iter().any(|w|w.visible&&!w.cloaked&&!w.iconic&&rect_of(w).is_none()){return "visible_window_geometry_unverified"}
+    if !ordinary_input_desktop(){return "input_desktop_changed"}
+    "snapshot_other_or_transient"
+}

@@ -51,7 +51,7 @@ fn actual_two_ordinary_windows_scoped_pointer_and_stop(){
  let mut scope=DesktopScope::new(approval);let clock=Instant::now();
  let cursor_before=cursor();let foreground_before=unsafe{GetForegroundWindow()};
  for (seq,fixture,hwnd) in [(1,&a,aw),(2,&b,bw)]{
-  let before=desktop_scope::snapshot(1,region);assert!(before.complete,"native snapshot unavailable; no input");
+  let before=desktop_scope::snapshot(1,region);if !before.complete{println!("DESKTOP_SAFE_DIAGNOSTIC {}",desktop_scope::snapshot_diagnostic(1,region));}assert!(before.complete,"native snapshot unavailable; no input");
   assert!(before.windows.iter().all(|w|!w.eligible||w.owner.is_some_and(|o|o.pid==a.child.id()||o.pid==b.child.id())),"nonfixture window eligible; no capture");
   let captured=capture.grab_desktop(1,&plan).expect("actual fresh eligible-fixture capture");
   assert_eq!(captured.before,before);assert_eq!(captured.before,captured.after);assert!(captured.frame.owner.is_none()&&!captured.frame.jpeg.is_empty());
