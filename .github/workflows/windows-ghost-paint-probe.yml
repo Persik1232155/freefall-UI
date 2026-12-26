@@ -43,7 +43,7 @@ jobs:
           function Await([string]$path,[int]$seconds,$child=$null){$end=[DateTime]::UtcNow.AddSeconds($seconds);while(!(Test-Path -LiteralPath $path)){if(($child -and $child.HasExited) -or [DateTime]::UtcNow -gt $end){$stageFile=Join-Path $root 'ghost-stage';$stage=if(Test-Path $stageFile){Get-Content $stageFile -Raw}else{'none'};if($stage -notmatch '^[a-z-]{1,60}$'){$stage='unknown'};Write-Host ('Safe native stage='+$stage+' exited='+[bool]($child -and $child.HasExited));throw 'Native stage timeout or exit'};Start-Sleep -Milliseconds 100}}
           try{
             Await (Join-Path $root 'probe-ready') 30
-            $o=Start-Process $ps -ArgumentList @('-NoProfile','-NonInteractive','-File',('"'+$script+'"'),'-TargetPid',$p.Id,'-Root',('"'+$root+'"')) -PassThru
+            $o=Start-Process $ps -WindowStyle Hidden -ArgumentList @('-NoProfile','-NonInteractive','-File',('"'+$script+'"'),'-TargetPid',$p.Id,'-Root',('"'+$root+'"')) -PassThru
             Await (Join-Path $root 'ghost-ready') 15 $o
             Start-Sleep -Milliseconds 500
             [IO.File]::WriteAllText((Join-Path $root 'ghost-armed'),'armed')
@@ -51,7 +51,7 @@ jobs:
             Start-Sleep -Seconds 3
             $decoy=Join-Path $root 'decoy'
             New-Item -ItemType Directory -Force $decoy|Out-Null
-            $d=Start-Process $ps -ArgumentList @('-NoProfile','-NonInteractive','-File',('"'+$script+'"'),'-TargetPid',$p.Id,'-Root',('"'+$decoy+'"')) -PassThru
+            $d=Start-Process $ps -WindowStyle Hidden -ArgumentList @('-NoProfile','-NonInteractive','-File',('"'+$script+'"'),'-TargetPid',$p.Id,'-Root',('"'+$decoy+'"')) -PassThru
             if(!$d.WaitForExit(15000)){Stop-Process -Id $d.Id -Force;throw 'Decoy observer did not reject'}
             if($d.ExitCode -eq 0 -or (Get-Content (Join-Path $decoy 'ghost-stage') -Raw) -ne 'pre-consent-visible'){throw 'Visible decoy oracle accepted'}
             Remove-Item -LiteralPath (Join-Path $root 'paint-show')

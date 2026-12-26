@@ -16,6 +16,8 @@ public static class GhostFixture {
  [StructLayout(LayoutKind.Sequential)] public struct Point {public int X,Y;}
  [StructLayout(LayoutKind.Sequential)] public struct Rect {public int L,T,R,B;}
  public delegate bool EnumProc(IntPtr h,IntPtr data);
+ [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+ [DllImport("user32.dll")] public static extern IntPtr GetThreadDpiAwarenessContext();
  [DllImport("user32.dll")] public static extern IntPtr GetDC(IntPtr h);
  [DllImport("user32.dll")] public static extern int ReleaseDC(IntPtr h,IntPtr dc);
  [DllImport("gdi32.dll",SetLastError=true)] public static extern bool BitBlt(IntPtr dst,int x,int y,int w,int h,IntPtr src,int sx,int sy,uint rop);
@@ -35,6 +37,14 @@ public static class GhostFixture {
  public static IntPtr[] Find(int pid){return FindAll(pid,true);}
  public static string SurfaceKind(Point p,int pid){var h=GetAncestor(WindowFromPoint(p),2);uint owner;GetWindowThreadProcessId(h,out owner);var t=new StringBuilder(128);GetWindowText(h,t,t.Capacity);return owner!=pid?"different-pid":t.ToString()=="Freefall synthetic paint surface"?"expected":t.ToString()=="Synthetic paint surface"?"document-title":"other-owned-title";}
  public static bool OwnedSurface(Point p,int pid){var k=SurfaceKind(p,pid);return k=="expected"||k=="document-title";}
+ public static IntPtr[] Surfaces(int pid){var found=new List<IntPtr>();EnumWindows((h,p)=>{uint id;GetWindowThreadProcessId(h,out id);if(id==pid&&IsWindowVisible(h)){var t=new StringBuilder(128);GetWindowText(h,t,t.Capacity);if(t.ToString()=="Freefall synthetic paint surface"||t.ToString()=="Synthetic paint surface")found.Add(h);}return true;},IntPtr.Zero);return found.ToArray();}
+ public static string GeometryKind(IntPtr ghost,IntPtr surface,int pid){
+  Rect r,s;if(!GetWindowRect(ghost,out r)||!GetWindowRect(surface,out s))return "rect-unavailable";
+  if(r.L<s.L||r.T<s.T||r.R>s.R||r.B>s.B||r.R-r.L<24||r.B-r.T<24)return "not-contained";
+  var p=new Point{X=r.L+12,Y=r.T+12};if(GetAncestor(GetForegroundWindow(),2)!=surface)return "not-foreground";
+  if(GetAncestor(WindowFromPoint(p),2)!=surface)return "point-not-surface";
+  uint actual;GetWindowThreadProcessId(surface,out actual);return actual==pid?"exact-owned":"different-pid";
+ }
  public static bool OldRejected(Rect r) {
   using(var b=new Bitmap(r.R-r.L,r.B-r.T))using(var g=Graphics.FromImage(b)){try{g.CopyFromScreen(r.L,r.T,0,0,b.Size,CopyPixelOperation.SourceCopy|CopyPixelOperation.CaptureBlt);return false;}catch(System.ComponentModel.InvalidEnumArgumentException){return true;}}
  }
@@ -81,6 +91,15 @@ Stage 'hidden-window'
 $hidden=@([GhostFixture]::FindAll($TargetPid,$false))
 if($hidden.Count -ne 1){throw 'Expected exact hidden owned cursor'}
 Stage 'hidden-geometry'
+$surface=@([GhostFixture]::Surfaces($TargetPid))
+if($surface.Count -ne 1){Stage 'synthetic-surface-not-unique';throw 'Expected one native owned background'}
+$geometryBefore=[GhostFixture]::GeometryKind($hidden[0],$surface[0],$TargetPid)
+$priorDpi=[GhostFixture]::SetThreadDpiAwarenessContext([IntPtr](-4))
+if($priorDpi -eq [IntPtr]::Zero){Stage 'dpi-context-unavailable';throw 'Native physical DPI context unavailable'}
+$geometryAfter=[GhostFixture]::GeometryKind($hidden[0],$surface[0],$TargetPid)
+Stage ('geometry-'+$geometryAfter)
+if($geometryAfter -ne 'exact-owned'){throw 'Exact hidden cursor and owned synthetic surface geometry not attested'}
+if(![GhostFixture]::GetCursorPos([ref]$baseline)){throw 'Physical native pointer unavailable'}
 $rect=New-Object GhostFixture+Rect
 if(![GhostFixture]::GetWindowRect($hidden[0],[ref]$rect)){throw 'Hidden cursor geometry unavailable'}
 $probePoint=New-Object GhostFixture+Point;$probePoint.X=$rect.L+12;$probePoint.Y=$rect.T+12
@@ -117,4 +136,4 @@ $after=New-Object GhostFixture+Rect
 if(![GhostFixture]::GetWindowRect($hidden[0],[ref]$after)){throw 'After-hide cursor geometry unavailable'}
 [GhostFixture]::After($after)
 Stage 'finished'
-[IO.File]::WriteAllText($out,([pscustomobject]@{visible=$visible;painted=$painted;paintErrors=$paintErrors;oldRejected=$oldRejected;exactBand=[GhostFixture]::ExactBand;transparentCorners=[GhostFixture]::TransparentCorners;opaqueSamples=[GhostFixture]::OpaqueSamples;hiddenBaseline=[GhostFixture]::HiddenBaseline;afterEqual=[GhostFixture]::AfterEqual;clickThrough=$clickThrough;pointerStable=$pointerStable;notFocused=$notFocused;multiple=$multiple;preConsent=$preConsent} | ConvertTo-Json -Compress))
+[IO.File]::WriteAllText($out,([pscustomobject]@{visible=$visible;painted=$painted;paintErrors=$paintErrors;oldRejected=$oldRejected;exactBand=[GhostFixture]::ExactBand;transparentCorners=[GhostFixture]::TransparentCorners;opaqueSamples=[GhostFixture]::OpaqueSamples;geometryBefore=$geometryBefore;geometryAfter=$geometryAfter;hiddenBaseline=[GhostFixture]::HiddenBaseline;afterEqual=[GhostFixture]::AfterEqual;clickThrough=$clickThrough;pointerStable=$pointerStable;notFocused=$notFocused;multiple=$multiple;preConsent=$preConsent} | ConvertTo-Json -Compress))
