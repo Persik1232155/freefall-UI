@@ -125,10 +125,33 @@ function WaitText([int]$TargetPid,[string]$Text,[int]$Seconds=45) {
   throw ('Actual UI expected static label unavailable: '+$Text)
 }
 function Click([int]$TargetPid,[string]$Name,[string]$Id='') {
-  $args=@('-NoProfile','-File',$tool,'-TargetPid',$TargetPid,'-Operation','click','-Name',$Name,'-Type','Button')
-  if($Id){$args+=@('-AutomationId',$Id)}
-  $null=& powershell.exe @args 2>$null
-  if($LASTEXITCODE -ne 0){throw ('Actual UI click failed: '+$Name)}
+  $deadline=(Get-Date).AddSeconds(30)
+  while((Get-Date) -lt $deadline){
+    $ui=Snapshot $TargetPid
+    if(!$ui){Start-Sleep -Milliseconds 400;continue}
+    $matches=@($ui.controls|Where-Object {$_.Enabled -and $_.Name -ceq $Name -and (!$Id -or $_.Id -ceq $Id) -and $_.Type -in @('Button','Hyperlink','ListItem') -and $_.Bounds[2] -ge 2 -and $_.Bounds[3] -ge 2})
+    $bounds=''
+    if($Name -cin @('Diagnostics','Models & providers','Assistant') -and !$Id -and $matches.Count -gt 1){
+      $ordered=@($matches|Sort-Object {$_.Bounds[0]})
+      if($ordered[1].Bounds[0]-$ordered[0].Bounds[0] -lt 100){throw ('Owned navigation candidates have no unique sidebar geometry: '+$Name)}
+      $matches=@($ordered[0])
+      $bounds=$matches[0].Bounds -join ','
+    }
+    if($matches.Count -ne 1){Start-Sleep -Milliseconds 400;continue}
+    $target=$matches[0]
+    $args=@('-NoProfile','-File',$tool,'-TargetPid',$TargetPid,'-Operation','click','-Name',$target.Name,'-Type',$target.Type)
+    if($Id){$args+=@('-AutomationId',$Id)}
+    if($bounds){$args+=@('-ExactBounds',$bounds)}
+    $reply=& powershell.exe @args 2>$null
+    if($LASTEXITCODE -eq 0){
+      $receipt=$reply|ConvertFrom-Json
+      if(!$receipt.ok -or $receipt.name -cne $Name -or $receipt.type -cne $target.Type -or ($Id -and $receipt.id -cne $Id)){throw ('Native action receipt mismatch '+$Name)}
+      Write-Host ('OWNED_UI_ACTION '+$Name+' role='+$receipt.type+' method='+$receipt.method+' bounds='+($receipt.bounds -join ','))
+      return
+    }
+    Start-Sleep -Milliseconds 400
+  }
+  throw ('Actual UI click failed: '+$Name)
 }
 function TypeField([int]$TargetPid,[string]$Name,[string]$Id,[string]$Value){
   $null=& powershell.exe -NoProfile -File $tool -TargetPid $TargetPid -Operation type -Name $Name -Type Edit -AutomationId $Id -Value $Value 2>$null
@@ -179,7 +202,7 @@ function ActualUI([string]$label,[string]$expectedReason='',[bool]$model=$false)
       Click $targetPid 'Assistant'
       $null=WaitText $targetPid 'fixture-integrity-only'
       TypeField $targetPid 'Your task' 'prompt' 'Synthetic readiness fixture. Do not perform any action.'
-      $ui=WaitText $targetPid 'Start task'
+      $ui=WaitText $targetPid 'Start'
       $start=@($ui.controls|Where-Object {$_.Id -ceq 'start-task'})
       if($start.Count -ne 1){throw 'Actual Start control not independently identified'}
       if($reason -cne 'ready'){
@@ -187,7 +210,7 @@ function ActualUI([string]$label,[string]$expectedReason='',[bool]$model=$false)
         Write-Host 'ACTUAL_MODEL_SELECTION PASS; ACTUAL_START_FAIL_CLOSED PASS; active consent/Stop not run on unavailable ordinary desktop'
       }else{
         if(!$start[0].Enabled){throw 'Ready model Start unexpectedly disabled'}
-        Click $targetPid 'Start task' 'start-task'
+        Click $targetPid 'Start' 'start-task'
         $null=WaitText $targetPid 'Start task?'
         Click $targetPid 'Start task' 'dialog-confirm'
         $null=WaitText $targetPid 'Desktop control consent' 45

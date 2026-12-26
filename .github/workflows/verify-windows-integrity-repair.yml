@@ -234,6 +234,60 @@ jobs:
           $built=(Resolve-Path 'desktop/src-tauri/target/release/freefall-desktop.exe').Path
           python -c "import hashlib,pathlib,sys; original=pathlib.Path(sys.argv[1]).read_bytes(); packaged=pathlib.Path(sys.argv[2]).read_bytes(); token=b'__TAURI_BUNDLE_TYPE_VAR_UNK'; replacement=b'__TAURI_BUNDLE_TYPE_VAR_NSS'; offset=original.find(token); assert offset>=0 and len(token)==len(replacement); expected=original[:offset]+replacement+original[offset+len(token):]; assert packaged==expected, 'NSIS app differs beyond the exact official Tauri bundle type token'; print('PASS exact compiled NSIS binary with sole official NSS token replacement, offset',offset,'packaged SHA256',hashlib.sha256(packaged).hexdigest())" "$built" "$($apps[0].FullName)"
           if($LASTEXITCODE){exit $LASTEXITCODE}
+      - name: Stage integrity-checked Windows EXE as private NOT VERIFIED draft
+        if: success()
+        id: stage_private
+        continue-on-error: true
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:GITHUB_REPOSITORY -cne 'Persik1232155/freefall-UI' -or $env:GITHUB_REF -cne 'refs/heads/verify-windows-integrity-repair') { throw 'Unexpected release staging scope' }
+          $tag = ('desktop-v0.5.8-windows-integrity-repair-dev-'+$env:GITHUB_RUN_ID)
+          $repo = $env:GITHUB_REPOSITORY
+          $api = "https://api.github.com/repos/$repo"
+          $headers = @{ Authorization = ("Bearer " + $env:GH_TOKEN); Accept = 'application/vnd.github+json'; 'X-GitHub-Api-Version' = '2022-11-28' }
+          $candidate = "$env:RUNNER_TEMP/freefall-windows-candidate"
+          $names = @('Freefall-Desktop-0.5.8-integrity-repair-DEV-windows-x86_64-setup.exe','SHA256SUMS-windows-0.5.8.txt','CORE-BUILD-windows.txt','opencode-companion.manifest')
+          foreach($name in $names){if(!(Test-Path -LiteralPath (Join-Path $candidate $name) -PathType Leaf)){throw "Verified staging file missing: $name"}}
+          $sums=@{}
+          foreach($line in Get-Content -LiteralPath (Join-Path $candidate 'SHA256SUMS-windows-0.5.8.txt')){
+            if($line -cnotmatch '^([a-f0-9]{64})  (Freefall-Desktop-0\.5\.8-integrity-repair-DEV-windows-x86_64-setup\.exe)$'){throw 'Invalid installer digest record'}
+            if($sums.ContainsKey($Matches[2])){throw 'Duplicate installer digest record'}
+            $sums[$Matches[2]]=$Matches[1]
+          }
+          if($sums.Count -ne 1){throw 'One NSIS installer digest required'}
+          foreach($entry in $sums.GetEnumerator()){
+            if((Get-FileHash -LiteralPath (Join-Path $candidate $entry.Key) -Algorithm SHA256).Hash.ToLowerInvariant() -cne $entry.Value){throw 'Installer digest changed since verified package gate'}
+          }
+          $existing = Invoke-WebRequest -Method Get -Uri "$api/git/ref/tags/$tag" -Headers $headers -SkipHttpErrorCheck
+          if([int]$existing.StatusCode -ne 404){throw 'Draft staging tag already exists or could not be checked; refusing overwrite'}
+          $body = @{tag_name=$tag;target_commitish=$env:GITHUB_SHA;name='[PRIVATE UNVERIFIED TEST] Freefall Desktop 0.5.8 Windows repair';draft=$true;prerelease=$false;generate_release_notes=$false;body="Private Windows repair candidate after exact native compile, extraction and package integrity only. Installed clean/upgrade/tamper and actual GUI verification pending; do not publish. Build source $env:GITHUB_SHA; run $env:GITHUB_RUN_ID. Content-addressed runtime and postinstall verification, exact provider selection projection, safe diagnostics. Actual ordinary multi-app control/model task quality not certified; native readiness remains fail-closed. Do not publish until root review and Linux first."} | ConvertTo-Json -Compress
+          $draft=Invoke-RestMethod -Method Post -Uri "$api/releases" -Headers $headers -ContentType 'application/json' -Body $body
+          if(!$draft.id -or !$draft.draft -or $draft.tag_name -cne $tag -or $draft.target_commitish -cne $env:GITHUB_SHA -or $draft.published_at){throw 'Server did not confirm the requested unpublished draft'}
+          [long]$releaseID=$draft.id
+          Write-Host ("PRIVATE_DRAFT_ID=$releaseID")
+          "WINDOWS_PRIVATE_DRAFT_ID=$releaseID" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          $release=Invoke-RestMethod -Uri "$api/releases/$releaseID" -Headers $headers
+          if($release.id -ne $releaseID -or !$release.draft -or $release.tag_name -cne $tag -or $release.published_at){throw 'Exact numeric draft verification failed'}
+          $expectedUpload="https://uploads.github.com/repos/$repo/releases/$releaseID/assets"
+          if(($draft.upload_url -replace '\{\?name,label\}$','') -cne $expectedUpload){throw 'Unexpected upload URL for verified private draft'}
+          foreach($name in $names){
+            $file=Get-Item -LiteralPath (Join-Path $candidate $name)
+            $sha=(Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            $uri=$expectedUpload+'?name='+[Uri]::EscapeDataString($name)
+            $asset=Invoke-RestMethod -Method Post -Uri $uri -Headers $headers -ContentType 'application/octet-stream' -InFile $file.FullName -TimeoutSec 900
+            if(!$asset.id -or $asset.name -cne $name -or $asset.state -cne 'uploaded' -or [long]$asset.size -ne $file.Length -or $asset.digest -cne ("sha256:"+$sha)){throw 'Server upload identity or digest mismatch'}
+            $actual=Invoke-RestMethod -Uri "$api/releases/assets/$($asset.id)" -Headers $headers
+            if($actual.id -ne $asset.id -or $actual.name -cne $name -or [long]$actual.size -ne $file.Length -or $actual.digest -cne ("sha256:"+$sha)){throw 'Numeric asset readback verification failed'}
+            Write-Host ("PRIVATE_ASSET_ID="+$actual.id+" NAME="+$name+" SIZE="+$file.Length+" DIGEST="+$actual.digest)
+          }
+          $release=Invoke-RestMethod -Uri "$api/releases/$releaseID" -Headers $headers
+          if(!$release.draft -or $release.published_at -or $release.tag_name -cne $tag -or $release.assets.Count -ne $names.Count){throw 'Final private draft readback mismatch'}
+          Write-Host ("PASS private NOT VERIFIED draft and integrity-checked server asset digests; release ID "+$releaseID)
+          "WINDOWS_EARLY_DRAFT_VERIFIED=1" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
       - name: Actual NSIS install, upgrade, prior uninstall race, trusted repair, tamper rejection and native Diagnostics
         shell: pwsh
         run: |
@@ -263,54 +317,8 @@ jobs:
           if($LASTEXITCODE){exit $LASTEXITCODE}
           if((Get-FileHash -LiteralPath $new -Algorithm SHA256).Hash.ToLowerInvariant() -cne $newSha){throw 'Exact package bytes changed during installed verification'}
           Write-Host 'PASS actual installed runtime integrity verification and unchanged exact installer bytes'
-      - name: Stage integrity-checked Windows EXE as private NOT VERIFIED draft
-        if: success()
+      - name: Require exact private staging after installed verification
+        if: always()
         shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          $ErrorActionPreference = 'Stop'
-          if ($env:GITHUB_REPOSITORY -cne 'Persik1232155/freefall-UI' -or $env:GITHUB_REF -cne 'refs/heads/verify-windows-integrity-repair') { throw 'Unexpected release staging scope' }
-          $tag = ('desktop-v0.5.8-windows-integrity-repair-dev-'+$env:GITHUB_RUN_ID)
-          $repo = $env:GITHUB_REPOSITORY
-          $api = "https://api.github.com/repos/$repo"
-          $headers = @{ Authorization = ("Bearer " + $env:GH_TOKEN); Accept = 'application/vnd.github+json'; 'X-GitHub-Api-Version' = '2022-11-28' }
-          $candidate = "$env:RUNNER_TEMP/freefall-windows-candidate"
-          $names = @('Freefall-Desktop-0.5.8-integrity-repair-DEV-windows-x86_64-setup.exe','SHA256SUMS-windows-0.5.8.txt','CORE-BUILD-windows.txt','opencode-companion.manifest')
-          foreach($name in $names){if(!(Test-Path -LiteralPath (Join-Path $candidate $name) -PathType Leaf)){throw "Verified staging file missing: $name"}}
-          $sums=@{}
-          foreach($line in Get-Content -LiteralPath (Join-Path $candidate 'SHA256SUMS-windows-0.5.8.txt')){
-            if($line -cnotmatch '^([a-f0-9]{64})  (Freefall-Desktop-0\.5\.8-integrity-repair-DEV-windows-x86_64-setup\.exe)$'){throw 'Invalid installer digest record'}
-            if($sums.ContainsKey($Matches[2])){throw 'Duplicate installer digest record'}
-            $sums[$Matches[2]]=$Matches[1]
-          }
-          if($sums.Count -ne 1){throw 'One NSIS installer digest required'}
-          foreach($entry in $sums.GetEnumerator()){
-            if((Get-FileHash -LiteralPath (Join-Path $candidate $entry.Key) -Algorithm SHA256).Hash.ToLowerInvariant() -cne $entry.Value){throw 'Installer digest changed since verified package gate'}
-          }
-          $existing = Invoke-WebRequest -Method Get -Uri "$api/git/ref/tags/$tag" -Headers $headers -SkipHttpErrorCheck
-          if([int]$existing.StatusCode -ne 404){throw 'Draft staging tag already exists or could not be checked; refusing overwrite'}
-          $body = @{tag_name=$tag;target_commitish=$env:GITHUB_SHA;name='[PRIVATE DEV - INSTALLED INTEGRITY VERIFIED] Freefall Desktop 0.5.8 Windows repair';draft=$true;prerelease=$false;generate_release_notes=$false;body="Private Windows repair candidate after exact package and actual clean/upgrade/tamper installed integrity gates. Build source $env:GITHUB_SHA; run $env:GITHUB_RUN_ID. Content-addressed runtime and postinstall verification, exact provider selection projection, safe diagnostics. Actual ordinary multi-app control/model task quality not certified; native readiness remains fail-closed. Do not publish until root review and Linux first."} | ConvertTo-Json -Compress
-          $draft=Invoke-RestMethod -Method Post -Uri "$api/releases" -Headers $headers -ContentType 'application/json' -Body $body
-          if(!$draft.id -or !$draft.draft -or $draft.tag_name -cne $tag -or $draft.target_commitish -cne $env:GITHUB_SHA -or $draft.published_at){throw 'Server did not confirm the requested unpublished draft'}
-          [long]$releaseID=$draft.id
-          Write-Host ("PRIVATE_DRAFT_ID=$releaseID")
-          "WINDOWS_PRIVATE_DRAFT_ID=$releaseID" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          $release=Invoke-RestMethod -Uri "$api/releases/$releaseID" -Headers $headers
-          if($release.id -ne $releaseID -or !$release.draft -or $release.tag_name -cne $tag -or $release.published_at){throw 'Exact numeric draft verification failed'}
-          $expectedUpload="https://uploads.github.com/repos/$repo/releases/$releaseID/assets"
-          if(($draft.upload_url -replace '\{\?name,label\}$','') -cne $expectedUpload){throw 'Unexpected upload URL for verified private draft'}
-          foreach($name in $names){
-            $file=Get-Item -LiteralPath (Join-Path $candidate $name)
-            $sha=(Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-            $uri=$expectedUpload+'?name='+[Uri]::EscapeDataString($name)
-            $asset=Invoke-RestMethod -Method Post -Uri $uri -Headers $headers -ContentType 'application/octet-stream' -InFile $file.FullName -TimeoutSec 900
-            if(!$asset.id -or $asset.name -cne $name -or $asset.state -cne 'uploaded' -or [long]$asset.size -ne $file.Length -or $asset.digest -cne ("sha256:"+$sha)){throw 'Server upload identity or digest mismatch'}
-            $actual=Invoke-RestMethod -Uri "$api/releases/assets/$($asset.id)" -Headers $headers
-            if($actual.id -ne $asset.id -or $actual.name -cne $name -or [long]$actual.size -ne $file.Length -or $actual.digest -cne ("sha256:"+$sha)){throw 'Numeric asset readback verification failed'}
-            Write-Host ("PRIVATE_ASSET_ID="+$actual.id+" NAME="+$name+" SIZE="+$file.Length+" DIGEST="+$actual.digest)
-          }
-          $release=Invoke-RestMethod -Uri "$api/releases/$releaseID" -Headers $headers
-          if(!$release.draft -or $release.published_at -or $release.tag_name -cne $tag -or $release.assets.Count -ne $names.Count){throw 'Final private draft readback mismatch'}
-          Write-Host ("PASS private NOT VERIFIED draft and integrity-checked server asset digests; release ID "+$releaseID)
-          "WINDOWS_EARLY_DRAFT_VERIFIED=1" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          if ('${{ steps.stage_private.outcome }}' -cne 'success') { throw 'Private test staging did not verify exact package assets' }

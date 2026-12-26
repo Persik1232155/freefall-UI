@@ -5,7 +5,8 @@ param(
   [ValidateSet('','Button','Edit','ComboBox','Text','CheckBox','Hyperlink','ListItem')][string]$Type='',
   [ValidateSet('exact','contains')][string]$Match='exact',
   [string]$Value='',
-  [string]$AutomationId=''
+  [string]$AutomationId='',
+  [string]$ExactBounds=''
 )
 $ErrorActionPreference='Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:FREEFALL_CI_LOOPBACK_GUARD -ne '1') { throw 'Synthetic Windows CI fixture only' }
@@ -52,6 +53,10 @@ public static class NativeFixtureFocus {
 '@
 $window=[Diagnostics.Process]::GetProcessById($TargetPid)
 $matches=@([NativeFixtureFocus]::MainWindows($TargetPid))
+if($ExactBounds){
+  if($Operation -cne 'click' -or $Name -cnotin @('Diagnostics','Models & providers','Assistant') -or $ExactBounds -cnotmatch '^-?\d+,-?\d+,\d+,\d+$'){throw 'Only exact observed owned navigation control bounds are permitted'}
+  $matches=@($matches|Where-Object {($_.Bounds -join ',') -ceq $ExactBounds})
+}
 if ($matches.Count -ne 1) { throw "Expected one visible Freefall main native window, found $($matches.Count) (process $TargetPid)" }
 $hwnd=[IntPtr]$matches[0]
 if ($hwnd -eq [IntPtr]::Zero -or ![NativeFixtureFocus]::IsWindowVisible($hwnd)) { throw 'Freefall native window is not visible' }
@@ -319,7 +324,7 @@ switch ($Operation) {
       ([System.Windows.Automation.TogglePattern]$pattern).Toggle();$method='Toggle'
     }
     if (!$method) {
-      if (!$AutomationId -or $target.Id -cne $AutomationId -or !$element.Current.IsEnabled -or $element.Current.IsOffscreen) {throw 'No supported native action pattern and no exact visible ID for physical fallback'}
+      if ((!$ExactBounds -and (!$AutomationId -or $target.Id -cne $AutomationId)) -or ($ExactBounds -and ($target.Bounds -join ',') -cne $ExactBounds) -or !$element.Current.IsEnabled -or $element.Current.IsOffscreen) {throw 'No supported native action pattern and no exact visible ID for physical fallback'}
       [void][NativeFixtureFocus]::SetForegroundWindow($hwnd)
       Start-Sleep -Milliseconds 100
       $b=$element.Current.BoundingRectangle
