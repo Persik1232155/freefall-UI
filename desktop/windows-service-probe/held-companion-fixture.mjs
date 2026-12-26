@@ -18,9 +18,11 @@ for(const d of ['config','data','cache','state','appdata','localappdata','temp',
 
 const modelAlias='claude-fable-5-1@default',wireID='fixture-vision-wire',providerID='fixture-gateway',key='synthetic-key-for-loopback-only',mode=process.argv[2]||'saved',envName='FIXTURE_API_KEY';assert(['saved','inline','env'].includes(mode));
 const png='iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAGUlEQVR4nGPUCKhgIAUwkaR6VMOohiGlAQARDQEQnT610QAAAABJRU5ErkJggg==';
-let calls=0,ended=0,closed=0,issues=[],captured=[],waiters=[],stage='startup',bridge=null;
+let calls=0,ended=0,closed=0,issues=[],captured=[],waiters=[],stage='startup',bridge=null,allowModel=false,blocked=[],timeline=Date.now(),afterStopAt=null;
 const gateway=http.createServer(async(req,res)=>{try{
- if(req.url==='/v1/models'){res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify({data:[{id:wireID}]}));return;}
+ const uri=new URL(req.url,'http://127.0.0.1');const method=['GET','POST','HEAD'].includes(req.method)?req.method:'other',kind=uri.pathname==='/v1/models'?(uri.search?'models-with-query':'models'):uri.pathname==='/v1/chat/completions'?'chat-completions':'other';
+ if(method==='GET'&&kind==='models'){res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify({data:[{id:wireID}]}));return;}
+ if(!allowModel){const receipt={stage,method,kind,elapsedMs:Date.now()-timeline,msAfterStop:afterStopAt===null?null:Date.now()-afterStopAt};blocked.push(receipt);console.log('Blocked actual unapproved or post-stop provider request',JSON.stringify(receipt));res.writeHead(403,{'Content-Type':'text/plain'});res.end('synthetic consent guard rejected');return;}
  const n=++calls;let raw='';for await(const chunk of req)raw+=chunk;const body=JSON.parse(raw);
  assert.equal(req.url,'/v1/chat/completions');assert.equal(body.model,wireID);assert.equal(req.headers.authorization,'Bearer '+key);
  assert(body.messages.some(m=>/data:image\/(?:png|jpeg);base64,/.test(JSON.stringify(m))));assert(body.messages.some(m=>JSON.stringify(m).includes('synthetic transient prompt')));
@@ -114,11 +116,12 @@ try{
  const ready=await read(30000);assert.equal(ready.type,'ready');assert.equal(ready.recipient,recipient);assert.equal(calls,0);
  for(let i=0;i<30&&counts(database(managed)).sessions!==1;i++)await wait(100);
  assert.equal(counts(database(managed)).sessions,1,'Exact managed dedicated session not observed');
+ allowModel=true;stage='first-consented-synthetic-request';
  const local=fetch('http://127.0.0.1:'+ready.port+'/v1/chat/completions',{method:'POST',headers:{Authorization:'Bearer '+ready.token,'Content-Type':'application/json'},body:JSON.stringify({model:ready.model,stream:true,max_tokens:80,messages:[{role:'system',content:'Freefall exact fixture system'},{role:'user',content:[{type:'text',text:'synthetic transient prompt'},{type:'image_url',image_url:{url:'data:image/png;base64,'+png}}]}],stream_options:{include_usage:true}})}).then(async response=>({status:response.status,body:await response.text()})).catch(()=>({closed:true}));
  for(let i=0;i<100&&calls<1;i++)await wait(100);assert.equal(calls,1);assert.equal(captured.length,1);assert.equal(captured[0].tools,0);assert(captured[0].system);
  await wait(10000);assert.equal(calls,1);assert.equal(ended,0);assert.equal(closed,0);
  console.log('Actual managed exact held request before Stop',JSON.stringify({calls,ended,closed,sessionCount:counts(database(managed)).sessions,serviceVersion:'2.6.7',heldMs:10000}));
- const began=Date.now();stage='stop-control';p.stdin.write('{"type":"stop"}\n');
+ const began=Date.now();afterStopAt=began;allowModel=false;stage='first-stop-control';p.stdin.write('{"type":"stop"}\n');
  let ack;try{ack=await read(5000)}catch(e){console.log('Native held cleanup did not acknowledge within original Rust bound',JSON.stringify({elapsedMs:Date.now()-began,calls,ended,closed,sessionCount:counts(database(managed)).sessions,stage}));throw e}
  const ackMs=Date.now()-began;stage='cleanup-ack';
  const safeAck={type:ack?.type==='stopped'?'stopped':'unexpected',cleanup:['deleted','not_created','unconfirmed'].includes(ack?.cleanup)?ack.cleanup:'unknown'};
@@ -130,8 +133,35 @@ try{
  assert.equal(closed,1);assert.equal(ended,0);assert.equal(calls,1);assert.equal(issues.length,0);
  const infoAfter=await newer.request('GET','/api/info');assert.equal(infoAfter.pid,newer.ready.pid);assert.equal(infoAfter.version,'2.6.7');assert.equal(counts(database(managed)).sessions,0);
  assert(!outLog.includes(key)&&!errLog.includes(key)&&!outLog.includes(png)&&!errLog.includes(png));
+ stage='post-stop-managed-quiet';
+ while(Date.now()-afterStopAt<24000){await wait(250);}
+ console.log('Actual same managed instance quiet before new companion',JSON.stringify({elapsedMs:Date.now()-afterStopAt,blocked,sessionCount:counts(database(managed)).sessions,calls,closed,ended}));
+ const secondHome=path.join(root,'second-bridge-home');for(const d of ['','appdata','localappdata','temp','config','data','cache','state'])await mkdir(path.join(secondHome,d),{recursive:true});
+ const secondEnv={...bridgeEnv,HOME:secondHome,USERPROFILE:secondHome,APPDATA:path.join(secondHome,'appdata'),LOCALAPPDATA:path.join(secondHome,'localappdata'),TEMP:path.join(secondHome,'temp'),TMP:path.join(secondHome,'temp'),XDG_CONFIG_HOME:path.join(secondHome,'config'),XDG_DATA_HOME:path.join(secondHome,'data'),XDG_CACHE_HOME:path.join(secondHome,'cache'),XDG_STATE_HOME:path.join(secondHome,'state')};
+ stage='second-companion-startup-no-model-consent';
+ const p2=spawn(node,[companionPath],{cwd:project,env:secondEnv,windowsHide:true,stdio:['pipe','pipe','pipe']});bridge=p2;
+ const exit2=once(p2,'exit'),q2=[],w2=[];let out2='',err2='';p2.stdout.on('data',d=>out2+=d);p2.stderr.on('data',d=>err2+=d);
+ readline.createInterface({input:p2.stdout}).on('line',l=>{try{q2.push(JSON.parse(l));}catch{q2.push({type:'invalid'})}for(const wake of w2.splice(0))wake();});
+ const read2=async(ms)=>{const end=Date.now()+ms;while(!q2.length){const left=end-Date.now();if(left<=0)throw Error('Second companion control response timeout');await Promise.race([new Promise(r=>w2.push(r)),exit2.then(([code])=>{if(!q2.length)throw Error('Second companion unexpected exit:'+code)}),new Promise((_,j)=>setTimeout(()=>j(Error('Second companion control response timeout')),left).unref())]);}return q2.shift();};
+ p2.stdin.write(JSON.stringify({type:'start',consent:true,serviceURL:newer.url,serviceAuth:newer.auth,serviceVersion:'2.6.7',servicePID:newer.ready.pid,directory:await realpath(task),providerID,modelAlias,modelID:wireID,declaredRecipient:recipient,package:selected.package,maxOutputTokens:selected.limit.output,capabilities:{input:selected.capabilities.input,output:selected.capabilities.output}})+'\n');
+ let ready2=null;try{ready2=await read2(15000);}catch(e){console.log('Actual sequential companion startup unavailable',JSON.stringify({blocked,stage,sessionCount:counts(database(managed)).sessions,calls,closed,signal:e.message.includes('exit')?'exit':'timeout'}));throw e}
+ const safeReady2={type:['ready','error','stopped'].includes(ready2?.type)?ready2.type:'unknown',code:typeof ready2?.code==='string'&&/^[a-z_]{1,60}$/.test(ready2.code)?ready2.code:null};
+ console.log('Actual sequential companion startup state',JSON.stringify({ready:safeReady2,blocked,stage,sessionCount:counts(database(managed)).sessions,calls,closed,elapsedMs:Date.now()-afterStopAt}));
+ assert.equal(safeReady2.type,'ready');assert.equal(ready2.recipient,recipient);
+ for(let i=0;i<30&&counts(database(managed)).sessions!==1;i++)await wait(100);
+ assert.equal(counts(database(managed)).sessions,1);
+ stage='second-ready-without-original-sharing-consent';await wait(8000);
+ assert.equal(calls,1);assert.equal(closed,1);assert.equal(ended,0);
+ stage='second-stop-without-model-request';const stopAt2=Date.now();p2.stdin.write('{"type":"stop"}\n');const ack2=await read2(5000);const ack2Ms=Date.now()-stopAt2;
+ const safeAck2={type:ack2?.type==='stopped'?'stopped':'unexpected',cleanup:['deleted','not_created','unconfirmed'].includes(ack2?.cleanup)?ack2.cleanup:'unknown'};
+ const [rc2]=await Promise.race([exit2,new Promise((_,j)=>setTimeout(()=>j(Error('Second companion exit timeout')),3000))]);bridge=null;
+ assert.deepEqual(safeAck2,{type:'stopped',cleanup:'deleted'});assert.equal(rc2,0);assert.equal(counts(database(managed)).sessions,0);
+ assert(!out2.includes(key)&&!err2.includes(key)&&!out2.includes(png)&&!err2.includes(png));
+ stage='second-stop-quiet';await wait(12000);
+ console.log('Actual same managed instance sequential lifecycle',JSON.stringify({firstAckMs:ackMs,secondAckMs:ack2Ms,secondAck:safeAck2,elapsedAfterFirstStop:Date.now()-afterStopAt,blocked,calls,closed,ended,sessionCount:counts(database(managed)).sessions}));
+ assert.equal(blocked.length,0,'Unexpected post-stop or pre-consent provider request was blocked');assert.equal(issues.length,0);assert.equal(calls,1);assert.equal(closed,1);assert.equal(ended,0);
  await stop(newer);assert.equal(await digest(database(home)),oldDigest);assert.equal(await digest(configPath),configDigest);
- console.log('PASS actual managed 2.3.0→2.6.7 selected private profile and exact companion held Stop: one synthetic image, no response/action, peer EOF, cleanup deleted inside original bound, owned service still healthy before shutdown, source unchanged',JSON.stringify({ackMs,calls,ended,closed,sessionCount:0,sourceUnchanged:true}));
+ console.log('PASS actual managed sequential companion restart with original stop cleanup, no late provider request, second startup without inference, second session deleted and unchanged synthetic source');
 
-}catch(e){console.error('Actual managed held companion probe failed',JSON.stringify({stage,calls,ended,closed,captured:captured.length,issues:issues.length}));process.exitCode=1;}
+}catch(e){console.error('Actual managed held companion probe failed',JSON.stringify({stage,calls,ended,closed,captured:captured.length,issues:issues.length,blocked}));process.exitCode=1;}
 finally{if(bridge&&bridge.exitCode===null){bridge.kill();await Promise.race([once(bridge,'exit'),wait(5000)]);}for(const p of services){if(p.exitCode===null){p.stdin.end();await Promise.race([once(p,'exit'),wait(5000)]);if(p.exitCode===null)p.kill('SIGKILL');}}gateway.closeAllConnections();gateway.close();removeFirewall();await rm(root,{recursive:true,force:true});}
