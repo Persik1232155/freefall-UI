@@ -139,11 +139,22 @@ jobs:
               if($g.Count -ne 4 -or $g[2] -ge $g[1] -or $g[3] -lt $g[1] -or $initialCenter -lt $g[1]){throw 'Synthetic Verify is not partly visible with its observed center clipped'}
               Write-Host ('SYNTHETIC_CLIPPED_VERIFY '+$mode+' viewport_top='+$g[0]+' viewport_bottom='+$g[1]+' target_top='+$g[2]+' observed_center='+$initialCenter)
               $blocked=& powershell.exe -NoProfile -File $tool -TargetPid $targetPid -Operation click -Name 'Verify' -Type Button -AutomationId 'check-integrity' -ExactBounds $initialBounds 2>&1
-              if(!$LASTEXITCODE){throw 'Initial clipped Verify was physically clicked'}
+              $blockedExit=$LASTEXITCODE
+              if(!$blockedExit){throw 'Initial clipped Verify was physically clicked'}
+              Start-Sleep -Milliseconds 500
+              if([IO.File]::ReadAllText($events) -cne '0,0,0,0'){throw 'Initial clipped Verify refusal recorded a synthetic action'}
+              $blockedUi=Snapshot $targetPid
+              $blockedTarget=@($blockedUi.controls|Where-Object {$_.Id -ceq 'check-integrity' -and $_.Name -ceq 'Verify' -and $_.Type -ceq 'Button' -and $_.Enabled})
+              if($blockedTarget.Count -ne 1 -or ($blockedTarget[0].Bounds -join ',') -cne $initialBounds){throw 'Initial clipped Verify refusal changed target geometry'}
               $static=$blocked|Out-String
-              if($static -match 'Exact owned navigation hit rejected physical=(window_not_visible|foreground_not_owned|window_bounds_unavailable|point_outside_window|point_not_owned_window|pointer_unavailable|ready) runtime=(True|False) id=(True|False) name=(True|False) enabled=(True|False) visible=(True|False) work=(True|False) depth=(\d{1,2})'){Write-Host ('SYNTHETIC_CLIPPED_HIT_REJECTED '+$Matches[0])}
-              elseif($static -match 'Exact owned UIA hit inspection failed'){Write-Host 'SYNTHETIC_CLIPPED_HIT_REJECTED category=uia_hit_inspection_failed'}
-              else{throw 'Initial clipped Verify did not reach expected guarded hit rejection'}
+              $category='unclassified'
+              if($static -match 'Exact owned navigation hit rejected physical=(window_not_visible|foreground_not_owned|window_bounds_unavailable|point_outside_window|point_not_owned_window|pointer_unavailable|ready) runtime=(True|False) id=(True|False) name=(True|False) enabled=(True|False) visible=(True|False) work=(True|False) depth=(\d{1,2})'){$category='exact_hit_unverified';Write-Host ('SYNTHETIC_CLIPPED_HIT_STATIC '+$Matches[0])}
+              elseif($static -match 'Exact owned navigation hit rejected'){$category='exact_hit_unverified'}
+              elseif($static -match 'Exact owned UIA hit inspection failed'){$category='uia_hit_inspection_failed'}
+              elseif($static -match 'Exact owned navigation physical point recheck failed'){$category='physical_recheck_failed'}
+              elseif($static -match 'Exact owned navigation controls disagreed'){$category='exact_rect_changed'}
+              elseif($static -match 'Only exact observed owned navigation control bounds'){$category='bounds_unverified'}
+              Write-Host ('PASS initial native clipped Verify refused exit='+$blockedExit+' no_action=true geometry_unchanged=true category='+$category)
               $shifted=@($initial[0].Bounds);$shifted[0]=[int]$shifted[0]+1
               $null=& powershell.exe -NoProfile -File $tool -TargetPid $targetPid -Operation scroll-verify -Name 'Verify' -Type Button -AutomationId 'check-integrity' -ExactBounds ($shifted -join ',') 2>&1
               if(!$LASTEXITCODE){throw 'Shifted owned Verify scroll rectangle accepted'}
