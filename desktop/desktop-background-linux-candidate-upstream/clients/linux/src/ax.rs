@@ -67,23 +67,67 @@ impl<S: Source> Accessibility for AtspiAx<S> {
 }
 
 #[cfg(target_os="linux")]
-pub struct X11DesktopAx{src:crate::atspi_dbus::DbusSource,x:crate::x11::X11,probe:crate::proc::ProcProbe}
+use freefall_client_core::desktop_scope::{DesktopTarget,DesktopSnapshot};
 #[cfg(target_os="linux")]
-impl X11DesktopAx{pub fn new(src:crate::atspi_dbus::DbusSource,x:crate::x11::X11)->Self{Self{src,x,probe:crate::proc::ProcProbe}}}
+use crate::x11::AxWindowProof;
+
+#[cfg(target_os="linux")]
+#[derive(Default)]
+struct AxMappings{
+    snapshot:Option<DesktopSnapshot>,
+    roots:std::collections::HashMap<u64,(AxWindowProof,atspi::ObjRef)>,
+}
+#[cfg(target_os="linux")]
+impl AxMappings{
+    fn remember(&mut self,snapshot:&DesktopSnapshot,target:DesktopTarget,proof:AxWindowProof,root:atspi::ObjRef)->Result<(),String>{
+        if self.snapshot.as_ref()!=Some(snapshot){self.roots.clear();self.snapshot=Some(snapshot.clone())}
+        let entry=(proof,root);
+        if self.roots.get(&target.window_id).is_some_and(|prior|prior!=&entry){return Err("desktop_target_stale".into())}
+        self.roots.insert(target.window_id,entry);
+        Ok(())
+    }
+    fn matches(&self,snapshot:&DesktopSnapshot,target:DesktopTarget,proof:&AxWindowProof,root:&atspi::ObjRef)->bool{
+        self.snapshot.as_ref()==Some(snapshot)&&self.roots.get(&target.window_id).is_some_and(|entry|&entry.0==proof&&&entry.1==root)
+    }
+}
+#[cfg(target_os="linux")]
+pub struct X11DesktopAx{src:crate::atspi_dbus::DbusSource,x:crate::x11::X11,probe:crate::proc::ProcProbe,mappings:AxMappings}
+#[cfg(target_os="linux")]
+impl X11DesktopAx{
+    pub fn new(src:crate::atspi_dbus::DbusSource,x:crate::x11::X11)->Self{Self{src,x,probe:crate::proc::ProcProbe,mappings:AxMappings::default()}}
+    fn verified_tree(&mut self,target:DesktopTarget,expected:&DesktopSnapshot,region:[f64;4],frame:[u32;2])->Result<(Vec<AxNode>,Vec<Listed>,AxWindowProof,atspi::ObjRef),String>{
+        let proof=self.x.ax_window_proof(target,expected)?;
+        let (tree,listed,root)=atspi::read_window_tree_at(&mut self.src,target,proof.outer,&self.probe,region,frame)?;
+        let second=self.x.desktop_snapshot(expected.display,region,&mut self.src)?;
+        if &second!=expected||self.x.ax_window_proof(target,&second)?!=proof||atspi::exact_window_root_at(&mut self.src,proof.outer,&self.probe,proof.outer.rect!=target.rect)?!=root{return Err("desktop_target_stale".into())}
+        Ok((tree,listed,proof,root))
+    }
+}
 #[cfg(target_os="linux")]
 impl Accessibility for X11DesktopAx{
     fn tree(&mut self,_:TargetBinding,_:[f64;4],_:[u32;2])->Result<Vec<AxNode>,String>{Err("desktop_elements_require_exact_window".into())}
     fn act(&mut self,_:TargetBinding,_:&AxElement,_:&AxAction)->Result<&'static str,String>{Err("desktop_elements_require_exact_window".into())}
-    fn tree_desktop(&mut self,target:freefall_client_core::desktop_scope::DesktopTarget,region:[f64;4],frame:[u32;2])->Result<Vec<AxNode>,String>{Ok(atspi::read_window_tree(&mut self.src,target,&self.probe,region,frame)?.0)}
-    fn act_desktop(&mut self,ticket:&freefall_client_core::desktop_scope::DesktopDispatch,element:&AxElement,action:&AxAction,mapping:freefall_client_core::plan::Mapping,expected:&freefall_client_core::desktop_scope::DesktopSnapshot)->Result<&'static str,String>{
-        use freefall_client_core::{desktop_scope::DesktopActionKind,privacy::element_table};
+    fn tree_desktop(&mut self,target:DesktopTarget,region:[f64;4],frame:[u32;2])->Result<Vec<AxNode>,String>{
+        let snapshot=self.x.desktop_snapshot(1,region,&mut self.src)?;
+        let (tree,_,proof,root)=self.verified_tree(target,&snapshot,region,frame)?;
+        self.mappings.remember(&snapshot,target,proof,root)?;
+        Ok(tree)
+    }
+    fn act_desktop(&mut self,ticket:&freefall_client_core::desktop_scope::DesktopDispatch,element:&AxElement,action:&AxAction,mapping:freefall_client_core::plan::Mapping,expected:&DesktopSnapshot)->Result<&'static str,String>{
+        use freefall_client_core::{desktop_scope::DesktopActionKind,privacy::element_table,desktop_observation::exact_element_target};
         if ticket.kind()!=DesktopActionKind::Element||element.role==SECURE_ROLE||element.enabled==Some(false){return Err("desktop_target_not_allowed".into())}
-        let target=ticket.target();let first=self.x.desktop_snapshot(expected.display,mapping.region,&mut self.src)?;if &first!=expected||first.target_at_points(ticket.points(),&self.probe)?!=target{return Err("desktop_target_stale".into())}
-        let (tree,listed)=atspi::read_window_tree(&mut self.src,target,&self.probe,mapping.region,mapping.frame)?;
+        let target=ticket.target();let first=self.x.desktop_snapshot(expected.display,mapping.region,&mut self.src)?;if &first!=expected||first.target_at_points(ticket.points(),&self.probe)?!=target||exact_element_target(element,mapping,&first,target.binding,&self.probe)?!=target{return Err("desktop_target_stale".into())}
+        let (tree,listed,proof,root)=self.verified_tree(target,expected,mapping.region,mapping.frame)?;
+        if !self.mappings.matches(expected,target,&proof,&root){return Err("desktop_target_stale".into())}
         let table=element_table(&tree,target.binding,mapping.frame).0;let mut matches=table.iter().filter(|e|*e==element);if matches.next().is_none()||matches.next().is_some(){return Err("desktop_target_stale".into())}
         let rect=[element.x,element.y,element.w,element.h];let mut matches=listed.iter().filter(|l|l.role==element.role&&l.title==element.title&&l.label==element.label&&l.rect==rect);let obj=matches.next().ok_or("desktop_target_stale")?.obj.clone();if matches.next().is_some()||self.src.pid(&obj.bus)!=Some(target.binding.pid){return Err("desktop_target_stale".into())}
-        let info=self.src.info(&obj)?;if info.secure()||!atspi::has_state(&info.states,atspi::state::SHOWING)||!atspi::has_state(&info.states,atspi::state::ENABLED){return Err("desktop_target_not_allowed".into())}
-        let second=self.x.desktop_snapshot(expected.display,mapping.region,&mut self.src)?;if &second!=expected||second.target_at_points(ticket.points(),&self.probe)?!=target||self.probe.start_time(target.binding.pid)!=Some(target.binding.start_time){return Err("desktop_target_stale".into())}
+        let pre=self.src.window_info(&obj)?;
+        if pre.secure()||!atspi::inside_client(&pre,target.rect)||!atspi::has_state(&pre.states,atspi::state::SHOWING)||!atspi::has_state(&pre.states,atspi::state::ENABLED){return Err("desktop_target_not_allowed".into())}
+        let info=self.src.info(&obj)?;
+        if info.extents!=pre.extents||info.extents.map(|e|atspi::to_frame(e,mapping.region,mapping.frame))!=Some(rect)||info.secure()||!atspi::has_state(&info.states,atspi::state::SHOWING)||!atspi::has_state(&info.states,atspi::state::ENABLED){return Err("desktop_target_not_allowed".into())}
+        let second=self.x.desktop_snapshot(expected.display,mapping.region,&mut self.src)?;if &second!=expected||second.target_at_points(ticket.points(),&self.probe)?!=target||exact_element_target(element,mapping,&second,target.binding,&self.probe)?!=target||self.x.ax_window_proof(target,&second)?!=proof||atspi::exact_window_root_at(&mut self.src,proof.outer,&self.probe,proof.outer.rect!=target.rect)?!=root||self.probe.start_time(target.binding.pid)!=Some(target.binding.start_time){return Err("desktop_target_stale".into())}
+        let final_info=self.src.window_info(&obj)?;
+        if self.src.pid(&obj.bus)!=Some(target.binding.pid)||final_info.extents!=info.extents||final_info.role!=info.role||final_info.secure()||!atspi::has_state(&final_info.states,atspi::state::SHOWING)||!atspi::has_state(&final_info.states,atspi::state::ENABLED){return Err("desktop_target_stale".into())}
         match action{
             AxAction::Press if matches!(element.role.as_str(),"button"|"checkbox"|"radio"|"link"|"tab"|"menuitem"|"row"|"cell")=>self.src.do_action(&obj,&["click","press","activate","toggle"]).map(|_|"ax-press"),
             AxAction::Insert(text) if element.role=="field"&&info.has("EditableText")&&!text.is_empty()&&text.chars().count()<=128&&!text.chars().any(|c|c.is_control())=>self.src.insert_text(&obj,text).map(|_|"ax-insert"),
@@ -98,6 +142,26 @@ mod tests {
     use crate::atspi::tests::{Alive, FakeBus, obj};
     use freefall_client_core::privacy::element_table;
     use std::collections::HashMap;
+
+    #[cfg(target_os="linux")]
+    #[test]
+    fn desktop_mapping_cannot_switch_root_or_frame_without_a_new_snapshot(){
+        use freefall_client_core::desktop_scope::{DesktopRect,DesktopWindow};
+        let rect=DesktopRect{x:0,y:0,w:300,h:200};
+        let binding=TargetBinding{pid:10,start_time:7};
+        let target=DesktopTarget{window_id:12,binding,rect};
+        let snap=DesktopSnapshot{display:1,region:rect,complete:true,windows:vec![DesktopWindow{id:12,owner:Some(binding),rect,eligible:true}]};
+        let proof=AxWindowProof::direct(target).unwrap();
+        let root=obj(":1.5","/w");
+        let mut m=AxMappings::default();
+        m.remember(&snap,target,proof.clone(),root.clone()).unwrap();
+        assert!(m.matches(&snap,target,&proof,&root));
+        assert!(m.remember(&snap,target,proof.clone(),obj(":1.5","/replacement")).is_err());
+        let mismatch=AxWindowProof::direct(DesktopTarget{rect:DesktopRect{x:1,..rect},..target}).unwrap();
+        assert!(m.remember(&snap,target,mismatch,root.clone()).is_err());
+        let mut stale=snap.clone();stale.windows[0].rect.x=1;
+        assert!(!m.matches(&stale,target,&proof,&root));
+    }
 
     #[test]
     fn acts_on_the_listed_object_and_refuses_stale_ones() {

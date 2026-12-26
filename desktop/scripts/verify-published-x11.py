@@ -105,13 +105,17 @@ def start_app():
   for w in cand[::-1]:
    props=command('xprop','-id',w,'_NET_WM_PID',stdout=subprocess.PIPE,text=True).stdout;m=re.search(r'= (\d+)',props)
    if m and int(m[1]) in descendants(app.pid):return w,int(m[1])
- wid,pid=wait_for(find,80,'published_launch_window_unavailable');xd('windowmap',wid);xd('windowraise',wid);xd('windowmove',wid,0,0);xd('windowsize',wid,1240,810);xd('windowfocus',wid);ui=DirectUI(proof,pid);tc=TaskControls(ui);time.sleep(2)
+ wid,pid=wait_for(find,80,'published_launch_window_unavailable');xd('windowmap',wid)
+ if phase=='openbox-launcher' and wm is not None:
+  assert wm.poll() is None;xd('windowsize',wid,1240,810);xd('windowmove',wid,0,0);xd('windowactivate','--sync',wid)
+ else:xd('windowraise',wid);xd('windowmove',wid,0,0);xd('windowsize',wid,1240,810);xd('windowfocus',wid)
+ ui=DirectUI(proof,pid);tc=TaskControls(ui);time.sleep(2)
  exact_text(['Assistant','New task'],timeout=60);print('PUBLISHED_NATIVE_LAUNCH_PASS '+json.dumps({'window_pid':pid,'installed':phase.startswith('arch'),'actual_owned_window':True}),flush=True)
 def diag(require_integrity=True):
  click_label('Diagnostics',(0,90,244,695));exact_text(['System check','Bundled Freefall engine','Local health','Engine integrity'])
  if require_integrity:
   click_label('Verify',(235,80,1005,700))
-  success='Bundled runtime integrity verified.' if phase in ('candidate','ghost','launcher','real','opencode','arch-first','arch-reinstall') else 'matches its expected SHA-256'
+  success='Bundled runtime integrity verified.' if phase in ('candidate','ghost','launcher','openbox-launcher','real','opencode','arch-first','arch-reinstall') else 'matches its expected SHA-256'
   try:exact_text([success],timeout=40)
   except RuntimeError:
    categories=['Bundled runtime integrity verified.','Runtime files do not match the verified build.','The runtime cannot be read.','Could not check the bundled core.','The bundled runtime manifest is invalid.']
@@ -210,29 +214,58 @@ try:
  stage='direct_configuration';fresh();click_label('Use direct model',(235,80,1005,700)) if ui.access(['Use direct model'])['hits'] else None;ui.direct_setup(wire,endpoint,key);click_label('Assistant',(0,90,244,695));paths=list((home/'config').rglob('provider-settings.json'));assert len(paths)==1 and key not in paths[0].read_text();persisted=paths[0].read_bytes();proof_data['directConfigured']=True
  if phase=='real':
   stage='actual_local_model';start_real_model();prepare_fixtures();fresh();start_task('Click the Review button exactly once, then finish. Do not touch Other action.');tc.text(['Desktop control consent'],timeout=50);t=owned();modal('Desktop control consent','Allow desktop control');tc.text(['Screen sharing consent'],timeout=50);ghost,_=accept_and_monitor('real');quiet(t,140);counts=[json.loads(p.read_text())['count'] for p in state_files];actual=[i for i,n in enumerate(counts) if n>0];ghost.finish(actual);fields=diag(False);transport=bool(calls) and any(x['completed'] and x['text_delta'] and x['finish'] and x['images']>=1 for x in calls);result={'actualModel':'Qwen3VL-2B-Instruct-Q4_K_M','transportCompleted':transport,'actualActions':counts,'modelProposals':[x.get('proposals',[]) for x in calls],'cursorObserved':sorted(ghost.evidence),'terminal':fields.get('Current task terminal outcome'),'modelTaskPassed':transport and counts==[1,0] and fields.get('Current task terminal outcome')=='exited','errors':errors};print('DESKTOP_ACTUAL_MODEL_RESULT '+json.dumps(result,separators=(',',':')),flush=True);(root/'actual-model-result.json').write_text(json.dumps(result));assert transport,'no_actual_model_inference_completed';raise SystemExit(0)
- stage='desktop_scope_refusal';start_task('Synthetic scope refusal. Do not act.');tc.text(['Desktop control consent'],timeout=50);t=owned();modal('Desktop control consent','Cancel');quiet(t);no_posts();assert diag(False).get('Task active')=='no';proof_data['scopeRefusal']=True
- stage='recipient_refusal';fresh();start_task('Synthetic screen refusal. Do not act.');tc.text(['Desktop control consent'],timeout=50);t=owned();modal('Desktop control consent','Allow desktop control');tc.text(['Screen sharing consent'],timeout=50);no_posts();modal('Screen sharing consent','Cancel');quiet(t);no_posts();fields=diag(False);assert fields.get('Task active')=='no';assert phase not in ('candidate','ghost','real','launcher') or fields.get('Current task terminal outcome')=='stopped';proof_data['recipientRefusal']=True
- if phase!='launcher':
-  stage='two_window_action';prepare_fixtures();fresh();start_task('Click Fixture A action exactly once, then Fixture B action exactly once, then stop.');tc.text(['Desktop control consent'],timeout=50);t=owned();modal('Desktop control consent','Allow desktop control');tc.text(['Screen sharing consent'],timeout=50)
-  if phase in ('candidate','ghost'):ghost,pointer=accept_and_monitor('action')
-  else:state_mode='action';modal('Screen sharing consent','Allow this recipient');pointer=pointer_xy();ghost=None
-  quiet(t,75);
-  if ghost:ghost.finish([0,1]);proof_data['nativeGhost']=True
-  assert all(json.loads(p.read_text())=={'count':1} for p in state_files) and not errors and 3<=len(calls)<=12 and calls[-1]['stage']=='done' and {x['stage'] for x in calls}=={'Fixture A action','Fixture B action','done'};assert pointer_xy()==pointer,'physical_pointer_moved';fields=diag(False);assert fields.get('Current task terminal outcome')=='exited' and fields.get('Task active')=='no';proof_data['twoWindowAction']=True
-  if phase=='candidate':assert any(x['stage']=='Fixture B action' and x['commandKind']=='coordinate' for x in calls);proof_data['coordinateButtonAction']=True
- else:prepare_fixtures()
- expected_count=0 if phase=='launcher' else 1
- stage='stop';fresh();calls.clear();state_mode='deny';start_task('Synthetic held model request; do not act.');tc.text(['Desktop control consent'],timeout=50);t=owned();modal('Desktop control consent','Allow desktop control');tc.text(['Screen sharing consent'],timeout=50);no_posts();state_mode='hold';modal('Screen sharing consent','Allow this recipient');assert held.wait(25);tc.action('Stop',(235,80,1005,700),timeout=10);assert peer_closed.wait(10);quiet(t);assert len(calls)==1 and not errors and all(json.loads(p.read_text())=={'count':expected_count} for p in state_files);fields=diag(False);assert fields.get('Current task terminal outcome')=='stopped' and fields.get('Task active')=='no';proof_data['stop']=True
- if phase=='launcher':
+ if phase!='openbox-launcher':
+  stage='desktop_scope_refusal';start_task('Synthetic scope refusal. Do not act.');tc.text(['Desktop control consent'],timeout=50);t=owned();modal('Desktop control consent','Cancel');quiet(t);no_posts();assert diag(False).get('Task active')=='no';proof_data['scopeRefusal']=True
+  stage='recipient_refusal';fresh();start_task('Synthetic screen refusal. Do not act.');tc.text(['Desktop control consent'],timeout=50);t=owned();modal('Desktop control consent','Allow desktop control');tc.text(['Screen sharing consent'],timeout=50);no_posts();modal('Screen sharing consent','Cancel');quiet(t);no_posts();fields=diag(False);assert fields.get('Task active')=='no';assert phase not in ('candidate','ghost','real','launcher') or fields.get('Current task terminal outcome')=='stopped';proof_data['recipientRefusal']=True
+  if phase!='launcher':
+   stage='two_window_action';prepare_fixtures();fresh();start_task('Click Fixture A action exactly once, then Fixture B action exactly once, then stop.');tc.text(['Desktop control consent'],timeout=50);t=owned();modal('Desktop control consent','Allow desktop control');tc.text(['Screen sharing consent'],timeout=50)
+   if phase in ('candidate','ghost'):ghost,pointer=accept_and_monitor('action')
+   else:state_mode='action';modal('Screen sharing consent','Allow this recipient');pointer=pointer_xy();ghost=None
+   quiet(t,75);
+   if ghost:ghost.finish([0,1]);proof_data['nativeGhost']=True
+   assert all(json.loads(p.read_text())=={'count':1} for p in state_files) and not errors and 3<=len(calls)<=12 and calls[-1]['stage']=='done' and {x['stage'] for x in calls}=={'Fixture A action','Fixture B action','done'};assert pointer_xy()==pointer,'physical_pointer_moved';fields=diag(False);assert fields.get('Current task terminal outcome')=='exited' and fields.get('Task active')=='no';proof_data['twoWindowAction']=True
+   if phase=='candidate':assert any(x['stage']=='Fixture B action' and x['commandKind']=='coordinate' for x in calls);proof_data['coordinateButtonAction']=True
+  else:prepare_fixtures()
+  expected_count=0 if phase=='launcher' else 1
+  stage='stop';fresh();calls.clear();state_mode='deny';start_task('Synthetic held model request; do not act.');tc.text(['Desktop control consent'],timeout=50);t=owned();modal('Desktop control consent','Allow desktop control');tc.text(['Screen sharing consent'],timeout=50);no_posts();state_mode='hold';modal('Screen sharing consent','Allow this recipient');assert held.wait(25);tc.action('Stop',(235,80,1005,700),timeout=10);assert peer_closed.wait(10);quiet(t);assert len(calls)==1 and not errors and all(json.loads(p.read_text())=={'count':expected_count} for p in state_files);fields=diag(False);assert fields.get('Current task terminal outcome')=='stopped' and fields.get('Task active')=='no';proof_data['stop']=True
+ else:expected_count=0;no_posts()
+ if phase in ('launcher','openbox-launcher'):
   stage='launcher';fresh();assert diag(False).get('Global shortcut registered')=='yes';ui.click(*tc.action_target('Close',(1100,0,140,80),timeout=10));assert app.poll() is None
-  fw=wait_for(lambda:xd('search','--onlyvisible','--name','^Fixture A action$').split(),8,'independent_fixture_window_unavailable');assert len(fw)==1;fw=fw[0]
   def main_hidden():
+   if phase=='openbox-launcher':
+    try:visible=wid in xd('search','--onlyvisible','--name','^(Freefall|Freefall Desktop)$').split()
+    except subprocess.CalledProcessError:visible=False
+    info=command('xwininfo','-id',hex(int(wid)),stdout=subprocess.PIPE,text=True).stdout
+    return not visible and bool(re.search(r'Map State:\s+IsUn(?:Mapped|viewable)',info,re.I))
    try:return wid not in xd('search','--onlyvisible','--name','^(Freefall|Freefall Desktop)$').split()
    except subprocess.CalledProcessError:return True
   wait_for(main_hidden,10,'app_native_close_did_not_hide_main')
-  cfg=root/'bspwmrc';done=root/'bspwm-ready';cfg.write_text('#!/bin/sh\nset -eu\nbspc config border_width 0\nbspc config window_gap 0\nbspc config focus_follows_pointer false\nbspc config pointer_follows_focus false\nbspc config click_to_focus any\nbspc rule -a "*" state=floating\nprintf ready > '+str(done)+'\n');cfg.chmod(0o700)
-  wm=subprocess.Popen(['/usr/bin/bspwm','-c',str(cfg)],cwd=root,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
-  wait_for(lambda:done.is_file() and wm.poll() is None,15,'actual_signed_bspwm_not_ready')
+  if phase=='openbox-launcher':
+   stage='openbox_wm_start';wm_log=root/'openbox.log';print('ACTUAL_SIGNED_OPENBOX_VERSION '+command('/usr/bin/openbox','--version',stdout=subprocess.PIPE,text=True).stdout.splitlines()[0],flush=True)
+   with wm_log.open('wb') as out:wm=subprocess.Popen(['/usr/bin/openbox','--config-file','/etc/xdg/openbox/rc.xml'],cwd=root,stdout=out,stderr=subprocess.STDOUT,start_new_session=True,env=os.environ.copy())
+   def openbox_ready():
+    if wm.poll() is not None:return False
+    top=command('xprop','-root','_NET_SUPPORTING_WM_CHECK',stdout=subprocess.PIPE,text=True).stdout
+    hits=re.findall(r'window id # (0x[0-9a-fA-F]+)',top)
+    if len(hits)!=1 or int(hits[0],16)==0:return False
+    child=command('xprop','-id',hits[0],'_NET_SUPPORTING_WM_CHECK','_NET_WM_NAME',stdout=subprocess.PIPE,text=True).stdout
+    same=re.findall(r'window id # (0x[0-9a-fA-F]+)',child)
+    return len(same)==1 and int(same[0],16)==int(hits[0],16) and bool(re.search(r'_NET_WM_NAME[^=]*=\s*"Openbox"',child,re.I))
+   wait_for(openbox_ready,15,'actual_signed_openbox_not_ready');assert main_hidden()
+  else:
+   cfg=root/'bspwmrc';done=root/'bspwm-ready';wm_log=root/'bspwm.log';cfg_log=root/'bspwm-config.log';sock=root/'wm.sock';assert len(os.fsencode(sock))<100
+   os.environ['BSPWM_SOCKET']=str(sock)
+   settings=[('border','config border_width 0'),('gap','config window_gap 0')]
+   shell=['#!/bin/sh','set -eu','exec >'+str(cfg_log)+' 2>&1']
+   for stage_name,args in settings:shell.extend(["printf '%s\\n' "+stage_name,"/usr/bin/timeout 5 /usr/bin/bspc "+args,"printf 'OK\\n'"])
+   shell.append("printf ready > "+str(done));cfg.write_text('\n'.join(shell)+'\n');cfg.chmod(0o700)
+   print('ACTUAL_WM_SIGNED_VERSION '+command('/usr/bin/bspwm','-v',stdout=subprocess.PIPE,text=True).stdout.strip(),flush=True)
+   print('ACTUAL_WM_XRANDR '+command('xrandr','--query',stdout=subprocess.PIPE,text=True).stdout[:1200],flush=True)
+   with wm_log.open('wb') as out:wm=subprocess.Popen(['/usr/bin/bspwm','-c',str(cfg)],cwd=root,stdout=out,stderr=subprocess.STDOUT,start_new_session=True,env=os.environ.copy())
+   try:
+    wait_for(lambda:done.is_file() and wm.poll() is None,20,'actual_signed_bspwm_not_ready')
+   finally:
+    print('ACTUAL_WM_START_EVIDENCE '+json.dumps({'exit':wm.poll(),'socketExists':sock.exists(),'configRan':cfg_log.exists(),'configStages':cfg_log.read_text(errors='replace')[:1200] if cfg_log.exists() else '', 'wmLog':wm_log.read_text(errors='replace')[:1200]},separators=(',',':')),flush=True)
   def owned_focus_id(top):
    raw=int(xd('getwindowfocus','-f'));current=raw
    for _ in range(12):
@@ -245,28 +278,93 @@ try:
     if parent==current:break
     current=parent
    return False,raw
-  command('bspc','node',hex(int(fw)),'-f');wait_for(lambda:owned_focus_id(fw)[0],10,'normal_wm_independent_fixture_focus_unavailable');assert main_hidden()
+  if phase!='openbox-launcher':
+   for name in ('focus_follows_pointer','pointer_follows_focus'):
+    value=command('/usr/bin/timeout','5','/usr/bin/bspc','config',name,stdout=subprocess.PIPE,text=True).stdout.strip();assert value=='false';print('ACTUAL_WM_DEFAULT '+name+'='+value,flush=True)
+  for fixture in fixtures:cleanup(fixture)
+  fixtures.clear()
+  for state in state_files:
+   if phase=='openbox-launcher':state.unlink(missing_ok=True)
+   else:state.unlink()
+  prepare_fixtures()
+  native_fixture_ids=[wait_for(lambda letter=letter:xd('search','--onlyvisible','--name','^Fixture '+letter+' action$').split(),8,'independent_fixture_window_unavailable') for letter in ('A','B')];assert all(len(ids)==1 for ids in native_fixture_ids)
+  if phase=='openbox-launcher':
+   stage='openbox_external_focus'
+   def reparented_fixture(i):
+    xid=int(native_fixture_ids[i][0]);pid_line=command('xprop','-id',hex(xid),'_NET_WM_PID',stdout=subprocess.PIPE,text=True).stdout
+    ids=re.findall(r'= (\d+)',pid_line)
+    if len(ids)!=1 or int(ids[0])!=fixtures[i].pid:return None
+    clients=command('xprop','-root','_NET_CLIENT_LIST_STACKING',stdout=subprocess.PIPE,text=True).stdout
+    managed=[int(n,16) for n in re.findall(r'0x[0-9a-fA-F]+',clients)]
+    if managed.count(xid)!=1:return None
+    current=xid;root_id=None;first_parent=None
+    for _ in range(12):
+     info=command('xwininfo','-id',hex(current),'-tree',stdout=subprocess.PIPE,text=True).stdout
+     root_match=re.search(r'Root window id:\s+(0x[0-9a-fA-F]+)',info);parent_match=re.search(r'Parent window id:\s+(0x[0-9a-fA-F]+)',info)
+     if not root_match or not parent_match:return None
+     actual_root=int(root_match[1],16);parent=int(parent_match[1],16)
+     if root_id is not None and actual_root!=root_id:return None
+     root_id=actual_root
+     if first_parent is None:first_parent=parent
+     if parent==root_id:
+      return {'client':xid,'frame':current,'pid':fixtures[i].pid} if first_parent!=root_id and current!=xid else None
+     if parent==current or parent<2:return None
+     current=parent
+    return None
+   witnesses=[wait_for(lambda i=i:reparented_fixture(i),12,'actual_openbox_reparented_fixture_unavailable') for i in range(2)]
+   assert witnesses[0]['frame']!=witnesses[1]['frame'] and main_hidden() and openbox_ready()
+   xd('windowactivate','--sync',native_fixture_ids[1][0]);wait_for(lambda:owned_focus_id(native_fixture_ids[1][0])[0],10,'actual_openbox_external_focus_unavailable');assert main_hidden()
+   proof_data['openboxReparentedExternalFixtures']=True;proof_data['openboxExternalFocus']=True;print('ACTUAL_SIGNED_OPENBOX_READY '+json.dumps({'fixtures':witnesses,'independentFocusVerified':True},separators=(',',':')),flush=True)
+  else:wait_for(lambda:any(owned_focus_id(ids[0])[0] for ids in native_fixture_ids),10,'normal_wm_independent_fixture_focus_unavailable');assert main_hidden()
   def fixture_root_no_border(wid):
    tree=command('xwininfo','-id',hex(int(wid)),'-tree',stdout=subprocess.PIPE,text=True).stdout
    info=command('xwininfo','-id',hex(int(wid)),stdout=subprocess.PIPE,text=True).stdout
    a=re.search(r'Root window id:\s+(0x[0-9a-fA-F]+)',tree);b=re.search(r'Parent window id:\s+(0x[0-9a-fA-F]+)',tree);c=re.search(r'Border width:\s*(\d+)',info)
    return bool(a and b and c and a[1]==b[1] and c[1]=='0')
-  roots_ok=all(fixture_root_no_border(xd('search','--onlyvisible','--name','^Fixture '+letter+' action$').split()[0]) for letter in ('A','B'))
-  print('ACTUAL_SIGNED_BSPWM_READY '+json.dumps({'actualNonReparentedBorderlessFixtures':roots_ok,'independentFocusVerified':True},separators=(',',':')),flush=True)
+  roots_ok=False if phase=='openbox-launcher' else all(fixture_root_no_border(xd('search','--onlyvisible','--name','^Fixture '+letter+' action$').split()[0]) for letter in ('A','B'))
+  if phase!='openbox-launcher':print('ACTUAL_SIGNED_BSPWM_READY '+json.dumps({'actualNonReparentedBorderlessFixtures':roots_ok,'independentFocusVerified':True},separators=(',',':')),flush=True)
+  if phase=='openbox-launcher':stage='openbox_global_open'
   state_mode='deny';calls.clear();held.clear();peer_closed.clear();xd('key','--clearmodifiers','ctrl+shift+space')
   def launcher_window():
    try:
     w=xd('search','--onlyvisible','--name','^Freefall command strip$').split();return w[0] if len(w)==1 and int(re.search(r'= (\d+)',command('xprop','-id',w[0],'_NET_WM_PID',stdout=subprocess.PIPE,text=True).stdout)[1]) in descendants(app.pid) else None
    except (subprocess.CalledProcessError,TypeError):return None
-  strip=wait_for(launcher_window,18,'actual_global_command_strip_not_visible');assert main_hidden();print('DESKTOP_LAUNCHER_GLOBAL_OPEN_PASS',flush=True)
+  strip=wait_for(launcher_window,18,'actual_global_command_strip_not_visible');assert main_hidden();wait_for(lambda:owned_focus_id(strip)[0],10,'actual_global_command_strip_not_focused')
+  if phase=='openbox-launcher':proof_data['openboxLauncherOpenedMainHidden']=True
+  print('DESKTOP_LAUNCHER_GLOBAL_OPEN_PASS '+json.dumps({'actualXInputFocus':True,'mainRemainedHidden':True},separators=(',',':')),flush=True)
   def strip_region():
+   if phase=='openbox-launcher':
+    info=command('xwininfo','-id',hex(int(strip)),stdout=subprocess.PIPE,text=True).stdout;labels=('Absolute upper-left X','Absolute upper-left Y','Width','Height');matches=[re.search(re.escape(label)+r':\s*(-?\d+)',info) for label in labels];assert all(matches)
+    region=tuple(int(m[1]) for m in matches);assert region[2]>0 and region[3]>0;return region
    a=dict(re.findall(r'(X|Y|WIDTH|HEIGHT)=(-?\d+)',xd('getwindowgeometry','--shell',strip)));return tuple(int(a[k]) for k in ('X','Y','WIDTH','HEIGHT'))
   def strip_text(labels):
    def visible():
     q=actual_visible_text(pid,labels,strip_region(),max_height=810);return q['owned_access_roots'] and all(q['matches'].values())
    wait_for(visible,45,'native_launcher_disclosure_missing:'+','.join(labels));assert main_hidden();print('Actual owned strip disclosure '+','.join(labels),flush=True)
+  def strip_primary_point(label):
+   deadline=time.monotonic()+15;last=None
+   while time.monotonic()<deadline:
+    region=strip_region();x,y,w,h=region;controls=actual_controls(pid,['Cancel',label,'Stop'])['hits']
+    def visible_action(e):
+     if not e['enabled'] or not e['showing'] or 'Action' not in e.get('interfaces',[]) or len(e['rect'])!=4:return False
+     a,b,c,d=e['rect'];return c>0 and d>0 and x<=a and y<=b and a+c<=x+w and b+d<=y+h and 24<=d<=75 and 30<=c<=w-10
+    cancels={tuple(e['rect']) for e in controls if e['label']=='Cancel' and visible_action(e)}
+    evidence={'region':region,'controls':controls,'focusOwned':owned_focus_id(strip)[0]}
+    if evidence!=last:print('ACTUAL_LAUNCHER_MODAL_CONTROLS '+json.dumps(evidence,separators=(',',':')),flush=True);last=evidence
+    if len(cancels)==1:
+     cx,cy,cw,ch=next(iter(cancels));right=(cx+cw+1,max(y,cy-5),x+w-cx-cw-1,min(y+h,cy+ch+5)-max(y,cy-5))
+     assert right[2]>0 and right[3]>0
+     targets={tuple(e['rect']) for e in controls if e['label']==label and visible_action(e) and e['rect'][0]>=cx+cw and abs(e['rect'][1]+e['rect'][3]//2-(cy+ch//2))<=8}
+     hits=ui.hits(label,right)
+     matches=[pt for pt in hits if right[0]<=pt[0]<right[0]+right[2] and right[1]<=pt[1]<right[1]+right[3]]
+     print('ACTUAL_LAUNCHER_MODAL_PRIMARY '+json.dumps({'label':label,'nativeRegion':region,'cancel':(cx,cy,cw,ch),'sameRowActionRects':sorted(targets),'sameRowOcrHits':matches,'focusOwned':owned_focus_id(strip)[0]},separators=(',',':')),flush=True)
+     if len(matches)==1 and len(targets)==1 and any(a<=matches[0][0]<a+c and b<=matches[0][1]<b+d for a,b,c,d in targets):
+      assert main_hidden() and owned_focus_id(strip)[0];return matches[0]
+    time.sleep(.25)
+   print('ACTUAL_LAUNCHER_MODAL_VISIBLE_LABELS '+json.dumps({k:ui.hits(k,strip_region()) for k in ['Cancel',label]},separators=(',',':')),flush=True)
+   raise RuntimeError('No verified visible same-row launcher primary: '+label)
   def strip_action(label):
-   pt=tc.action_target(label,strip_region(),timeout=15);ui.click(*pt);assert main_hidden()
+   pt=strip_primary_point(label);ui.click(*pt);assert main_hidden()
   def strip_input(value):
    labels=['Your task','Start','Configure model','Open Freefall','Close','Waiting for a task','Screen access is off'];deadline=time.monotonic()+15;last=None
    def own_hits(a,region,label):
@@ -295,23 +393,37 @@ try:
      if not label_visible:label_visible=bool(ui.hits(wire,strip_region()))
      print('ACTUAL_LAUNCHER_FINAL_INPUT '+json.dumps({'exactAccessibility':exact,'exactClipboard':copied,'startEnabled':enabled,'knownModelVisible':label_visible,'focusOwned':owned_focus_id(strip)[0]},separators=(',',':')),flush=True)
      assert (exact or copied) and enabled and label_visible and owned_focus_id(strip)[0] and main_hidden(),'actual_launcher_input_or_model_state_unverified'
+     if phase=='openbox-launcher':
+      assert exact and copied,'openbox_exact_native_input_or_clipboard_unverified';proof_data['openboxTypedModelStart']=True
      xd('key','--clearmodifiers','End');return
     time.sleep(.25)
    raise RuntimeError('Actual strip exact editable input unavailable in owned native geometry')
-  stage='launcher_close_race';strip_input('Synthetic cancelled command. Do not act.');xd('key','--clearmodifiers','Return');strip_text(['Start task?','Whole-desktop background control','Entire screen']);pt=tc.action_target('Start task',strip_region(),timeout=15);tracker=OwnedTask(pid)
-  xd('mousemove',pt[0],pt[1],'click',1,'key','--clearmodifiers','ctrl+shift+space');wait_for(lambda:not launcher_window(),20,'launcher_close_after_start_did_not_hide');assert main_hidden();no_posts()
-  deadline=time.monotonic()+3;observed=False
-  while time.monotonic()<deadline:
-   data=tracker.poll();observed|=data['observed_both'];assert main_hidden() and not launcher_window();no_posts();time.sleep(.1)
-  data=tracker.poll();assert not data['live_brain'] and not data['live_client'];proof_data['launcherCloseRace']=True;print('DESKTOP_LAUNCHER_CLOSE_AFTER_START_PASS '+json.dumps({'actualQuickShortcut':True,'ownedStoppedOrNotStarted':True,'observedBothBeforeCleanup':observed,'noProviderRequests':True,'mainRemainedHidden':True},separators=(',',':')),flush=True)
-  xd('key','--clearmodifiers','ctrl+shift+space');strip=wait_for(launcher_window,18,'actual_launcher_reopen_after_cancel_failed');assert main_hidden();stage='launcher';
+  if phase!='openbox-launcher':
+   stage='launcher_close_race';strip_input('Synthetic cancelled command. Do not act.');xd('key','--clearmodifiers','Return');strip_text(['Start task?','Whole-desktop background control','Entire screen']);pt=strip_primary_point('Start task');tracker=OwnedTask(pid)
+   xd('mousemove',pt[0],pt[1],'click',1,'key','--clearmodifiers','ctrl+shift+space');wait_for(lambda:not launcher_window(),20,'launcher_close_after_start_did_not_hide');assert main_hidden();no_posts()
+   deadline=time.monotonic()+3;observed=False
+   while time.monotonic()<deadline:
+    data=tracker.poll();observed|=data['observed_both'];assert main_hidden() and not launcher_window();no_posts();time.sleep(.1)
+   data=tracker.poll();assert not data['live_brain'] and not data['live_client'];proof_data['launcherCloseRace']=True;print('DESKTOP_LAUNCHER_CLOSE_AFTER_START_PASS '+json.dumps({'actualQuickShortcut':True,'ownedStoppedOrNotStarted':True,'observedBothBeforeCleanup':observed,'noProviderRequests':True,'mainRemainedHidden':True},separators=(',',':')),flush=True)
+   xd('key','--clearmodifiers','ctrl+shift+space');strip=wait_for(launcher_window,18,'actual_launcher_reopen_after_cancel_failed');assert main_hidden();wait_for(lambda:owned_focus_id(strip)[0],10,'actual_reopened_command_strip_not_focused');stage='launcher';
+  else:stage='openbox_launcher_input'
   strip_input('Synthetic launcher held request. Do not act.');xd('key','--clearmodifiers','Return');strip_text(['Start task?','Whole-desktop background control','Entire screen']);strip_action('Start task');strip_text(['Desktop control consent']);t=owned();strip_action('Allow desktop control');strip_text(['Screen sharing consent']);no_posts()
   if roots_ok:
    state_mode='hold';strip_action('Allow this recipient');assert held.wait(25);assert main_hidden();xd('key','--clearmodifiers','ctrl+shift+space');assert peer_closed.wait(10);assert len(calls)==1;proof_data['launcherHeldModelStop']=True
   else:
+   if phase=='openbox-launcher':stage='openbox_stop_before_recipient'
    xd('key','--clearmodifiers','ctrl+shift+space');no_posts();proof_data['launcherHeldModelStop']=False
-  quiet(t);wait_for(lambda:not launcher_window(),15,'launcher_not_hidden_after_stop');assert main_hidden() and not errors and all(json.loads(p.read_text())=={'count':expected_count} for p in state_files);proof_data['launcherGlobalStop']=True;print('DESKTOP_LAUNCHER_GLOBAL_STOP_PASS '+json.dumps({'heldModel':roots_ok,'mainRemainedHidden':True,'ownedCleanup':True},separators=(',',':')),flush=True);cleanup(wm);wm=None
- stage='relaunch';cleanup(app);app=None;start_app();assert paths[0].read_bytes()==persisted and key not in paths[0].read_text();diag();proof_data['relaunch']=True;(root/'gui-result.json').write_text(json.dumps(proof_data));print('PUBLISHED_LINUX_FULL_GUI_PASS '+json.dumps(proof_data,separators=(',',':')),flush=True)
+  quiet(t);wait_for(lambda:not launcher_window(),15,'launcher_not_hidden_after_stop');assert main_hidden() and not errors and all(json.loads(p.read_text())=={'count':expected_count} for p in state_files);proof_data['launcherGlobalStop']=True;print('DESKTOP_LAUNCHER_GLOBAL_STOP_PASS '+json.dumps({'heldModel':roots_ok,'mainRemainedHidden':True,'ownedCleanup':True},separators=(',',':')),flush=True)
+  if phase=='openbox-launcher':
+   no_posts();assert not proof_data['launcherHeldModelStop'];proof_data['openboxRecipientStop']=True;proof_data['openboxZeroProviderPosts']=True
+   stage='openbox_launcher_reopen';xd('windowactivate','--sync',native_fixture_ids[1][0]);wait_for(lambda:owned_focus_id(native_fixture_ids[1][0])[0],10,'actual_openbox_external_refocus_unavailable');xd('key','--clearmodifiers','ctrl+shift+space');strip=wait_for(launcher_window,18,'actual_openbox_reopen_unavailable');assert main_hidden();wait_for(lambda:owned_focus_id(strip)[0],10,'actual_openbox_reopen_not_focused');xd('key','--clearmodifiers','ctrl+shift+space');wait_for(lambda:not launcher_window(),15,'actual_openbox_reopened_strip_not_hidden');assert main_hidden();no_posts();proof_data['openboxReopened']=True
+  else:cleanup(wm);wm=None
+ stage='relaunch'
+ if phase=='openbox-launcher':stage='openbox_relaunch_under_wm'
+ cleanup(app);app=None;start_app();assert paths[0].read_bytes()==persisted and key not in paths[0].read_text();diag();proof_data['relaunch']=True
+ if phase=='openbox-launcher':
+  assert wm is not None and openbox_ready();no_posts();proof_data['openboxRelaunchUnderWM']=True
+ (root/'gui-result.json').write_text(json.dumps(proof_data));print('PUBLISHED_LINUX_FULL_GUI_PASS '+json.dumps(proof_data,separators=(',',':')),flush=True)
 except Exception as e:
  print('PUBLISHED_LINUX_GUI_FAILURE '+json.dumps({'phase':phase,'stage':stage,'category':type(e).__name__,'reason':str(e)[:180],'partial':proof_data,'provider_requests':len(calls),'gateway_errors':errors[:4]},separators=(',',':')),flush=True)
  if ui is not None:

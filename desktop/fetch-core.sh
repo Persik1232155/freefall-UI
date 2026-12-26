@@ -11,7 +11,7 @@ fresh_patch="$desktop/core-patches/upstream-fresh-consent.patch"
 scope_patch="$desktop/core-patches/upstream-desktop-background-server.patch"
 scope_sha=8d4b00c810cff7f7771f58a5531f6ecd690dc393448143b09c824d57174bbc36
 scope_manifest="$desktop/desktop-background-linux-candidate-upstream/manifest.json"
-scope_manifest_sha=e6cd5377a55f0f1f139293e5e74f22c3ef0cdee7d65d716375bbf209acb3a2d2
+scope_manifest_sha=ce313d0ad09189b90ec5f8f0ab5bd80df9850d71135a6f2fdabbb4f73bdcdf8a
 fresh_sha=b7e869a41530ac922804fed31ccd2cc0cdeedf76fac2e88301fe204f8ec5c1c8
 ghost_sha=2603c509aa9976cc85dbe51ad4b0a7d631ebd11d6ac6a43132012ba0bb05f597
 upstream=88520b21c6afdb85ad616d3486ca6cf988a40eeb
@@ -68,6 +68,31 @@ if [[ "${FREEFALL_NATIVE_X11_FIXTURE:-}" == 1 ]]; then
   set -e
   printf '%s\n' "$rc" > "$RUNNER_TEMP/freefall-x11-fixture-result"
   echo "X11 native optional fixture exit=$rc"
+fi
+if [[ "${FREEFALL_NATIVE_WM_BUILD_FIXTURE:-}" == 1 ]]; then
+  test "${FREEFALL_NATIVE_X11_FIXTURE:-}" = 1
+  test "$(cat "$RUNNER_TEMP/freefall-x11-fixture-result")" = 0
+  cargo test --locked --manifest-path "$source/clients/Cargo.toml" -p freefall-linux --lib --test desktop_wm_masks
+  cargo test --locked --manifest-path "$source/clients/Cargo.toml" -p freefall-linux --test desktop_wm_native --no-run
+  scratch="$work/wm-verify"
+  mkdir -p "$scratch/home" "$scratch/runtime"
+  chmod 700 "$scratch/runtime"
+  timeout 240 env -i HOME="$scratch/home" XDG_RUNTIME_DIR="$scratch/runtime" PATH="$PATH" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" RUSTUP_TOOLCHAIN="$rust_version" LANG=C.UTF-8 LC_ALL=C.UTF-8 dbus-run-session -- xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp +extension Composite +extension RANDR +extension DAMAGE +extension X-Resource' bash "$desktop/scripts/native-wm-prototype/run.sh" "$desktop/scripts/native-wm-prototype" "$source" "$scratch" | tee "$RUNNER_TEMP/freefall-wm-fixture.log"
+  python3 - "$RUNNER_TEMP/freefall-wm-fixture.log" "$RUNNER_TEMP/freefall-wm-fixture-result.json" <<'PY3'
+import ast,json,pathlib,sys
+log=pathlib.Path(sys.argv[1]).read_text().splitlines()
+def one(prefix):
+    found=[line.removeprefix(prefix) for line in log if line.startswith(prefix)]
+    assert len(found)==1,(prefix,len(found))
+    return found[0]
+actions=json.loads(one('NATIVE_REPARENTED_WM_ACTIONS_PASS '))
+assert actions['counts']==[1,1] and all(actions[k] is True for k in ('decoration_refused','focus_unchanged','pointer_unchanged','unknown_refused'))
+pixels=ast.literal_eval(one('NATIVE_REPARENTED_WM_PIXEL_PASS '))
+assert set(pixels)=={'a','b','decoration','unknown'}
+assert all(max(pixels[k])<=15 for k in ('decoration','unknown'))
+assert all(max(abs(a-b) for a,b in zip(pixels[k],v))<=15 for k,v in {'a':(32,96,192),'b':(32,192,96)}.items())
+pathlib.Path(sys.argv[2]).write_text(json.dumps({'actualCoreOpenboxFixture':True,'actions':actions,'pixels':pixels},sort_keys=True)+'\n')
+PY3
 fi
 (cd "$source" && bash clients/linux/packaging/build-appimage.sh)
 artifact="$source/.scratch/appimage/Freefall-x86_64.AppImage"
