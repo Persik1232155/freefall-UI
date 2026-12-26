@@ -1,0 +1,46 @@
+name: Isolated native X11 reparent prototype
+on:
+  push:
+    branches:
+      - verify-native-wm-reparent-prototype
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install signed distribution desktop fixture tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb openbox at-spi2-core dbus-x11 python3-gi gir1.2-gtk-3.0 python3-pil x11-utils xdotool
+          dpkg-query -W xvfb openbox at-spi2-core python3-gi gir1.2-gtk-3.0
+      - name: Verify exact prototype source and compile tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          upstream=desktop/desktop-background-linux-candidate-upstream
+          printf '%s  %s\n' 13c8030a4e0841015935cd01826eb74fac686b480fe64ab8b8ded513b995f4cd "$upstream/clients/linux/src/x11.rs" | sha256sum --strict -c -
+          printf '%s  %s\n' f6bf87e0a48daf24e6db25e1fa3e984dc2c466d80ca463def5ef3fee8200fed6 "$upstream/clients/linux/src/desktop_scope.rs" | sha256sum --strict -c -
+          cargo fetch --locked --manifest-path "$upstream/clients/Cargo.toml" --target x86_64-unknown-linux-gnu
+          cargo test --locked --offline --manifest-path "$upstream/clients/Cargo.toml" -p freefall-linux --test desktop_wm_masks
+          cargo test --locked --offline --manifest-path "$upstream/clients/Cargo.toml" -p freefall-linux --test desktop_wm_native --no-run
+      - name: Actual decorated reparented Openbox windows and independently verified actions
+        shell: bash
+        run: |
+          set -euo pipefail
+          scratch="$(mktemp -d "$RUNNER_TEMP/native-wm.XXXXXXXX")"
+          cleanup() {
+            status=$?
+            if [[ "$status" != 0 ]]; then
+              for f in "$scratch"/openbox.log "$scratch"/a.log "$scratch"/b.log; do if [[ -f "$f" ]]; then tail -30 "$f"; fi; done
+            fi
+            rm -rf "$scratch"
+          }
+          trap cleanup EXIT
+          mkdir -p "$scratch/home" "$scratch/runtime"
+          chmod 700 "$scratch/runtime"
+          env -i HOME="$scratch/home" XDG_RUNTIME_DIR="$scratch/runtime" PATH="$PATH" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" LANG=C.UTF-8 LC_ALL=C.UTF-8 dbus-run-session -- xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp +extension Composite +extension RANDR' bash "$PWD/desktop/scripts/native-wm-prototype/run.sh" "$PWD/desktop/scripts/native-wm-prototype" "$PWD/desktop/desktop-background-linux-candidate-upstream" "$scratch"

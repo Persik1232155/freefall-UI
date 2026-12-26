@@ -14,7 +14,7 @@ use std::time::Instant;
 use freefall_client_core::backend::{Capture, DesktopCapturedFrame, Frame, Input};
 use freefall_client_core::desktop_scope::{DesktopRect,DesktopSnapshot,DesktopTarget};
 use crate::atspi_dbus::DbusSource;
-use crate::desktop_scope::{X11Surface,WindowPixels,snapshot_from_root_stack,compose_visible_app_pixels};
+use crate::desktop_scope::{X11Surface,WindowPixels,snapshot_from_root_stack,compose_visible_app_pixels,contains,intersects};
 use x11rb::protocol::res::{self,ConnectionExt as _};
 use x11rb::protocol::shape::{self,ConnectionExt as _};
 use freefall_client_core::plan::PlannedEvent;
@@ -92,39 +92,147 @@ impl X11 {
         local&&!wayland&&ordinary_uid(std::process::id()).is_some_and(|u|u!=0)&&self.monitors().len()==1&&self.conn.res_query_version(1,2).ok().and_then(|c|c.reply().ok()).is_some_and(|r|r.server_major>=1&&(r.server_major>1||r.server_minor>=2))&&self.conn.shape_query_version().ok().and_then(|c|c.reply().ok()).is_some()
     }
     fn local_pid(&self,id:Window)->Option<u32>{let reply=self.conn.res_query_client_ids(&[res::ClientIdSpec{client:id,mask:res::ClientIdMask::LOCAL_CLIENT_PID}]).ok()?.reply().ok()?;let mut values=reply.ids.iter().filter(|v|v.spec.mask==res::ClientIdMask::LOCAL_CLIENT_PID&&v.value.len()==1);let pid=*values.next()?.value.first()?;if pid==0||values.next().is_some(){None}else{Some(pid)}}
-    fn no_foreign_children(&self,id:Window,pid:u32)->bool{
-        let mut todo=vec![id];let mut seen=HashSet::new();while let Some(w)=todo.pop(){if !seen.insert(w)||seen.len()>512{return false}let Some(tree)=self.conn.query_tree(w).ok().and_then(|c|c.reply().ok())else{return false};for child in tree.children{let Some(attrs)=self.conn.get_window_attributes(child).ok().and_then(|c|c.reply().ok())else{return false};if attrs.map_state==MapState::VIEWABLE&&attrs.class==xproto::WindowClass::INPUT_OUTPUT&&self.local_pid(child)!=Some(pid){return false}todo.push(child)}}true
+    fn no_foreign_children(&self,id:Window,pid:u32,strict:bool)->bool{
+        let mut todo=vec![id];let mut seen=HashSet::new();while let Some(w)=todo.pop(){if !seen.insert(w)||seen.len()>512{return false}let Some(tree)=self.conn.query_tree(w).ok().and_then(|c|c.reply().ok())else{return false};for child in tree.children{let Some(attrs)=self.conn.get_window_attributes(child).ok().and_then(|c|c.reply().ok())else{return false};if attrs.map_state==MapState::VIEWABLE&&(strict||attrs.class==xproto::WindowClass::INPUT_OUTPUT)&&self.local_pid(child)!=Some(pid){return false}todo.push(child)}}true
     }
+    fn exact_prop32(&self,w:Window,prop:u32,kind:AtomEnum,max:u32)->Option<Vec<u32>>{
+        let r=self.conn.get_property(false,w,prop,kind,0,max).ok()?.reply().ok()?;
+        if r.type_!=u32::from(kind)||r.format!=32||r.bytes_after!=0{return None}
+        Some(r.value32()?.collect())
+    }
+
+    fn surface_geometry(&self,id:Window)->Result<(xproto::GetWindowAttributesReply,xproto::GetGeometryReply,DesktopRect),String>{
+        let attrs=self.conn.get_window_attributes(id).map_err(e)?.reply().map_err(e)?;
+        let geo=self.conn.get_geometry(id).map_err(e)?.reply().map_err(e)?;
+        let at=self.conn.translate_coordinates(id,self.root,0,0).map_err(e)?.reply().map_err(e)?;
+        if geo.width==0||geo.height==0||geo.root!=self.root||!at.same_screen{return Err("desktop_capture_unverified".into())}
+        let border=i64::from(geo.border_width);
+        let rect=DesktopRect{x:i64::from(at.dst_x)-border,y:i64::from(at.dst_y)-border,w:u32::from(geo.width)+2*u32::from(geo.border_width),h:u32::from(geo.height)+2*u32::from(geo.border_width)};
+        Ok((attrs,geo,rect))
+    }
+
+    fn rectangular_opaque(&self,id:Window,geo:&xproto::GetGeometryReply,opacity:u32)->Result<bool,String>{
+        if geo.depth!=24||geo.border_width!=0{return Ok(false)}
+        let shape=self.conn.shape_get_rectangles(id,shape::SK::BOUNDING).map_err(e)?.reply().map_err(e)?;
+        let opaque=if opacity==0{true}else{
+            let r=self.conn.get_property(false,id,opacity,AtomEnum::CARDINAL,0,2).map_err(e)?.reply().map_err(e)?;
+            r.type_==0||r.type_==u32::from(AtomEnum::CARDINAL)&&r.format==32&&r.bytes_after==0&&r.value32().is_some_and(|mut v|v.next()==Some(u32::MAX)&&v.next().is_none())
+        };
+        Ok(opaque&&matches!(shape.rectangles.as_slice(),[r] if r.x==0&&r.y==0&&r.width==geo.width&&r.height==geo.height))
+    }
+
+    fn managed_frames(&self,roots:&[Window],uid:u32)->Option<(TargetBinding,HashMap<Window,Vec<Window>>)>{
+        let check=self.conn.intern_atom(true,b"_NET_SUPPORTING_WM_CHECK").ok()?.reply().ok()?.atom;
+        if check==0{return None}
+        let wm=self.exact_prop32(self.root,check,AtomEnum::WINDOW,2)?;
+        let [wm]=wm.as_slice()else{return None};
+        if !roots.contains(wm)||self.exact_prop32(*wm,check,AtomEnum::WINDOW,2)?.as_slice()!=[*wm]{return None}
+        let pid=self.local_pid(*wm)?;
+        let start=ProcProbe.start_time(pid)?;
+        if pid==std::process::id()||ordinary_uid(pid)!=Some(uid){return None}
+        let clients=self.exact_prop32(self.root,self.atoms.client_list,AtomEnum::WINDOW,513)?;
+        let stacking=self.exact_prop32(self.root,self.atoms.client_list_stacking,AtomEnum::WINDOW,513)?;
+        let a:HashSet<_>=clients.iter().copied().collect();
+        let b:HashSet<_>=stacking.iter().copied().collect();
+        if clients.len()>512||stacking.len()>512||a.len()!=clients.len()||b.len()!=stacking.len()||a!=b||a.contains(&0){return None}
+        let mut frames:HashMap<Window,Vec<Window>>=HashMap::new();
+        for id in stacking{
+            let frame=self.frame_of(id)?;
+            if !roots.contains(&frame){return None}
+            frames.entry(frame).or_default().push(id);
+        }
+        if ProcProbe.start_time(pid)!=Some(start){return None}
+        Some((TargetBinding{pid,start_time:start},frames))
+    }
+
+    fn verified_frame_chain(&self,client:Window,frame:Window,client_rect:DesktopRect,wm:TargetBinding,opacity:u32,uid:u32)->Result<Option<Vec<(Window,DesktopRect)>>,String>{
+        let mut path=Vec::new();
+        let mut child=client;
+        for _ in 0..32{
+            let tree=self.conn.query_tree(child).map_err(e)?.reply().map_err(e)?;
+            let parent=tree.parent;
+            if tree.root!=self.root||parent==self.root||parent==0||parent==child||path.iter().any(|(id,_)|*id==parent){return Ok(None)}
+            let (attrs,geo,rect)=self.surface_geometry(parent)?;
+            if attrs.map_state!=MapState::VIEWABLE||attrs.class!=xproto::WindowClass::INPUT_OUTPUT||self.local_pid(parent)!=Some(wm.pid)||ordinary_uid(wm.pid)!=Some(uid)||ProcProbe.start_time(wm.pid)!=Some(wm.start_time)||!contains(rect,client_rect)||!self.rectangular_opaque(parent,&geo,opacity)?{return Ok(None)}
+            let siblings=self.conn.query_tree(parent).map_err(e)?.reply().map_err(e)?;
+            if siblings.root!=self.root||siblings.children.len()>512||siblings.children.iter().filter(|id|**id==child).count()!=1{return Ok(None)}
+            for sibling in siblings.children.into_iter().filter(|id|*id!=child){
+                let (sattrs,_,srect)=self.surface_geometry(sibling)?;
+                if sattrs.map_state==MapState::VIEWABLE&&intersects(srect,client_rect){return Ok(None)}
+            }
+            if parent==frame{
+                if siblings.parent!=self.root{return Ok(None)}
+                return Ok(Some(path))
+            }
+            path.push((parent,rect));
+            child=parent;
+        }
+        Ok(None)
+    }
+
+    fn desktop_client(&self,id:Window,rect:DesktopRect,attrs:&xproto::GetWindowAttributesReply,geo:&xproto::GetGeometryReply,uid:u32,opacity:u32,strict:bool,src:&mut DbusSource)->Result<Option<TargetBinding>,String>{
+        if attrs.map_state!=MapState::VIEWABLE||attrs.class!=xproto::WindowClass::INPUT_OUTPUT||attrs.override_redirect||!self.rectangular_opaque(id,geo,opacity)?{return Ok(None)}
+        let claimed=self.exact_prop32(id,self.atoms.wm_pid,AtomEnum::CARDINAL,2);
+        let Some(pid)=self.local_pid(id)else{return Ok(None)};
+        if claimed.as_deref()!=Some(&[pid])||pid==std::process::id()||ordinary_uid(pid)!=Some(uid){return Ok(None)}
+        let Some(start)=ProcProbe.start_time(pid)else{return Ok(None)};
+        let binding=TargetBinding{pid,start_time:start};
+        let target=DesktopTarget{window_id:u64::from(id),binding,rect};
+        let names=crate::proc::names(pid);let title=self.title(id);
+        if self.prop32(id,self.atoms.wm_state,AtomEnum::ATOM,64).contains(&self.atoms.wm_state_hidden)||names.is_empty()||names.iter().any(|n|desktop_protected(n,&title))||crate::atspi::exact_window_root(src,target,&ProcProbe).is_err()||!self.no_foreign_children(id,pid,strict)||self.local_pid(id)!=Some(pid)||ordinary_uid(pid)!=Some(uid)||ProcProbe.start_time(pid)!=Some(start){return Ok(None)}
+        Ok(Some(binding))
+    }
+
     pub fn desktop_snapshot(&self,display:u32,region:[f64;4],src:&mut DbusSource)->Result<DesktopSnapshot,String>{
         if !self.desktop_supported()||display!=1||self.monitors().first().copied()!=Some(region)||region.iter().any(|v|!v.is_finite()||v.fract()!=0.0){return Err("desktop_capture_unverified".into())}
         let screen=DesktopRect{x:region[0]as i64,y:region[1]as i64,w:region[2]as u32,h:region[3]as u32};
         let uid=ordinary_uid(std::process::id()).ok_or("desktop_capture_unverified")?;
-        let tree=self.conn.query_tree(self.root).map_err(e)?.reply().map_err(e)?;if tree.children.len()>512{return Err("desktop_capture_unverified".into())}
+        let root_stack=self.conn.query_tree(self.root).map_err(e)?.reply().map_err(e)?.children;
+        if root_stack.len()>512{return Err("desktop_capture_unverified".into())}
         let opacity=self.conn.intern_atom(true,b"_NET_WM_WINDOW_OPACITY").map_err(e)?.reply().map_err(e)?.atom;
+        let managed=self.managed_frames(&root_stack,uid);
         let mut surfaces=Vec::new();
-        for id in tree.children{
-            let attrs=self.conn.get_window_attributes(id).map_err(e)?.reply().map_err(e)?;let geo=self.conn.get_geometry(id).map_err(e)?.reply().map_err(e)?;let at=self.conn.translate_coordinates(id,self.root,0,0).map_err(e)?.reply().map_err(e)?;
-            if geo.width==0||geo.height==0||geo.root!=self.root||!at.same_screen{return Err("desktop_capture_unverified".into())}
-            let border=i64::from(geo.border_width);let rect=DesktopRect{x:i64::from(at.dst_x)-border,y:i64::from(at.dst_y)-border,w:u32::from(geo.width)+2*u32::from(geo.border_width),h:u32::from(geo.height)+2*u32::from(geo.border_width)};
-            let mut item=X11Surface{root_child:id,client:None,xres_pid:None,claimed_pid:None,atspi_pid:None,start_time:None,rect,viewable:attrs.map_state==MapState::VIEWABLE,owner_verified:false,opaque_rectangular:false,protected:true};
-            if item.viewable&&attrs.class==xproto::WindowClass::INPUT_OUTPUT&&!attrs.override_redirect&&geo.depth==24&&border==0{
-                let claimed=self.prop32(id,self.atoms.wm_pid,AtomEnum::CARDINAL,2);let pid=self.local_pid(id);
-                if let (Some(pid),[claimed])=(pid,claimed.as_slice()){
-                    if pid==*claimed&&pid!=std::process::id()&&ordinary_uid(pid)==Some(uid){
-                        if let Some(start)=ProcProbe.start_time(pid){
-                            let binding=TargetBinding{pid,start_time:start};let target=DesktopTarget{window_id:u64::from(id),binding,rect};
-                            let names=crate::proc::names(pid);let title=self.title(id);let protected=names.is_empty()||names.iter().any(|n|desktop_protected(n,&title));
-                            if !protected&&crate::atspi::exact_window_root(src,target,&ProcProbe).is_ok()&&self.no_foreign_children(id,pid){
-                                let shape=self.conn.shape_get_rectangles(id,shape::SK::BOUNDING).map_err(e)?.reply().map_err(e)?;
-                                let opaque=if opacity==0{true}else{let r=self.conn.get_property(false,id,opacity,AtomEnum::CARDINAL,0,2).map_err(e)?.reply().map_err(e)?;r.type_==0||r.bytes_after==0&&r.value32().is_some_and(|mut v|v.next()==Some(u32::MAX)&&v.next().is_none())};
-                                if opaque&&matches!(shape.rectangles.as_slice(),[r] if r.x==0&&r.y==0&&r.width==geo.width&&r.height==geo.height){item.client=Some(id);item.xres_pid=Some(pid);item.claimed_pid=Some(pid);item.atspi_pid=Some(pid);item.start_time=Some(start);item.owner_verified=true;item.opaque_rectangular=true;item.protected=false;}
+        for &id in &root_stack{
+            let (attrs,geo,rect)=self.surface_geometry(id)?;
+            let mut item=X11Surface{root_child:id,client:None,client_rect:None,frame_masks:Vec::new(),xres_pid:None,claimed_pid:None,atspi_pid:None,start_time:None,rect,viewable:attrs.map_state==MapState::VIEWABLE,owner_verified:false,opaque_rectangular:false,protected:true};
+            if item.viewable{
+                let candidates=managed.as_ref().and_then(|(_,frames)|frames.get(&id));
+                let candidate=match candidates{Some(v) if v.len()!=1=>None,Some(v)=>v.first().copied(),None=>Some(id)};
+                if let Some(client)=candidate{
+                    let (cattrs,cgeo,crect)=if client==id{(attrs,geo,rect)}else{self.surface_geometry(client)?};
+                    let chain=if client==id{Some(Vec::new())}else if let Some((wm,_))=managed.as_ref(){self.verified_frame_chain(client,id,crect,*wm,opacity,uid)?}else{None};
+                    if let Some(chain)=chain{
+                        if let Some(owner)=self.desktop_client(client,crect,&cattrs,&cgeo,uid,opacity,client!=id,src)?{
+                            let (fresh_attrs,fresh_geo,fresh_rect)=self.surface_geometry(client)?;
+                            if fresh_attrs.map_state!=MapState::VIEWABLE||fresh_rect!=crect||fresh_geo.width!=cgeo.width||fresh_geo.height!=cgeo.height||fresh_geo.depth!=cgeo.depth||fresh_geo.border_width!=cgeo.border_width||fresh_attrs.visual!=cattrs.visual||!self.rectangular_opaque(client,&fresh_geo,opacity)?{return Err("desktop_capture_unverified".into())}
+                            if client!=id{
+                                let (wm,_)=managed.as_ref().ok_or("desktop_capture_unverified")?;
+                                if self.verified_frame_chain(client,id,crect,*wm,opacity,uid)?.as_ref()!=Some(&chain){return Err("desktop_capture_unverified".into())}
                             }
+                            item.client=Some(client);item.client_rect=Some(crect);item.frame_masks=chain;
+                            item.xres_pid=Some(owner.pid);item.claimed_pid=Some(owner.pid);item.atspi_pid=Some(owner.pid);item.start_time=Some(owner.start_time);
+                            item.owner_verified=true;item.opaque_rectangular=true;item.protected=false;
                         }
                     }
                 }
             }
             surfaces.push(item);
         }
+        if self.conn.query_tree(self.root).map_err(e)?.reply().map_err(e)?.children!=root_stack||self.managed_frames(&root_stack,uid)!=managed{return Err("desktop_capture_unverified".into())}
+        for item in &surfaces{
+            let (attrs,_,rect)=self.surface_geometry(item.root_child)?;
+            if rect!=item.rect||(attrs.map_state==MapState::VIEWABLE)!=item.viewable{return Err("desktop_capture_unverified".into())}
+            if let Some(client)=item.client{
+                let (attrs,geo,rect)=self.surface_geometry(client)?;
+                let pid=item.xres_pid.ok_or("desktop_capture_unverified")?;
+                if Some(rect)!=item.client_rect||attrs.map_state!=MapState::VIEWABLE||attrs.class!=xproto::WindowClass::INPUT_OUTPUT||attrs.override_redirect||!self.rectangular_opaque(client,&geo,opacity)?||self.local_pid(client)!=Some(pid)||self.exact_prop32(client,self.atoms.wm_pid,AtomEnum::CARDINAL,2).as_deref()!=Some(&[pid])||ordinary_uid(pid)!=Some(uid)||ProcProbe.start_time(pid)!=item.start_time{return Err("desktop_capture_unverified".into())}
+                if client!=item.root_child{
+                    let (wm,_)=managed.as_ref().ok_or("desktop_capture_unverified")?;
+                    if self.verified_frame_chain(client,item.root_child,rect,*wm,opacity,uid)?.as_ref()!=Some(&item.frame_masks){return Err("desktop_capture_unverified".into())}
+                }
+            }
+        }
+        if self.conn.query_tree(self.root).map_err(e)?.reply().map_err(e)?.children!=root_stack||self.managed_frames(&root_stack,uid)!=managed{return Err("desktop_capture_unverified".into())}
         snapshot_from_root_stack(display,screen,&surfaces,true,&ProcProbe)
     }
 
@@ -444,10 +552,28 @@ impl X11Capture {
     fn desktop_snapshot_live(&mut self,display:u32,region:[f64;4])->Result<DesktopSnapshot,String>{self.x.desktop_snapshot(display,region,self.desktop_src.as_mut().ok_or("desktop_background_unavailable")?)}
     fn desktop_canvas(&mut self,display:u32,plan:&CapturePlan)->Result<DesktopCapturedFrame,String>{
         let before=self.desktop_snapshot_live(display,plan.region)?;let mut windows=Vec::new();
-        for w in before.windows.iter().filter(|w|w.eligible){let owner=w.owner.ok_or("desktop_capture_unverified")?;let id=u32::try_from(w.id).map_err(|_|"desktop_capture_unverified")?;let win=self.x.describe(id).ok_or("desktop_target_stale")?;if win.frame!=id||win.pid!=Some(owner.pid)||!win.viewable||win.hidden||win.rect!=[w.rect.x as i32,w.rect.y as i32,w.rect.w as i32,w.rect.h as i32]{return Err("desktop_target_stale".into())}windows.push(Owned{win,owner});}
+        for (index,w) in before.windows.iter().enumerate().filter(|(_,w)|w.eligible){
+            let owner=w.owner.ok_or("desktop_capture_unverified")?;
+            let id=u32::try_from(w.id).map_err(|_|"desktop_capture_unverified")?;
+            let win=self.x.describe(id).ok_or("desktop_target_stale")?;
+            if self.x.local_pid(id)!=Some(owner.pid)||win.pid!=Some(owner.pid)||!win.viewable||win.hidden||win.rect!=[w.rect.x as i32,w.rect.y as i32,w.rect.w as i32,w.rect.h as i32]{return Err("desktop_target_stale".into())}
+            let mut child=id;
+            let mut at=index+1;
+            for _ in 0..32{
+                let tree=self.x.conn.query_tree(child).map_err(e)?.reply().map_err(e)?;
+                if tree.parent==self.x.root{break}
+                let mask=before.windows.get(at).ok_or("desktop_target_stale")?;
+                let (_,_,rect)=self.x.surface_geometry(tree.parent)?;
+                if mask.id!=u64::from(tree.parent)||mask.eligible||mask.owner.is_some()||mask.rect!=rect{return Err("desktop_target_stale".into())}
+                child=tree.parent;at+=1;
+            }
+            if child!=win.frame||self.x.conn.query_tree(child).map_err(e)?.reply().map_err(e)?.parent!=self.x.root{return Err("desktop_target_stale".into())}
+            windows.push(Owned{win,owner});
+        }
         if windows.is_empty(){return Err("no compatible visible X11 application".into())}
-        self.pump()?;for w in &windows{self.track_target(std::slice::from_ref(w),w.owner)?;}
-        let deadline=Instant::now()+std::time::Duration::from_millis(800);loop{self.pump()?;if windows.iter().all(|w|self.paint.borrow().painted(w.win.frame)){break}if Instant::now()>=deadline{return Err("desktop_capture_unverified".into())}std::thread::sleep(std::time::Duration::from_millis(20));}
+        self.pump()?;for w in &windows{self.track_drawable(w.win.id,w.win.id,[0,0,w.win.rect[2],w.win.rect[3]])?;}
+        let deadline=Instant::now()+std::time::Duration::from_millis(800);loop{self.pump()?;if windows.iter().all(|w|self.paint.borrow().painted(w.win.id)){break}if Instant::now()>=deadline{return Err("desktop_capture_unverified".into())}std::thread::sleep(std::time::Duration::from_millis(20));}
+        if self.desktop_snapshot_live(display,plan.region)?!=before{return Err("desktop_target_stale".into())}
         let mut pixels=Vec::new();let c=&self.x.conn;let mut total=0usize;
         for w in &windows{let win=&w.win;let width=u16::try_from(win.rect[2]).map_err(|_|"desktop_capture_unverified")?;let height=u16::try_from(win.rect[3]).map_err(|_|"desktop_capture_unverified")?;total=total.checked_add(usize::from(width)*usize::from(height)*3).ok_or("desktop_capture_too_large")?;if total>96*1024*1024{return Err("desktop_capture_too_large".into())}
             let visual=c.get_window_attributes(win.id).map_err(e)?.reply().map_err(e)?.visual;let pixmap=c.generate_id().map_err(e)?;c.composite_name_window_pixmap(win.id,pixmap).map_err(e)?.check().map_err(e)?;let rgb=self.x.image(pixmap,visual,0,0,width,height);let _=c.free_pixmap(pixmap);let rgb=rgb?;
@@ -471,34 +597,25 @@ impl X11Capture {
         {
             let w = &o.win;
             let client = [w.offset[0], w.offset[1], w.rect[2], w.rect[3]];
-            if self.paint.borrow().tracked(w.frame) {
-                self.paint.borrow_mut().update_client(w.frame, client);
-                continue;
-            }
-            let c = &self.x.conn;
-            // Read before the redirect: a resize in between leaves a stale
-            // size, so the next ConfigureNotify resets (never the reverse).
-            let geo = c.get_geometry(w.frame).map_err(e)?.reply().map_err(e)?;
-            c.composite_redirect_window(w.frame, composite::Redirect::AUTOMATIC)
-                .map_err(e)?
-                .check()
-                .map_err(e)?;
-            c.change_window_attributes(
-                w.frame,
-                &ChangeWindowAttributesAux::new().event_mask(EventMask::STRUCTURE_NOTIFY),
-            )
-            .map_err(e)?;
-            // Created after the redirect: the server's seed copy is never
-            // reported, only drawing that happens from now on.
-            let damage = c.generate_id().map_err(e)?;
-            c.damage_create(damage, w.frame, damage::ReportLevel::BOUNDING_BOX)
-                .map_err(e)?;
-            c.clear_area(true, w.id, 0, 0, 0, 0).map_err(e)?;
-            self.redirected.borrow_mut().insert(w.frame, damage);
-            self.paint
-                .borrow_mut()
-                .track(w.frame, client, [geo.width as i32, geo.height as i32]);
+            self.track_drawable(w.frame,w.id,client)?;
         }
+        Ok(())
+    }
+
+    fn track_drawable(&self,drawable:Window,client:Window,rect:[i32;4])->Result<(),String>{
+        if self.paint.borrow().tracked(drawable){
+            self.paint.borrow_mut().update_client(drawable,rect);
+            return Ok(())
+        }
+        let c=&self.x.conn;
+        let geo=c.get_geometry(drawable).map_err(e)?.reply().map_err(e)?;
+        c.composite_redirect_window(drawable,composite::Redirect::AUTOMATIC).map_err(e)?.check().map_err(e)?;
+        c.change_window_attributes(drawable,&ChangeWindowAttributesAux::new().event_mask(EventMask::STRUCTURE_NOTIFY)).map_err(e)?;
+        let damage=c.generate_id().map_err(e)?;
+        c.damage_create(damage,drawable,damage::ReportLevel::BOUNDING_BOX).map_err(e)?;
+        c.clear_area(true,client,0,0,0,0).map_err(e)?;
+        self.redirected.borrow_mut().insert(drawable,damage);
+        self.paint.borrow_mut().track(drawable,rect,[geo.width as i32,geo.height as i32]);
         Ok(())
     }
 

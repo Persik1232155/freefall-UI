@@ -1,0 +1,111 @@
+#![cfg(target_os="linux")]
+use freefall_client_core::{backend::{Backends,AxAction},desktop_observation,desktop_scope::{DesktopRect,DesktopScope,request_desktop_approval},privacy::{CaptureScope,plan_capture}};
+use freefall_linux::{ax::X11DesktopAx,atspi_dbus::DbusSource,input::DesktopElementsOnly,proc::ProcProbe,x11::{X11,X11Capture}};
+use x11rb::{connection::Connection,protocol::xproto::{AtomEnum,ConnectionExt as _,CreateWindowAux,WindowClass},wrapper::ConnectionExt as _};
+use serde_json::json;
+use std::{time::Duration,path::Path};
+fn contains(r:DesktopRect,x:i64,y:i64)->bool{x>=r.x&&y>=r.y&&x<r.x+i64::from(r.w)&&y<r.y+i64::from(r.h)}
+fn count(path:&str)->u64{serde_json::from_slice::<serde_json::Value>(&std::fs::read(path).unwrap()).unwrap()["count"].as_u64().unwrap()}
+fn rect(conn:&x11rb::rust_connection::RustConnection,id:u32,root:u32)->DesktopRect{
+    let g=conn.get_geometry(id).unwrap().reply().unwrap();
+    let t=conn.translate_coordinates(id,root,0,0).unwrap().reply().unwrap();
+    let b=i64::from(g.border_width);
+    DesktopRect{x:i64::from(t.dst_x)-b,y:i64::from(t.dst_y)-b,w:u32::from(g.width)+2*u32::from(g.border_width),h:u32::from(g.height)+2*u32::from(g.border_width)}
+}
+#[test]
+#[ignore]
+fn genuine_reparented_wm_pixels_actions_focus(){
+    assert_eq!(std::env::var("FREEFALL_NATIVE_WM_FIXTURE").as_deref(),Ok("1"));
+    let paths=[std::env::var("FREEFALL_WM_A").unwrap(),std::env::var("FREEFALL_WM_B").unwrap()];
+    let pids=paths.each_ref().map(|p|serde_json::from_slice::<serde_json::Value>(&std::fs::read(p).unwrap()).unwrap()["pid"].as_u64().unwrap() as u32);
+    let output=std::env::var("FREEFALL_WM_PROOF").unwrap();
+    let (conn,screen_index)=x11rb::rust_connection::RustConnection::connect(None).unwrap();
+    let screen=&conn.setup().roots[screen_index];let root=screen.root;
+    let stacking=conn.intern_atom(true,b"_NET_CLIENT_LIST_STACKING").unwrap().reply().unwrap().atom;
+    let wm_pid=conn.intern_atom(true,b"_NET_WM_PID").unwrap().reply().unwrap().atom;
+    let list=conn.get_property(false,root,stacking,AtomEnum::WINDOW,0,512).unwrap().reply().unwrap();
+    assert_eq!(list.bytes_after,0);
+    let clients:Vec<_>=list.value32().unwrap().collect();
+    let mut ids=[0,0];let mut frames=[0,0];
+    for (i,pid) in pids.iter().copied().enumerate(){
+        let own:Vec<_>=clients.iter().copied().filter(|id|conn.get_property(false,*id,wm_pid,AtomEnum::CARDINAL,0,2).ok().and_then(|q|q.reply().ok()).and_then(|r|r.value32().and_then(|mut v|v.next()))==Some(pid)).collect();
+        assert_eq!(own.len(),1,"fixture client ambiguity");ids[i]=own[0];
+        let first=conn.query_tree(ids[i]).unwrap().reply().unwrap().parent;
+        assert_ne!(first,root,"fixture must actually be reparented");
+        let mut f=ids[i];
+        for _ in 0..32{let p=conn.query_tree(f).unwrap().reply().unwrap().parent;if p==root{break}f=p}
+        assert_ne!(f,ids[i]);assert_eq!(conn.query_tree(f).unwrap().reply().unwrap().parent,root);frames[i]=f;
+    }
+    assert_ne!(frames[0],frames[1]);
+    let r=[rect(&conn,ids[0],root),rect(&conn,ids[1],root)];
+    let f=[rect(&conn,frames[0],root),rect(&conn,frames[1],root)];
+    println!("NATIVE_WM_REPARENT_PROOF {}",json!({"clients":ids,"frames":frames,"client_rects":r.map(|r|[r.x,r.y,r.w as i64,r.h as i64]),"frame_rects":f.map(|r|[r.x,r.y,r.w as i64,r.h as i64])}));
+    assert!(r[0]!=f[0]&&r[1]!=f[1],"decorated frame must differ from client");
+    let unknown=conn.generate_id().unwrap();
+    let ux=r[0].x+12;let uy=r[0].y+i64::from(r[0].h)-58;
+    conn.create_window(x11rb::COPY_DEPTH_FROM_PARENT,unknown,root,ux.try_into().unwrap(),uy.try_into().unwrap(),48,42,0,WindowClass::INPUT_OUTPUT,screen.root_visual,&CreateWindowAux::new().override_redirect(1).background_pixel(0xff0000)).unwrap().check().unwrap();
+    conn.map_window(unknown).unwrap().check().unwrap();conn.sync().unwrap();std::thread::sleep(Duration::from_millis(100));
+    let ptr=X11::connect().unwrap();let physical=ptr.pointer().unwrap();
+    let focus=conn.get_input_focus().unwrap().reply().unwrap().focus;
+    assert_ne!(focus,0,"actual X input focus required");
+    let x=X11::connect().unwrap();let mut src=DbusSource::connect_read_only().unwrap();
+    let mut backends=Backends{capture:Box::new(X11Capture::new_desktop(X11::connect().unwrap(),DbusSource::connect_read_only().unwrap()).unwrap()),ax:Box::new(X11DesktopAx::new(DbusSource::connect_read_only().unwrap(),X11::connect().unwrap())),input:Box::new(DesktopElementsOnly),probe:Box::new(ProcProbe)};
+    let bounds=backends.capture.display_bounds(1).unwrap();
+    let first=x.desktop_snapshot(1,bounds,&mut src).unwrap();
+    println!("NATIVE_WM_SNAPSHOT {first:?}");
+    assert_eq!(first.windows.iter().filter(|w|w.eligible).map(|w|w.id).collect::<std::collections::BTreeSet<_>>(),ids.map(u64::from).into_iter().collect(),"only actual two clients may be eligible");
+    assert!(frames.iter().all(|id|first.windows.iter().any(|w|w.id==u64::from(*id)&&!w.eligible&&w.owner.is_none())));
+    assert!(first.windows.iter().any(|w|w.id==u64::from(unknown)&&!w.eligible&&w.owner.is_none()));
+    let mut decoration=None;
+    'outer: for y in f[1].y+5..f[1].y+i64::from(f[1].h)-5{
+        for x in f[1].x+5..f[1].x+i64::from(f[1].w)-5{
+            let points=(-3..=3).flat_map(|dy|(-3..=3).map(move|dx|(x+dx,y+dy)));
+            if points.clone().all(|(px,py)|contains(r[0],px,py)&&!contains(r[1],px,py)&&first.windows.iter().find(|w|contains(w.rect,px,py)).is_some_and(|w|w.id==u64::from(frames[1])&&!w.eligible)){
+                decoration=Some((x,y));break 'outer
+            }
+        }
+    }
+    let decoration=decoration.expect("B decoration must occlude A client");
+    let unknown_point=(ux+24,uy+21);
+    for (x,y) in [decoration,unknown_point]{
+        assert!(first.target_at_points(&[(x as f64,y as f64)],backends.probe.as_ref()).is_err());
+    }
+    let plan=plan_capture(&CaptureScope::FullScreen{display:1},bounds,&[]).unwrap();
+    let approval=request_desktop_approval(1,&[1],&mut |_|Some("ALLOW DESKTOP".into())).unwrap();
+    let mut scope=DesktopScope::new(approval);
+    for (i,pid) in pids.into_iter().enumerate(){
+        let obs=desktop_observation::observe(&mut backends,1,&plan).expect("actual client-only capture and AX table");
+        assert_eq!(obs.after,first,"live stack changed");
+        assert!(!obs.truncated);
+        if i==0{
+            std::fs::write(Path::new(&output).join("frame.jpg"),&obs.frame.jpeg).unwrap();
+            let scale=|p:(i64,i64)| [(((p.0 as f64-bounds[0])/bounds[2])*f64::from(obs.frame.width)).round() as u32,(((p.1 as f64-bounds[1])/bounds[3])*f64::from(obs.frame.height)).round() as u32];
+            let a=(r[0].x+108,r[0].y+i64::from(r[0].h)-20);
+            let b=(r[1].x+i64::from(r[1].w)-20,r[1].y+i64::from(r[1].h)-20);
+            assert_eq!(first.target_at_points(&[(a.0 as f64,a.1 as f64)],backends.probe.as_ref()).unwrap().window_id,u64::from(ids[0]));
+            assert_eq!(first.target_at_points(&[(b.0 as f64,b.1 as f64)],backends.probe.as_ref()).unwrap().window_id,u64::from(ids[1]));
+            std::fs::write(Path::new(&output).join("samples.json"),json!({"decoration":scale(decoration),"unknown":scale(unknown_point),"a":scale(a),"b":scale(b)}).to_string()).unwrap();
+        }
+        let label=if i==0{"Fixture action A"}else{"Fixture action B"};
+        let matches:Vec<_>=obs.elements.iter().filter(|e|e.target.binding.pid==pid&&e.native.title.as_deref()==Some(label)&&e.native.role=="button").collect();
+        assert_eq!(matches.len(),1,"actual owner-qualified button absent: {label}");
+        let e=matches[0];
+        let x=e.native.x+e.native.w/2;let y=e.native.y+e.native.h/2;
+        let entry=desktop_observation::coordinate_button(&obs,x,y,backends.probe.as_ref()).unwrap();
+        assert_eq!(entry.target,e.target);
+        let seq=i as u32+1;let time=i as u64*1000;let m=obs.mapping;let point=m.to_global(x,y).unwrap();
+        scope.record_frame(seq,obs.before,obs.after.clone(),time).unwrap();
+        let live=backends.capture.desktop_snapshot(1,plan.region).unwrap();
+        let ticket=scope.resolve_element(seq,entry.target,point,&live,backends.probe.as_ref(),time+1).unwrap();
+        scope.validate_dispatch(&ticket,&live,backends.probe.as_ref(),time+2,None).unwrap();
+        assert_eq!(backends.ax.act_desktop(&ticket,&entry.native,&AxAction::Press,m,&live).unwrap(),"ax-press");
+        scope.finish_dispatch(ticket,true).unwrap();
+        for _ in 0..50{if count(&paths[i])==1{break}std::thread::sleep(Duration::from_millis(20));}
+        assert_eq!(count(&paths[0]),1);assert_eq!(count(&paths[1]),i as u64);
+        assert_eq!(ptr.pointer().unwrap(),physical);
+        assert_eq!(conn.get_input_focus().unwrap().reply().unwrap().focus,focus);
+    }
+    scope.stop();assert!(!scope.allows_display(1));
+    conn.destroy_window(unknown).unwrap().check().unwrap();
+    println!("NATIVE_REPARENTED_WM_ACTIONS_PASS {}",json!({"counts":[count(&paths[0]),count(&paths[1])],"pointer_unchanged":true,"focus_unchanged":true,"unknown_refused":true,"decoration_refused":true}));
+}
