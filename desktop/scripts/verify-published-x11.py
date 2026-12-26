@@ -30,8 +30,8 @@ class Gateway(http.server.BaseHTTPRequestHandler):
    if state_mode=='real':
     assert real_port and len(calls)<3,'bounded_actual_model_request_limit'
     req=urllib.request.Request('http://127.0.0.1:'+str(real_port)+'/v1/chat/completions',data=json.dumps(body).encode(),headers={'Authorization':'Bearer '+key,'Content-Type':'application/json'},method='POST')
-    receipt={'stage':'real','images':decoded['images'],'completed':False,'text_delta':False,'finish':False};generated='';calls.append(receipt)
-    with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req,timeout=60) as response:
+    request_started=time.monotonic();receipt={'stage':'real','images':decoded['images'],'completed':False,'text_delta':False,'finish':False,'first_delta_seconds':None};generated='';calls.append(receipt);print('ACTUAL_LOCAL_MODEL_REQUEST_STARTED '+str(len(calls)),flush=True)
+    with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req,timeout=300) as response:
      assert response.status==200;self.send_response(200);self.send_header('Content-Type','text/event-stream');self.end_headers()
      for line in response:
       assert len(line)<=2*1024*1024
@@ -42,7 +42,10 @@ class Gateway(http.server.BaseHTTPRequestHandler):
         event=json.loads(raw);choices=event.get('choices') or []
         for choice in choices:
          delta=(choice.get('delta') or {}).get('content');receipt['text_delta']|=bool(delta);generated=(generated+delta)[:4096] if isinstance(delta,str) else generated;receipt['finish']|=choice.get('finish_reason') is not None
+         if delta and receipt['first_delta_seconds'] is None:
+          receipt['first_delta_seconds']=round(time.monotonic()-request_started,3);print('ACTUAL_LOCAL_MODEL_FIRST_DELTA '+json.dumps({'request':len(calls),'seconds':receipt['first_delta_seconds']}),flush=True)
       self.wfile.write(line);self.wfile.flush()
+    receipt['stream_elapsed_seconds']=round(time.monotonic()-request_started,3)
     receipt['proposals']=[{'verb':m[0],'target':m[1].strip()} for m in re.findall(r'(?m)^\s*(click|press|done|say|type)\b([ #0-9-]{0,40})',generated)][:20];print('ACTUAL_LOCAL_MODEL_RECEIPT '+json.dumps(receipt,separators=(',',':')),flush=True);return
    if state_mode=='hold':
     calls.append({'stage':'hold','images':decoded['images']});held.set();end=time.monotonic()+35
@@ -123,9 +126,14 @@ def diag(require_integrity=True):
  click_label('Assistant',(0,90,244,695));return fields
 def fresh():
  xd('key','--clearmodifiers','ctrl+n');exact_text(['Assistant'])
-def start_task(prompt,model_expected=None):
+def real_timeout_300():
+ tc.action('Task settings',(235,0,1005,90));exact_text(['Run settings','Task timeout'])
+ ui.click(*ui.locate('60 seconds',(800,90,430,700),timeout=15));xd('key','Home','Down','Down','Down','Return')
+ ui.locate('300 seconds',(800,90,430,700),timeout=15);tc.action('Close run settings',(800,0,430,790));print('ACTUAL_REAL_TASK_TIMEOUT_SELECTED 300',flush=True)
+def start_task(prompt,model_expected=None,seconds_expected=None):
  tc.input('Your task',prompt,timeout=15);xd('key','--clearmodifiers','ctrl+Return');tc.text(['Start task?','Whole-desktop background control','Entire screen'],timeout=40)
  if model_expected:tc.text([model_expected],timeout=15)
+ if seconds_expected is not None:tc.text(['Task timeout: '+str(seconds_expected)+' seconds'],timeout=15);print('ACTUAL_REAL_TASK_TIMEOUT_DISCLOSED '+str(seconds_expected),flush=True)
  tc.start_action();print('Actual composer accepted explicit visible Start',flush=True)
 def owned():
  t=OwnedTask(pid);wait_for(lambda:(s:=t.poll())['observed_both'] and s['live_brain'] and s['live_client'],24,'owned_original_brain_client_not_attested');return t
@@ -209,7 +217,7 @@ try:
    (root/'gui-result.json').write_text(json.dumps(proof_data));print('PUBLISHED_OPENCODE_GUI_PASS '+json.dumps(proof_data),flush=True);raise SystemExit(0)
  stage='direct_configuration';fresh();click_label('Use direct model',(235,80,1005,700)) if ui.access(['Use direct model'])['hits'] else None;ui.direct_setup(wire,endpoint,key);click_label('Assistant',(0,90,244,695));paths=list((home/'config').rglob('provider-settings.json'));assert len(paths)==1 and key not in paths[0].read_text();persisted=paths[0].read_bytes();proof_data['directConfigured']=True
  if phase=='real':
-  stage='actual_local_model';start_real_model();prepare_fixtures();fresh();start_task('Click the Review button exactly once, then finish. Do not touch Other action.');tc.text(['Desktop control consent'],timeout=50);t=owned();modal('Desktop control consent','Allow desktop control');tc.text(['Screen sharing consent'],timeout=50);ghost,_=accept_and_monitor('real');quiet(t,140);counts=[json.loads(p.read_text())['count'] for p in state_files];actual=[i for i,n in enumerate(counts) if n>0];ghost.finish(actual);fields=diag(False);transport=bool(calls) and any(x['completed'] and x['text_delta'] and x['finish'] and x['images']>=1 for x in calls);result={'actualModel':'Qwen3VL-2B-Instruct-Q4_K_M','transportCompleted':transport,'actualActions':counts,'modelProposals':[x.get('proposals',[]) for x in calls],'cursorObserved':sorted(ghost.evidence),'terminal':fields.get('Current task terminal outcome'),'modelTaskPassed':transport and counts==[1,0] and fields.get('Current task terminal outcome')=='exited','errors':errors};print('DESKTOP_ACTUAL_MODEL_RESULT '+json.dumps(result,separators=(',',':')),flush=True);(root/'actual-model-result.json').write_text(json.dumps(result));assert transport,'no_actual_model_inference_completed';raise SystemExit(0)
+  stage='actual_local_model';start_real_model();prepare_fixtures();fresh();real_timeout_300();start_task('Click the Review button exactly once, then finish. Do not touch Other action.',seconds_expected=300);tc.text(['Desktop control consent'],timeout=50);t=owned();modal('Desktop control consent','Allow desktop control');tc.text(['Screen sharing consent'],timeout=50);ghost,_=accept_and_monitor('real');quiet(t,330);counts=[json.loads(p.read_text())['count'] for p in state_files];actual=[i for i,n in enumerate(counts) if n>0];ghost.finish(actual);fields=diag(False);transport=bool(calls) and any(x['completed'] and x['text_delta'] and x['finish'] and x['images']>=1 for x in calls);result={'actualModel':'Qwen3VL-2B-Instruct-Q4_K_M','transportCompleted':transport,'actualActions':counts,'modelProposals':[x.get('proposals',[]) for x in calls],'cursorObserved':sorted(ghost.evidence),'terminal':fields.get('Current task terminal outcome'),'modelTaskPassed':transport and counts==[1,0] and fields.get('Current task terminal outcome')=='exited','errors':errors};print('DESKTOP_ACTUAL_MODEL_RESULT '+json.dumps(result,separators=(',',':')),flush=True);(root/'actual-model-result.json').write_text(json.dumps(result));assert transport,'no_actual_model_inference_completed';raise SystemExit(0)
  stage='desktop_scope_refusal';start_task('Synthetic scope refusal. Do not act.');tc.text(['Desktop control consent'],timeout=50);t=owned();modal('Desktop control consent','Cancel');quiet(t);no_posts();assert diag(False).get('Task active')=='no';proof_data['scopeRefusal']=True
  stage='recipient_refusal';fresh();start_task('Synthetic screen refusal. Do not act.');tc.text(['Desktop control consent'],timeout=50);t=owned();modal('Desktop control consent','Allow desktop control');tc.text(['Screen sharing consent'],timeout=50);no_posts();modal('Screen sharing consent','Cancel');quiet(t);no_posts();fields=diag(False);assert fields.get('Task active')=='no';assert phase not in ('candidate','ghost','real','launcher') or fields.get('Current task terminal outcome')=='stopped';proof_data['recipientRefusal']=True
  if phase!='launcher':
