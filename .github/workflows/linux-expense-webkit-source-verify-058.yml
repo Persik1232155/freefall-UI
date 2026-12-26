@@ -1,0 +1,39 @@
+name: Linux expense native WebKit source renderer (test only)
+on:
+  push:
+    branches:
+      - linux-expense-webkit-source-verify-058
+permissions:
+  contents: read
+jobs:
+  source-webkit:
+    if: github.repository == 'Persik1232155/freefall-UI' && github.ref == 'refs/heads/linux-expense-webkit-source-verify-058'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Signed native source dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$GITHUB_EVENT_NAME" = push && test "$GITHUB_RUN_ATTEMPT" = 1
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 at-spi2-core dbus-x11 xvfb xauth xdotool x11-utils imagemagick iproute2 fonts-dejavu tesseract-ocr tesseract-ocr-eng tesseract-ocr-rus tesseract-ocr-deu tesseract-ocr-ind tesseract-ocr-fra tesseract-ocr-por tesseract-ocr-spa tesseract-ocr-vie tesseract-ocr-tur tesseract-ocr-ita
+          /usr/bin/python3 -B -c 'import gi; gi.require_version("Gtk","3.0"); gi.require_version("WebKit2","4.1"); from gi.repository import Gtk,WebKit2; print(WebKit2.get_major_version(),WebKit2.get_minor_version(),WebKit2.get_micro_version())'
+          tesseract --list-langs
+      - name: Actual non-root WebKit GTK source renderer, ten locales, zero provider network
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$(mktemp -d "$RUNNER_TEMP/expense-source-webkit.XXXXXXXX")";trap 'rm -rf "$root"' EXIT;chmod 700 "$root"
+          mkdir -p "$root/home"/{data,cache,config,state,runtime,tmp};chmod 700 "$root/home/runtime"
+          timeout 1100 sudo unshare --net --pid --fork --kill-child --mount-proc -- bash -c 'set -e; ip link set lo up; runuser -u "$1" -- env -i HOME="$2/home" XDG_DATA_HOME="$2/home/data" XDG_CONFIG_HOME="$2/home/config" XDG_CACHE_HOME="$2/home/cache" XDG_STATE_HOME="$2/home/state" XDG_RUNTIME_DIR="$2/home/runtime" TMPDIR="$2/home/tmp" PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 NO_AT_BRIDGE=0 GTK_A11Y=atspi GDK_BACKEND=x11 LIBGL_ALWAYS_SOFTWARE=1 FREEFALL_SOURCE_FIXTURE_ROOT="$2" dbus-run-session -- xvfb-run -a -s "-screen 0 1280x1024x24 -nolisten tcp +extension Composite" /usr/bin/python3 -B "$3" --all' _ "$(id -un)" "$root" "$PWD/desktop/scripts/verify-expense-webkit-source.py" | tee "$root/native.log"
+          grep -Fxq SOURCE_WEBKIT_EXPENSE_ALL10_PASS "$root/native.log"
+          test "$(grep -c '^SOURCE_WEBKIT_EXPENSE_LOCALE_PASS ' "$root/native.log")" = 10
+          test "$(grep -c '^SOURCE_WEBKIT_COST_AX_PASS ' "$root/native.log")" = 50
