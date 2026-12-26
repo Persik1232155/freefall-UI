@@ -1,7 +1,7 @@
 (()=>{
  const profile={reference:'fixture-gateway/claude-fable-5-1@default',originalProvider:'fixture-gateway',originalModel:'claude-fable-5-1@default',modelName:'Synthetic Fable',id:'openai-compatible',model:'fixture-vision-wire',name:'Synthetic custom gateway',baseUrl:'http://127.0.0.1:8123/v1',available:true,vision:true,serviceAvailable:true,auth:'api-key',sources:[]};
  const catalog=[{id:'openai-compatible',name:'Local AI',description:'Synthetic provider',defaultModel:'fixture-vision-wire',defaultBaseUrl:'http://127.0.0.1:8123/v1',auth:'optional',available:true}];
- let ready=false,starts=0,events=0,promptEvents=0,lastTrusted=false,focusChanges=0;
+ let ready=false,starts=0,events=0,promptEvents=0,lastTrusted=false,focusChanges=0,timeoutChanges=0,timeoutTrusted=false;
  window.__TAURI__={core:{invoke:async(name,args={})=>{
    switch(name){
     case 'provider_catalog':return catalog;
@@ -18,8 +18,9 @@
  }},event:{listen:async()=>()=>{},emit:async()=>{}}};
  window.addEventListener('input',e=>{if(['prompt','private-target','timeout'].includes(e.target.id)){events++;if(e.target.id==='prompt'){promptEvents++;lastTrusted=e.isTrusted;}}},true);
  window.addEventListener('focusin',()=>focusChanges++,true);
+ window.addEventListener('change',e=>{if(e.target.id==='timeout'){timeoutChanges++;timeoutTrusted=e.isTrusted;}},true);
  function measure(){const prompt=document.getElementById('prompt'),target=document.getElementById('private-target'),timeout=document.getElementById('timeout'),p=prompt?.value??'',t=target?.value??'',expected='Type exactly FREEFALL TEST OK into the open editor field. Finish when the text is present.';
  const id=document.activeElement?.id??'';
- chrome.webview.postMessage(JSON.stringify({kind:'composer-probe',ready:document.getElementById('rail-status')?.textContent==='Engine available',configured:document.getElementById('model-picker-toggle')?.textContent.includes(profile.reference)===true,promptExact:p===expected,promptInitial:p==='Synthetic unsupported PID test, no sharing allowed',promptLength:p.length,targetExact:t==='FreefallCoreFixtureEditor.exe',targetPid:t==='pid:12345',timeout300:timeout?.value==='300',focus:['prompt','private-target','timeout','model-picker-toggle','start-task','dialog-confirm'].includes(id)?id:'other',hasSelection:prompt?.selectionStart!==prompt?.selectionEnd,events,promptEvents,lastTrusted,focusChanges,starts,pidRejected:document.getElementById('toast')?.textContent.includes('Use the app executable name on Windows, not a PID')===true,dialog:document.getElementById('dialog')?.open===true}));}
+ chrome.webview.postMessage(JSON.stringify({kind:'composer-probe',ready:document.getElementById('rail-status')?.textContent==='Engine available',configured:document.getElementById('model-picker-toggle')?.textContent.includes(profile.reference)===true,promptExact:p===expected,promptInitial:p==='Synthetic unsupported PID test, no sharing allowed',promptLength:p.length,targetExact:t==='FreefallCoreFixtureEditor.exe',targetPid:t==='pid:12345',timeout300:timeout?.value==='300',timeoutCurrent:['0','30','60','120','300'].includes(timeout?.value)?timeout.value:'unknown',timeoutChanges,timeoutTrusted,focus:['prompt','private-target','timeout','model-picker-toggle','start-task','dialog-confirm'].includes(id)?id:'other',hasSelection:prompt?.selectionStart!==prompt?.selectionEnd,events,promptEvents,lastTrusted,focusChanges,starts,pidRejected:document.getElementById('toast')?.textContent.includes('Use the app executable name on Windows, not a PID')===true,dialog:document.getElementById('dialog')?.open===true}));}
  window.addEventListener('DOMContentLoaded',()=>{setInterval(measure,100)});
 })();

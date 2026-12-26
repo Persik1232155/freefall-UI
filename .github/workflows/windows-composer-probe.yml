@@ -1,4 +1,4 @@
-name: Verify exact Windows composer native typing (no release)
+name: Verify exact Windows native timeout selection (no release)
 on:
   push:
     branches:
@@ -34,7 +34,7 @@ jobs:
           if($LASTEXITCODE){exit $LASTEXITCODE}
           dotnet build desktop/windows-service-probe/editor/FreefallCoreFixtureEditor.csproj -c Release
           if($LASTEXITCODE){exit $LASTEXITCODE}
-      - name: Actual exact native WebView2 composer and editor typing contrast
+      - name: Actual exact native WebView2 timeout selection contrast
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'

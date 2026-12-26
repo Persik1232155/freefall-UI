@@ -1,6 +1,6 @@
 param(
   [Parameter(Mandatory=$true)][int]$TargetPid,
-  [Parameter(Mandatory=$true)][ValidateSet('snapshot','click','type','type-checked','focus-evidence','select','selected','core-diagnostic','escape-stop')][string]$Operation,
+  [Parameter(Mandatory=$true)][ValidateSet('snapshot','click','type','type-checked','focus-evidence','select','select-checked','selected','selected-fresh','timeout-evidence','core-diagnostic','escape-stop')][string]$Operation,
   [string]$Name='',
   [ValidateSet('','Button','Edit','ComboBox','Text','CheckBox','Hyperlink','ListItem')][string]$Type='',
   [ValidateSet('exact','contains')][string]$Match='exact',
@@ -214,7 +214,7 @@ if ($matches.Count -ne 1) { throw "Expected unique enabled visible $Type control
 $target=$matches[0]
 $element=$target.Element
 $method=$null
-$selectedValue=$null
+$selectedValue=$null;$timeoutDetails=$null
 function VerifyTimeoutChoice {
   if ($Name -cne 'Task timeout' -or $Type -cne 'ComboBox' -or $AutomationId -cne 'timeout' -or $Value -cne '300 seconds') {throw 'Only the synthetic test timeout choice is permitted'}
   $current=@((Elements) | Where-Object {$_.Enabled -and $_.Name -ceq $Name -and $_.Type -ceq $Type -and $_.Id -ceq $AutomationId})
@@ -231,6 +231,88 @@ function VerifyTimeoutChoice {
     if ($items.Count -eq 1 -and $items[0].Current.Name -ceq $Value) {return $Value}
   }
   throw 'Native collapsed timeout selected value could not be verified'
+}
+
+function GetExactTimeout {
+  if($Name -cne 'Task timeout' -or $Type -cne 'ComboBox' -or $AutomationId -cne 'timeout' -or $Value -cne '300 seconds'){throw 'Only the synthetic exact timeout choice is permitted'}
+  $m=@((Elements)|Where-Object {$_.Enabled -and $_.Name -ceq $Name -and $_.Type -ceq $Type -and $_.Id -ceq $AutomationId})
+  if($m.Count -ne 1){return $null};return $m[0].Element
+}
+function TimeoutLabel([string]$text){
+  if($text -ceq ('No time limit ('+[char]0x221e+')')){return 'No time limit'}
+  switch -CaseSensitive ($text){
+    '30' {'30 seconds';break};'30 seconds' {'30 seconds';break}
+    '60' {'60 seconds';break};'60 seconds' {'60 seconds';break}
+    '120' {'120 seconds';break};'120 seconds' {'120 seconds';break}
+    '300' {'300 seconds';break};'300 seconds' {'300 seconds';break}
+    '0' {'No time limit';break}
+    default {'unknown'}
+  }
+}
+function TimeoutForeground {
+  $fg=[NativeFixtureFocus]::GetForegroundWindow()
+  return [NativeFixtureFocus]::GetAncestor($fg,2) -eq $hwnd -or [NativeFixtureFocus]::GetAncestor($fg,3) -eq $hwnd
+}
+function TimeoutFocus($control){
+  if(!$control -or !(TimeoutForeground)){return $false}
+  $focused=[System.Windows.Automation.AutomationElement]::FocusedElement;$walk=[System.Windows.Automation.TreeWalker]::RawViewWalker;$rid=($control.GetRuntimeId() -join ',')
+  for($j=0;$j -lt 32 -and $focused;$j++){if(($focused.GetRuntimeId() -join ',') -ceq $rid){return $true};$focused=$walk.GetParent($focused)}
+  return $false
+}
+function TimeoutOptions($control){
+  if(!$control){return @()}
+  $list=@()
+  $nodes=$control.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
+  foreach($n in $nodes){try{
+    $label=TimeoutLabel $n.Current.Name
+    if($label -eq 'unknown'){continue}
+    $sel=$null;$inv=$null
+    $canSelect=$n.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern,[ref]$sel)
+    $canInvoke=$n.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern,[ref]$inv)
+    $list+=,[pscustomobject]@{Element=$n;Label=$label;Type=$n.Current.ControlType.ProgrammaticName.Replace('ControlType.','');Enabled=$n.Current.IsEnabled;Offscreen=$n.Current.IsOffscreen;CanSelect=$canSelect;CanInvoke=$canInvoke}
+  }catch{}}
+  return $list
+}
+function TimeoutEvidence {
+  $control=GetExactTimeout
+  if(!$control){return [pscustomobject]@{found=$false;foreground=$false;focused=$false;expanded='unknown';valueSupported=$false;valueLabel='unknown';selectionSupported=$false;selectionLabel='unknown';selectionCount=0;options=@()}}
+  $v=$null;$p=$null;$x=$null;$label='unknown';$selectionLabel='unknown';$count=0;$expanded='unknown'
+  $vs=$control.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern,[ref]$v)
+  if($vs){$label=TimeoutLabel (([System.Windows.Automation.ValuePattern]$v).Current.Value)}
+  $ss=$control.TryGetCurrentPattern([System.Windows.Automation.SelectionPattern]::Pattern,[ref]$p)
+  if($ss){$sel=@(([System.Windows.Automation.SelectionPattern]$p).Current.GetSelection());$count=$sel.Count;if($count -eq 1){$selectionLabel=TimeoutLabel $sel[0].Current.Name}}
+  if($control.TryGetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern,[ref]$x)){$expanded=([System.Windows.Automation.ExpandCollapsePattern]$x).Current.ExpandCollapseState.ToString()}
+  $options=@((TimeoutOptions $control)|Select-Object Label,Type,Enabled,Offscreen,CanSelect,CanInvoke)
+  return [pscustomobject]@{found=$true;foreground=(TimeoutForeground);focused=(TimeoutFocus $control);expanded=$expanded;valueSupported=$vs;valueLabel=$label;selectionSupported=$ss;selectionLabel=$selectionLabel;selectionCount=$count;options=$options}
+}
+function VerifyTimeoutChoiceFresh {
+  $until=[DateTime]::UtcNow.AddSeconds(3)
+  $last=$null
+  do{
+    $last=TimeoutEvidence
+    $known=@(@($last.valueLabel,$last.selectionLabel)|Where-Object {$_ -ne 'unknown'}|Sort-Object -Unique)
+    if($last.found -and $last.expanded -eq 'Collapsed' -and $known.Count -eq 1 -and $known[0] -ceq $Value){return [pscustomobject]@{selectedValue=$known[0];evidence=$last}}
+    Start-Sleep -Milliseconds 75
+  }while([DateTime]::UtcNow -lt $until)
+  throw ('Fresh native collapsed timeout evidence mismatch: '+($last|ConvertTo-Json -Depth 4 -Compress))
+}
+function FocusTimeout {
+  $control=GetExactTimeout;if(!$control){throw 'Exact timeout selector unavailable'}
+  [void][NativeFixtureFocus]::SetForegroundWindow($hwnd);$control.SetFocus()
+  $until=[DateTime]::UtcNow.AddSeconds(2)
+  do{$control=GetExactTimeout;if(TimeoutFocus $control){return $control};Start-Sleep -Milliseconds 50}while([DateTime]::UtcNow -lt $until)
+  $control=GetExactTimeout;if(!$control){throw 'Exact timeout unavailable for focus recovery'}
+  [void][NativeFixtureFocus]::SetForegroundWindow($hwnd);Start-Sleep -Milliseconds 100
+  $b=$control.Current.BoundingRectangle;$point=[System.Windows.Point]::new(0,0)
+  if(!$control.TryGetClickablePoint([ref]$point)){$point=[System.Windows.Point]::new($b.X+$b.Width/2,$b.Y+$b.Height/2)}
+  $x=[int][Math]::Floor($point.X);$y=[int][Math]::Floor($point.Y)
+  if($x -lt $b.X -or $x -ge $b.Right -or $y -lt $b.Y -or $y -ge $b.Bottom){throw 'Timeout focus point outside exact native selector'}
+  $hit=[System.Windows.Automation.AutomationElement]::FromPoint([System.Windows.Point]::new($x,$y));$walk=[System.Windows.Automation.TreeWalker]::RawViewWalker;$rid=($control.GetRuntimeId() -join ',');$same=$false
+  for($j=0;$j -lt 32 -and $hit;$j++){if(($hit.GetRuntimeId() -join ',') -ceq $rid){$same=$true;break};$hit=$walk.GetParent($hit)}
+  if(!$same -or ![NativeFixtureFocus]::ClickVisiblePoint($hwnd,$x,$y)){throw 'Exact timeout native focus recovery failed'}
+  Start-Sleep -Milliseconds 150;$control=GetExactTimeout
+  if(!(TimeoutFocus $control)){throw 'Exact timeout did not acquire native keyboard focus'}
+  return $control
 }
 switch ($Operation) {
   'click' {
@@ -353,6 +435,50 @@ switch ($Operation) {
     [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
     $method='native-escape-twice'
   }
+  'select-checked' {
+    $control=FocusTimeout
+    $before=TimeoutEvidence
+    $known=@(@($before.valueLabel,$before.selectionLabel)|Where-Object {$_ -ne 'unknown'}|Sort-Object -Unique)
+    if($before.expanded -eq 'Collapsed' -and $known.Count -eq 1 -and $known[0] -ceq $Value){$method='AlreadyExactNativeSelection'}
+    else{
+      $expandPattern=$null
+      if(!$control.TryGetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern,[ref]$expandPattern)){throw 'Native timeout selector has no ExpandCollapsePattern'}
+      $expand=[System.Windows.Automation.ExpandCollapsePattern]$expandPattern
+      if($expand.Current.ExpandCollapseState -eq [System.Windows.Automation.ExpandCollapseState]::Collapsed){$expand.Expand()}
+      $until=[DateTime]::UtcNow.AddSeconds(2);$options=@()
+      do{$control=GetExactTimeout;$options=@(TimeoutOptions $control);if($control -and @($options|Where-Object {$_.Label -ceq $Value -and $_.Enabled}).Count -gt 0){break};Start-Sleep -Milliseconds 75}while([DateTime]::UtcNow -lt $until)
+      if(!(TimeoutForeground)){throw 'Timeout selector lost same-window foreground after expansion'}
+      $semantic=@($options|Where-Object {$_.Label -ceq $Value -and $_.Enabled -and $_.CanSelect})
+      if($semantic.Count -eq 1){$pattern=$null;if(!$semantic[0].Element.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern,[ref]$pattern)){throw 'Exact current timeout selection item pattern unavailable'};([System.Windows.Automation.SelectionItemPattern]$pattern).Select();$method='ExactNativeSelectionItem'}
+      elseif($semantic.Count -gt 1){throw 'Ambiguous exact native timeout selection items'}
+      else{
+        $invoke=@($options|Where-Object {$_.Label -ceq $Value -and $_.Enabled -and $_.CanInvoke})
+        if($invoke.Count -eq 1){$pattern=$null;if(!$invoke[0].Element.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern,[ref]$pattern)){throw 'Exact current timeout invoke pattern unavailable'};([System.Windows.Automation.InvokePattern]$pattern).Invoke();$method='ExactNativeOptionInvoke'}
+        elseif($invoke.Count -gt 1){throw 'Ambiguous exact native timeout invoke items'}
+        else{
+          $ordered=@($options|Where-Object {$_.Enabled -and $_.Type -in @('ListItem','MenuItem','DataItem')}|ForEach-Object {$_.Label})
+          $expected=@('30 seconds','60 seconds','120 seconds','300 seconds','No time limit')
+          if($ordered.Count -ne $expected.Count -or (Compare-Object ($ordered|Sort-Object) ($expected|Sort-Object))){throw ('Exact native timeout options unavailable: '+((TimeoutEvidence)|ConvertTo-Json -Depth 4 -Compress))}
+          $index=[Array]::IndexOf($ordered,$Value);if($index -lt 0){throw 'Exact native timeout option absent'}
+          if(!(TimeoutFocus (GetExactTimeout))){throw 'Native timeout keyboard selection focus not exact'}
+          [System.Windows.Forms.SendKeys]::SendWait('{HOME}')
+          for($j=0;$j -lt $index;$j++){Start-Sleep -Milliseconds 75;if(!(TimeoutFocus (GetExactTimeout))){throw 'Timeout focus changed before native option navigation'};[System.Windows.Forms.SendKeys]::SendWait('{DOWN}')}
+          if(!(TimeoutFocus (GetExactTimeout))){throw 'Timeout focus changed before native option acceptance'}
+          [System.Windows.Forms.SendKeys]::SendWait('{ENTER}');$method='FocusCheckedObservedOptionOrder'
+        }
+      }
+      Start-Sleep -Milliseconds 100
+      $current=GetExactTimeout;$xp=$null
+      if($current -and $current.TryGetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern,[ref]$xp) -and ([System.Windows.Automation.ExpandCollapsePattern]$xp).Current.ExpandCollapseState -eq [System.Windows.Automation.ExpandCollapseState]::Expanded){
+        $e=TimeoutEvidence;$actual=@(@($e.valueLabel,$e.selectionLabel)|Where-Object {$_ -ne 'unknown'}|Sort-Object -Unique)
+        if($actual.Count -ne 1 -or $actual[0] -cne $Value){throw ('Native timeout remained expanded without exact selected value: '+($e|ConvertTo-Json -Depth 4 -Compress))}
+        ([System.Windows.Automation.ExpandCollapsePattern]$xp).Collapse()
+      }
+    }
+    $verified=VerifyTimeoutChoiceFresh;$selectedValue=$verified.selectedValue;$timeoutDetails=$verified.evidence
+  }
+  'selected-fresh' {$verified=VerifyTimeoutChoiceFresh;$selectedValue=$verified.selectedValue;$timeoutDetails=$verified.evidence;$method='FreshNativeActualSelection'}
+  'timeout-evidence' {TimeoutEvidence|ConvertTo-Json -Depth 4 -Compress;exit 0}
   'selected' {$selectedValue=VerifyTimeoutChoice}
 }
-[pscustomobject]@{ok=$true;operation=$Operation;name=$target.Name;id=$target.Id;type=$target.Type;method=$method;selectedValue=$selectedValue;bounds=$target.Bounds} | ConvertTo-Json -Compress
+[pscustomobject]@{ok=$true;operation=$Operation;name=$target.Name;id=$target.Id;type=$target.Type;method=$method;selectedValue=$selectedValue;timeoutDetails=$timeoutDetails;bounds=$target.Bounds} | ConvertTo-Json -Compress
