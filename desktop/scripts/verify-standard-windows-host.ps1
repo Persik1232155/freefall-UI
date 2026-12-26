@@ -10,7 +10,7 @@ $created=$false
 $process=$null
 $sid=$null
 try{
-  New-LocalUser -Name $user -Password $secure -Description 'Disposable hosted Freefall standard account check'|Out-Null
+  New-LocalUser -Name $user -Password $secure -Description 'Disposable Freefall standard account check'|Out-Null
   $created=$true
   $sid=(Get-LocalUser -Name $user).SID
   $users=Get-LocalGroup -SID 'S-1-5-32-545'
