@@ -1,0 +1,43 @@
+name: Verify ordinary Windows test-account readiness (no release, no capture)
+on:
+  push:
+    branches:
+      - verify-windows-standard-account-readiness
+permissions:
+  contents: read
+jobs:
+  ordinary:
+    if: github.repository == 'Persik1232155/freefall-UI' && github.ref == 'refs/heads/verify-windows-standard-account-readiness'
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Download exact corrected public installer and its native client
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $root=Join-Path $env:RUNNER_TEMP ('FreefallOrdinaryBytes-'+[guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory $root|Out-Null
+          $file=Join-Path $root 'corrected.exe'
+          curl.exe --fail --location --proto '=https' --tlsv1.2 --retry 2 -o $file 'https://github.com/Persik1232155/freefall-UI/releases/download/desktop-v0.5.8-windows-desktop-background-dev-51925579237/Freefall-Desktop-0.5.8-desktop-background-DEV-windows-x86_64-setup.exe'
+          if($LASTEXITCODE -ne 0 -or (Get-Item -LiteralPath $file).Length -ne 168270966 -or (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -cne 'a1a6bb796ac5ab66252e161c7b8562753b975b0d90f6a22bb31a551f97b12e02'){throw 'Exact installer identity mismatch'}
+          $seven=(Get-Command 7z.exe -ErrorAction SilentlyContinue).Source
+          if(!$seven){$seven=Join-Path $env:ProgramFiles '7-Zip/7z.exe'}
+          $extract=Join-Path $root 'extract'
+          New-Item -ItemType Directory $extract|Out-Null
+          & $seven x -y "-o$extract" $file|Out-Null
+          if($LASTEXITCODE){throw 'Installer extraction failed'}
+          $clients=@(Get-ChildItem -LiteralPath $extract -Recurse -Filter 'freefall-windows.exe' -File)
+          if($clients.Count -ne 1){throw 'Expected exact native client'}
+          $core=($clients[0].Directory.Parent.Parent).FullName
+          $manifest=Join-Path (Split-Path -Parent $core) 'CORE-BUILD.txt'
+          $sha=@(Get-Content -LiteralPath $manifest|Where-Object {$_ -cmatch '^Windows client SHA-256: [a-f0-9]{64}$'})
+          if($sha.Count -ne 1 -or (Get-FileHash -LiteralPath $clients[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant() -cne $sha[0].Split(' ')[3]){throw 'Native client hash mismatch'}
+          "FREEFALL_STANDARD_CLIENT=$($clients[0].FullName)"|Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Actual documented standard local account probe and cleanup
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          & desktop/scripts/verify-standard-windows-host.ps1
