@@ -112,5 +112,74 @@ class ExpenseTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.m.seq,2)
 
 
+    async def test_conflicting_or_invalid_terminal_receipts_unknown(self):
+        url = "https://openrouter.ai/api/v1/chat/completions"
+        async def sample(events):
+            for event in events:
+                yield event
+        good = {"choices": [], "usage": {"cost": .0012}}
+        for second in ({"choices": [], "usage": {"cost": .002}},
+                       {"choices": [], "usage": {"cost": "invalid"}},
+                       {"choices": [], "usage": {"is_byok": True, "cost": .0012}}):
+            async def conflicting(*args, **kwargs):
+                async for event in sample([good, second, good]):
+                    yield event
+            with patch.object(_http, "_sse_json", conflicting):
+                _ = [e async for e in _http.sse_json(url, headers={}, payload={})]
+        self.assertEqual((self.m.reported, self.m.unknown, self.m.reported_nano), (0, 3, 0))
+
+    async def test_opencode_early_terminal_duplicates_and_conflict(self):
+        local = "http://127.0.0.1:1234/v1"
+        url = local + "/chat/completions"
+        event = {"usage": {"freefall_opencode_estimate_usd": .003, "total_tokens": 25}}
+        async def identical(*args, **kwargs):
+            yield event
+            yield {"choices": [{"delta": {"content": "synthetic"}}]}
+            yield event
+        async def conflict(*args, **kwargs):
+            yield event
+            yield {"usage": {"freefall_opencode_estimate_usd": .004, "total_tokens": 25}}
+        with patch.object(_http.os, "environ", {"FREEFALL_COST_OPENCODE_SERVICE_URL": local}):
+            for fn in (identical, conflict):
+                with patch.object(_http, "_sse_json", fn):
+                    _ = [e async for e in _http.sse_json(url, headers={}, payload={}, model_spec="openai-compatible:synthetic")]
+        self.assertEqual((self.m.estimated, self.m.estimated_nano, self.m.unknown), (1, 3_000_000, 1))
+
+    async def test_openai_response_streams_have_isolated_receipts(self):
+        import asyncio
+        from freefall.providers.openai_responses import OpenAIResponses
+        provider = OpenAIResponses("synthetic")
+        first = asyncio.Event()
+        second = asyncio.Event()
+        async def fake_stream(messages, *, images, tools, max_tokens, expense_result=None):
+            value = ("estimated", messages[0])
+            if expense_result is None:
+                provider.expense_result = value
+            else:
+                expense_result[0] = value
+            if messages[0] == 100:
+                first.set()
+                await second.wait()
+            else:
+                await first.wait()
+                second.set()
+            yield "synthetic"
+        async def collect(amount):
+            return [x async for x in provider.stream([amount])]
+        with patch.object(provider, "_stream", fake_stream, create=True):
+            await asyncio.gather(collect(100), collect(200))
+        self.assertEqual((self.m.estimated, self.m.estimated_nano), (2, 300))
+
+    def test_byok_and_malformed_ticket_unknown(self):
+        url = "https://openrouter.ai/api/v1/chat/completions"
+        self.assertIsNone(expense.sse_cost(url, {"choices": [], "usage": {"cost": .01, "is_byok": True}}))
+        self.assertIsNone(expense.sse_cost(url, {"choices": [], "usage": {"cost": 0, "is_byok": "false"}}))
+        self.assertEqual(expense.sse_cost(url, {"choices": [], "usage": {"cost": 0, "is_byok": False}}), ("reported", 0))
+        self.m.begin().end(("reported", expense.LIMIT))
+        self.m.begin().end(("reported", 1))
+        self.m.begin().end("bad")
+        self.assertEqual((self.m.reported, self.m.reported_nano, self.m.unknown, self.m.pending), (1, expense.LIMIT, 2, 0))
+
+
 if __name__ == "__main__":
     unittest.main()

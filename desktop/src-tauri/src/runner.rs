@@ -60,6 +60,8 @@ struct Active {
     writer: Option<PtyWriter>,
     brain_port: Option<u16>,
     brain_connection: &'static str,
+    expense: Option<ExpenseSnapshot>,
+    expense_stdout_drained: bool,
 }
 
 #[derive(Deserialize)]
@@ -108,6 +110,8 @@ struct StateEvent {
     status: &'static str,
     message: Option<String>,
     exit_code: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    expense: Option<ExpenseTerminal>,
 }
 
 #[derive(Clone, Serialize)]
@@ -381,7 +385,7 @@ fn update_connection(state: &RunnerState, id: u64, port: Option<u16>, connection
     }
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ExpenseSnapshot {
     seq: u64,
@@ -406,25 +410,63 @@ fn parse_expense(line: &str, nonce: &str) -> Option<ExpenseSnapshot> {
     Some(value)
 }
 
-#[derive(Serialize)]
+fn expense_progress(old: &ExpenseSnapshot, next: &ExpenseSnapshot) -> bool {
+    if next.seq <= old.seq || next.reported < old.reported || next.estimated < old.estimated
+        || next.unknown < old.unknown || next.reported_nano < old.reported_nano || next.estimated_nano < old.estimated_nano
+        || next.reported == old.reported && next.reported_nano != old.reported_nano
+        || next.estimated == old.estimated && next.estimated_nano != old.estimated_nano {
+        return false;
+    }
+    (next.reported-old.reported)+(next.estimated-old.estimated)+(next.unknown-old.unknown) <= next.seq-old.seq
+}
+
+fn record_expense(state: &RunnerState, id: u64, snapshot: &ExpenseSnapshot) -> bool {
+    let mut guard = state.0.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(active) = guard.active.as_mut().filter(|a| a.id == id && a.fresh_core_approved
+        && (!a.desktop_requested || a.desktop_scope_approved && a.desktop_ack_verified)) else { return false; };
+    if active.expense.as_ref().is_some_and(|old| !expense_progress(old, snapshot)) { return false; }
+    active.expense = Some(snapshot.clone());
+    true
+}
+
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ExpenseEvent { run_id: u64, snapshot: ExpenseSnapshot }
 
-fn drain_brain(mut reader: impl Read, app: AppHandle, state: RunnerState, id: u64, expense_nonce: Option<String>) {
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ExpenseTerminal { snapshot: Option<ExpenseSnapshot>, stdout_drained: bool }
+
+struct ExpenseDrain { receiver: Option<mpsc::Receiver<bool>>, state: RunnerState, id: u64 }
+impl ExpenseDrain {
+    fn finish(&mut self, timeout: Duration) {
+        let drained = self.receiver.take().is_some_and(|r| r.recv_timeout(timeout).unwrap_or(false));
+        if drained {
+            if let Ok(mut guard) = self.state.0.try_lock() {
+                if let Some(active) = guard.active.as_mut().filter(|a| a.id == self.id) { active.expense_stdout_drained = true; }
+            }
+        }
+    }
+}
+impl Drop for ExpenseDrain {
+    fn drop(&mut self) { if self.receiver.is_some() { self.finish(Duration::from_millis(500)); } }
+}
+
+fn drain_brain(mut reader: impl Read, app: AppHandle, state: RunnerState, id: u64, expense_nonce: Option<String>) -> bool {
     let mut line = Vec::new();
     let mut overflow = false;
     let mut buf = [0u8; 4096];
+    let mut clean_eof = false;
     loop {
         let n = match reader.read(&mut buf) { Ok(n) => n, Err(_) => break };
-        if n == 0 { break; }
+        if n == 0 { clean_eof = true; break; }
         for &byte in &buf[..n] {
             if byte == b'\n' {
                 if !overflow {
                     let text = String::from_utf8_lossy(&line);
                     if text.starts_with("FREEFALL_COST_V1 ") {
                         if let Some(snapshot) = expense_nonce.as_deref().and_then(|nonce|parse_expense(&text,nonce)) {
-                            let eligible=state.0.lock().unwrap_or_else(|e|e.into_inner()).active.as_ref().is_some_and(|a|a.id==id&&a.fresh_core_approved&&(!a.desktop_requested||a.desktop_scope_approved));
-                            if eligible { let _=app.emit("freefall:cost",ExpenseEvent{run_id:id,snapshot}); }
+                            if record_expense(&state,id,&snapshot) { let _=app.emit("freefall:cost",ExpenseEvent{run_id:id,snapshot}); }
                         }
                     } else if let Some(d) = classify_failure(&text) { note_diagnostic(&app, &state, id, d); }
                 }
@@ -437,12 +479,15 @@ fn drain_brain(mut reader: impl Read, app: AppHandle, state: RunnerState, id: u6
         }
     }
     if !overflow && !line.is_empty() {
-        if let Some(d) = classify_failure(&String::from_utf8_lossy(&line)) { note_diagnostic(&app, &state, id, d); }
+        let text=String::from_utf8_lossy(&line);
+        if text.starts_with("FREEFALL_COST_V1 ") { return false; }
+        if let Some(d) = classify_failure(&text) { note_diagnostic(&app, &state, id, d); }
     }
+    clean_eof && !overflow
 }
 
 fn emit_state(app: &AppHandle, id: u64, status: &'static str, message: Option<String>, code: Option<u32>) {
-    let _ = app.emit("freefall:state", StateEvent { run_id: id, status, message, exit_code: code });
+    let _ = app.emit("freefall:state", StateEvent { run_id: id, status, message, exit_code: code, expense: None });
 }
 
 fn emit_line(app: &AppHandle, id: u64, line: String) {
@@ -468,7 +513,9 @@ fn stopped(state: &RunnerState, id: u64) -> bool {
 }
 
 fn finish_state(guard: &mut Inner, id: u64, result: Result<u32, String>) -> Option<StateEvent> {
-    let was_stopped = guard.active.as_ref().filter(|a| a.id == id)?.stop;
+    let active = guard.active.as_ref().filter(|a| a.id == id)?;
+    let was_stopped = active.stop;
+    let expense = ExpenseTerminal { snapshot: active.expense.clone(), stdout_drained: active.expense_stdout_drained };
     let diagnostic = guard.last_diagnostic.map(|d| d.message);
     let (status, message, exit_code) = match result {
         Ok(code) if was_stopped => ("stopped", "Stopped.".into(), Some(code)),
@@ -478,7 +525,7 @@ fn finish_state(guard: &mut Inner, id: u64, result: Result<u32, String>) -> Opti
     };
     guard.active = None;
     guard.last_terminal = Some(TerminalOutcome { run_id: id, status });
-    Some(StateEvent { run_id: id, status, message: Some(message), exit_code })
+    Some(StateEvent { run_id: id, status, message: Some(message), exit_code, expense: Some(expense) })
 }
 
 fn finish(app: &AppHandle, state: &RunnerState, id: u64, result: Result<u32, String>) {
@@ -665,7 +712,7 @@ pub async fn start_task(app: AppHandle, state: State<'_, RunnerState>, request: 
     let id = guard.next;
     guard.last_diagnostic = None;
     guard.last_terminal = None;
-    guard.active = Some(Active { id, phase: "starting", stop: false, awaiting_consent: false, #[cfg(windows)] disclosure_seen: false, fresh_core_approved: false, desktop_requested:request.desktop_background, desktop_scope_seen:false, desktop_scope_approved:false, desktop_scope_approved_at:None, desktop_ack_verified:false, pending_native:None, remote_challenge:bridge.as_ref().map(BackendPlan::challenge), remote_consent:RemoteConsent::default(), writer: None, brain_port: None, brain_connection: "starting" });
+    guard.active = Some(Active { id, phase: "starting", stop: false, awaiting_consent: false, #[cfg(windows)] disclosure_seen: false, fresh_core_approved: false, desktop_requested:request.desktop_background, desktop_scope_seen:false, desktop_scope_approved:false, desktop_scope_approved_at:None, desktop_ack_verified:false, pending_native:None, remote_challenge:bridge.as_ref().map(BackendPlan::challenge), remote_consent:RemoteConsent::default(), writer: None, brain_port: None, brain_connection: "starting", expense: None, expense_stdout_drained: false });
     drop(guard);
     let shared = state.inner().clone();
     emit_state(&app, id, "starting", Some(if bridge.is_some(){"Preparing the OpenCode recipient disclosure."}else{"Starting the bundled local engine."}.into()), None);
@@ -1093,15 +1140,18 @@ fn run(
     let mut brain_env = owned_brain_env(&request, provider_env, token);
     if let Some(nonce)=expense_nonce.as_ref(){brain_env.push(("FREEFALL_COST_NONCE".into(),nonce.clone()));}
     if matches!(companion.as_ref(),Some(OwnedCompanion::Service(_))){if let Some((_,url))=brain_env.iter().find(|(name,_)|name=="FREEFALL_OPENAI_COMPATIBLE_BASE_URL").cloned(){brain_env.push(("FREEFALL_COST_OPENCODE_SERVICE_URL".into(),url));}}
+    let mut expense_drain = ExpenseDrain { receiver: None, state: state.clone(), id };
     let mut brain = start_brain(path, addr, config.path(), &brain_env)?;
     drop(brain_env);
     if let Some(reader) = brain.0.stdout.take() {
         let a = app.clone(); let s = state.clone();
-        thread::spawn(move || drain_brain(reader, a, s, id, expense_nonce));
+        let (sender, receiver) = mpsc::sync_channel(1);
+        expense_drain.receiver = Some(receiver);
+        thread::spawn(move || { let drained = drain_brain(reader, a, s, id, expense_nonce); let _ = sender.send(drained); });
     }
     if let Some(reader) = brain.0.stderr.take() {
         let a = app.clone(); let s = state.clone();
-        thread::spawn(move || drain_brain(reader, a, s, id, None));
+        thread::spawn(move || { let _ = drain_brain(reader, a, s, id, None); });
     }
     let startup_seconds = if cfg!(windows) { 60 } else { 45 };
     let ready_by = Instant::now() + Duration::from_secs(startup_seconds);
@@ -1262,8 +1312,87 @@ mod tests {
     }
     fn terminal_fixture_state(id: u64) -> RunnerState {
         let state = RunnerState::default();
-        state.0.lock().unwrap().active = Some(Active { id, phase: "running", stop: false, awaiting_consent: false, #[cfg(windows)] disclosure_seen: true, fresh_core_approved: true, desktop_requested:false, desktop_scope_seen:false, desktop_scope_approved:false, desktop_scope_approved_at:None, desktop_ack_verified:false, pending_native:None, remote_challenge: None, remote_consent: RemoteConsent::default(), writer: None, brain_port: None, brain_connection: "reachable" });
+        state.0.lock().unwrap().active = Some(Active { id, phase: "running", stop: false, awaiting_consent: false, #[cfg(windows)] disclosure_seen: true, fresh_core_approved: true, desktop_requested:false, desktop_scope_seen:false, desktop_scope_approved:false, desktop_scope_approved_at:None, desktop_ack_verified:false, pending_native:None, remote_challenge: None, remote_consent: RemoteConsent::default(), writer: None, brain_port: None, brain_connection: "reachable", expense: None, expense_stdout_drained: false });
         state
+    }
+
+    #[test]
+    fn expense_receipts_require_owned_consent_and_monotonic_progress() {
+        let state = terminal_fixture_state(7);
+        let nonce = "1".repeat(64);
+        let line = format!("FREEFALL_COST_V1 {nonce} {}", r#"{"seq":2,"reported":1,"estimated":0,"unknown":0,"pending":0,"reportedNano":20,"estimatedNano":0}"#);
+        assert!(parse_expense(&line, &"2".repeat(64)).is_none());
+        let snapshot = parse_expense(&line, &nonce).unwrap();
+        assert!(!record_expense(&state, 8, &snapshot));
+        {
+            let mut guard = state.0.lock().unwrap();
+            let active = guard.active.as_mut().unwrap();
+            active.desktop_requested = true;
+            active.fresh_core_approved = false;
+        }
+        assert!(!record_expense(&state, 7, &snapshot));
+        {
+            let mut guard = state.0.lock().unwrap();
+            let active = guard.active.as_mut().unwrap();
+            active.fresh_core_approved = true;
+            active.desktop_scope_approved = true;
+        }
+        assert!(!record_expense(&state, 7, &snapshot));
+        state.0.lock().unwrap().active.as_mut().unwrap().desktop_ack_verified = true;
+        assert!(record_expense(&state, 7, &snapshot));
+        assert!(!record_expense(&state, 7, &snapshot));
+        let mut changed = snapshot.clone();
+        changed.seq = 3; changed.pending = 1; changed.reported_nano = 21;
+        assert!(!record_expense(&state, 7, &changed));
+        changed.reported_nano = 20;
+        assert!(record_expense(&state, 7, &changed));
+        state.0.lock().unwrap().active.as_mut().unwrap().stop = true;
+        changed.seq = 4; changed.pending = 0; changed.unknown = 1;
+        assert!(record_expense(&state, 7, &changed));
+        let mut guard = state.0.lock().unwrap();
+        let event = finish_state(&mut guard, 7, Ok(130)).unwrap();
+        let terminal = event.expense.unwrap();
+        assert_eq!(terminal.snapshot, Some(changed));
+        assert!(!terminal.stdout_drained);
+    }
+
+    #[test]
+    fn expense_drain_completion_is_bounded_and_run_specific() {
+        let state = terminal_fixture_state(7);
+        let (sender, receiver) = mpsc::sync_channel(1);
+        sender.send(true).unwrap();
+        let mut wait = ExpenseDrain { receiver: Some(receiver), state: state.clone(), id: 8 };
+        wait.finish(Duration::ZERO);
+        assert!(!state.0.lock().unwrap().active.as_ref().unwrap().expense_stdout_drained);
+        let (_sender, receiver) = mpsc::sync_channel(1);
+        let mut wait = ExpenseDrain { receiver: Some(receiver), state: state.clone(), id: 7 };
+        wait.finish(Duration::ZERO);
+        assert!(!state.0.lock().unwrap().active.as_ref().unwrap().expense_stdout_drained);
+        let (sender, receiver) = mpsc::sync_channel(1);
+        sender.send(true).unwrap();
+        let mut wait = ExpenseDrain { receiver: Some(receiver), state: state.clone(), id: 7 };
+        wait.finish(Duration::ZERO);
+        let terminal = finish_state(&mut state.0.lock().unwrap(), 7, Ok(0)).unwrap().expense.unwrap();
+        assert!(terminal.stdout_drained);
+        assert!(terminal.snapshot.is_none());
+    }
+
+    #[test]
+    fn expense_drain_wait_does_not_hold_runner_mutex() {
+        let state = terminal_fixture_state(7);
+        let receipt = ExpenseSnapshot { seq: 2, reported: 1, estimated: 0, unknown: 0, pending: 0, reported_nano: 20, estimated_nano: 0 };
+        let shared = state.clone();
+        let (sender, receiver) = mpsc::sync_channel(1);
+        let worker = thread::spawn(move || {
+            assert!(record_expense(&shared, 7, &receipt));
+            sender.send(true).unwrap();
+        });
+        let mut wait = ExpenseDrain { receiver: Some(receiver), state: state.clone(), id: 7 };
+        wait.finish(Duration::from_secs(1));
+        worker.join().unwrap();
+        let terminal = finish_state(&mut state.0.lock().unwrap(), 7, Ok(0)).unwrap().expense.unwrap();
+        assert!(terminal.stdout_drained);
+        assert_eq!(terminal.snapshot.unwrap().reported_nano, 20);
     }
 
     #[test]

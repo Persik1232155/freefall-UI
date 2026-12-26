@@ -1,6 +1,6 @@
 --- /dev/null
 +++ b/src/freefall/providers/expense.py
-@@ -0,0 +1,212 @@
+@@ -0,0 +1,219 @@
 +from __future__ import annotations
 +
 +import contextvars
@@ -64,6 +64,8 @@
 +        self.closed = True
 +        m = self.meter
 +        m.pending -= 1
++        if classification is not None and (type(classification) is not tuple or len(classification) != 2):
++            classification = None
 +        if classification is not None:
 +            kind, amount = classification
 +            if type(amount) is not int or not 0 <= amount <= LIMIT or kind not in ("reported", "estimated"):
@@ -106,25 +108,30 @@
 +        return False
 +
 +
-+def sse_cost(url, event, model_spec="", owned_service_url=""):
++def sse_cost_receipt(url, event, model_spec="", owned_service_url=""):
 +    usage = event.get("usage")
 +    if not isinstance(usage, dict):
-+        return None
++        return False, None
 +    choices = event.get("choices")
 +    if isinstance(choices, list) and all(isinstance(c, dict) and c.get("finish_reason") is not None for c in choices) and official(url, "openrouter.ai", "/api/v1/chat/completions"):
++        if "cost" not in usage and usage.get("is_byok") is not True:
++            return False, None
 +        value = nanos(usage.get("cost"))
-+        return ("reported", value) if value is not None else None
++        return True, ("reported", value) if value is not None and (usage.get("is_byok") is None or usage.get("is_byok") is False) else None
 +    if owned_service_url and url == owned_service_url.rstrip("/") + "/chat/completions" and model_spec.startswith("openai-compatible:"):
 +        try:
 +            u = urlsplit(url)
 +            local = u.scheme == "http" and u.hostname == "127.0.0.1" and u.port and u.path == "/v1/chat/completions" and not u.username and not u.password and not u.query and not u.fragment
 +        except ValueError:
 +            local = False
-+        value = nanos(usage.get("freefall_opencode_estimate_usd"))
-+        if local and value is not None and value > 0 and count(usage.get("total_tokens")) not in (None, 0):
-+            return "estimated", value
-+    return None
++        if local and "freefall_opencode_estimate_usd" in usage:
++            value = nanos(usage.get("freefall_opencode_estimate_usd"))
++            return True, ("estimated", value) if value is not None and value > 0 and count(usage.get("total_tokens")) not in (None, 0) else None
++    return False, None
 +
++
++def sse_cost(url, event, model_spec="", owned_service_url=""):
++    return sse_cost_receipt(url, event, model_spec, owned_service_url)[1]
 +
 +def openai_estimate(url, response, request):
 +    if not official(url, "api.openai.com", "/v1/responses") or not isinstance(response, dict) or request.get("tools"):
@@ -219,7 +226,7 @@
  from ..config import _is_loopback
  from ..redact import redact_provider_text
  from .base import ProviderError, StreamTiming, parse_retry_after
-+from .expense import begin, sse_cost
++from .expense import begin, sse_cost_receipt
 +import os
  
  DEFAULT_TIMEOUT = httpx.Timeout(connect=10.0, read=60.0, write=30.0, pool=10.0)
@@ -233,22 +240,27 @@
      url: str,
      *,
      headers: dict[str, str],
-@@ -174,6 +176,20 @@
+@@ -174,6 +176,25 @@
                  yield event
  
  
 +async def sse_json(url: str, *, headers, payload, timing=None, base_url="", model_spec=""):
 +    ticket = begin()
 +    classification = None
++    seen = ambiguous = False
 +    try:
 +        async for event in _sse_json(url, headers=headers, payload=payload, timing=timing, base_url=base_url, model_spec=model_spec):
-+            candidate = sse_cost(url, event, model_spec, os.environ.get("FREEFALL_COST_OPENCODE_SERVICE_URL", ""))
-+            if candidate is not None:
-+                classification = candidate
++            receipt, candidate = sse_cost_receipt(url, event, model_spec, os.environ.get("FREEFALL_COST_OPENCODE_SERVICE_URL", ""))
++            if receipt:
++                if seen and candidate != classification:
++                    ambiguous = True
++                elif not seen:
++                    classification = candidate
++                seen = True
 +            yield event
 +    finally:
 +        if ticket is not None:
-+            ticket.end(classification)
++            ticket.end(None if ambiguous else classification)
 +
 +
  async def post_json(
@@ -269,23 +281,24 @@
  
      async def stream(self, messages: list[Message], *, images=(), tools=(), max_tokens=800):
 +        ticket = begin()
-+        self.expense_result = None
++        expense_result = [None]
 +        try:
-+            async for delta in self._stream(messages, images=images, tools=tools, max_tokens=max_tokens):
++            async for delta in self._stream(messages, images=images, tools=tools, max_tokens=max_tokens, expense_result=expense_result):
 +                yield delta
 +        finally:
 +            if ticket is not None:
-+                ticket.end(self.expense_result)
++                ticket.end(expense_result[0])
 +
-+    async def _stream(self, messages: list[Message], *, images=(), tools=(), max_tokens=800):
++    async def _stream(self, messages: list[Message], *, images=(), tools=(), max_tokens=800, expense_result=None):
          self.timing = StreamTiming()
          body = {
              "model": self.model,
-@@ -88,6 +99,7 @@
+@@ -88,6 +99,8 @@
                          yield event["delta"]
                      elif kind == "response.completed":
                          self.timing.mark_done()
-+                        self.expense_result = openai_estimate(f"{self.base_url}/responses", event["response"], body)
++                        if expense_result is not None:
++                            expense_result[0] = openai_estimate(f"{self.base_url}/responses", event["response"], body)
                          usage = event["response"].get("usage") or {}
                          self.timing.input_tokens = usage.get("input_tokens")
                          self.timing.output_tokens = usage.get("output_tokens")
@@ -314,7 +327,7 @@
 +    return accounted_decider(instantiate(module, "Decider", rest, config), spec)
 --- /dev/null
 +++ b/tests/test_desktop_expense.py
-@@ -0,0 +1,116 @@
+@@ -0,0 +1,185 @@
 +import os
 +import unittest
 +from unittest.mock import patch
@@ -427,6 +440,75 @@
 +        self.assertEqual(self.m.reported,1)
 +        self.assertEqual(self.m.reported_nano,1000)
 +        self.assertEqual(self.m.seq,2)
++
++
++    async def test_conflicting_or_invalid_terminal_receipts_unknown(self):
++        url = "https://openrouter.ai/api/v1/chat/completions"
++        async def sample(events):
++            for event in events:
++                yield event
++        good = {"choices": [], "usage": {"cost": .0012}}
++        for second in ({"choices": [], "usage": {"cost": .002}},
++                       {"choices": [], "usage": {"cost": "invalid"}},
++                       {"choices": [], "usage": {"is_byok": True, "cost": .0012}}):
++            async def conflicting(*args, **kwargs):
++                async for event in sample([good, second, good]):
++                    yield event
++            with patch.object(_http, "_sse_json", conflicting):
++                _ = [e async for e in _http.sse_json(url, headers={}, payload={})]
++        self.assertEqual((self.m.reported, self.m.unknown, self.m.reported_nano), (0, 3, 0))
++
++    async def test_opencode_early_terminal_duplicates_and_conflict(self):
++        local = "http://127.0.0.1:1234/v1"
++        url = local + "/chat/completions"
++        event = {"usage": {"freefall_opencode_estimate_usd": .003, "total_tokens": 25}}
++        async def identical(*args, **kwargs):
++            yield event
++            yield {"choices": [{"delta": {"content": "synthetic"}}]}
++            yield event
++        async def conflict(*args, **kwargs):
++            yield event
++            yield {"usage": {"freefall_opencode_estimate_usd": .004, "total_tokens": 25}}
++        with patch.object(_http.os, "environ", {"FREEFALL_COST_OPENCODE_SERVICE_URL": local}):
++            for fn in (identical, conflict):
++                with patch.object(_http, "_sse_json", fn):
++                    _ = [e async for e in _http.sse_json(url, headers={}, payload={}, model_spec="openai-compatible:synthetic")]
++        self.assertEqual((self.m.estimated, self.m.estimated_nano, self.m.unknown), (1, 3_000_000, 1))
++
++    async def test_openai_response_streams_have_isolated_receipts(self):
++        import asyncio
++        from freefall.providers.openai_responses import OpenAIResponses
++        provider = OpenAIResponses("synthetic")
++        first = asyncio.Event()
++        second = asyncio.Event()
++        async def fake_stream(messages, *, images, tools, max_tokens, expense_result=None):
++            value = ("estimated", messages[0])
++            if expense_result is None:
++                provider.expense_result = value
++            else:
++                expense_result[0] = value
++            if messages[0] == 100:
++                first.set()
++                await second.wait()
++            else:
++                await first.wait()
++                second.set()
++            yield "synthetic"
++        async def collect(amount):
++            return [x async for x in provider.stream([amount])]
++        with patch.object(provider, "_stream", fake_stream, create=True):
++            await asyncio.gather(collect(100), collect(200))
++        self.assertEqual((self.m.estimated, self.m.estimated_nano), (2, 300))
++
++    def test_byok_and_malformed_ticket_unknown(self):
++        url = "https://openrouter.ai/api/v1/chat/completions"
++        self.assertIsNone(expense.sse_cost(url, {"choices": [], "usage": {"cost": .01, "is_byok": True}}))
++        self.assertIsNone(expense.sse_cost(url, {"choices": [], "usage": {"cost": 0, "is_byok": "false"}}))
++        self.assertEqual(expense.sse_cost(url, {"choices": [], "usage": {"cost": 0, "is_byok": False}}), ("reported", 0))
++        self.m.begin().end(("reported", expense.LIMIT))
++        self.m.begin().end(("reported", 1))
++        self.m.begin().end("bad")
++        self.assertEqual((self.m.reported, self.m.reported_nano, self.m.unknown, self.m.pending), (1, expense.LIMIT, 2, 0))
 +
 +
 +if __name__ == "__main__":

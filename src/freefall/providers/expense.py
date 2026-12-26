@@ -61,6 +61,8 @@ class Ticket:
         self.closed = True
         m = self.meter
         m.pending -= 1
+        if classification is not None and (type(classification) is not tuple or len(classification) != 2):
+            classification = None
         if classification is not None:
             kind, amount = classification
             if type(amount) is not int or not 0 <= amount <= LIMIT or kind not in ("reported", "estimated"):
@@ -103,25 +105,30 @@ def official(url, host, path):
         return False
 
 
-def sse_cost(url, event, model_spec="", owned_service_url=""):
+def sse_cost_receipt(url, event, model_spec="", owned_service_url=""):
     usage = event.get("usage")
     if not isinstance(usage, dict):
-        return None
+        return False, None
     choices = event.get("choices")
     if isinstance(choices, list) and all(isinstance(c, dict) and c.get("finish_reason") is not None for c in choices) and official(url, "openrouter.ai", "/api/v1/chat/completions"):
+        if "cost" not in usage and usage.get("is_byok") is not True:
+            return False, None
         value = nanos(usage.get("cost"))
-        return ("reported", value) if value is not None else None
+        return True, ("reported", value) if value is not None and (usage.get("is_byok") is None or usage.get("is_byok") is False) else None
     if owned_service_url and url == owned_service_url.rstrip("/") + "/chat/completions" and model_spec.startswith("openai-compatible:"):
         try:
             u = urlsplit(url)
             local = u.scheme == "http" and u.hostname == "127.0.0.1" and u.port and u.path == "/v1/chat/completions" and not u.username and not u.password and not u.query and not u.fragment
         except ValueError:
             local = False
-        value = nanos(usage.get("freefall_opencode_estimate_usd"))
-        if local and value is not None and value > 0 and count(usage.get("total_tokens")) not in (None, 0):
-            return "estimated", value
-    return None
+        if local and "freefall_opencode_estimate_usd" in usage:
+            value = nanos(usage.get("freefall_opencode_estimate_usd"))
+            return True, ("estimated", value) if value is not None and value > 0 and count(usage.get("total_tokens")) not in (None, 0) else None
+    return False, None
 
+
+def sse_cost(url, event, model_spec="", owned_service_url=""):
+    return sse_cost_receipt(url, event, model_spec, owned_service_url)[1]
 
 def openai_estimate(url, response, request):
     if not official(url, "api.openai.com", "/v1/responses") or not isinstance(response, dict) or request.get("tools"):

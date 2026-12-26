@@ -40,15 +40,15 @@ class OpenAIResponses:
 
     async def stream(self, messages: list[Message], *, images=(), tools=(), max_tokens=800):
         ticket = begin()
-        self.expense_result = None
+        expense_result = [None]
         try:
-            async for delta in self._stream(messages, images=images, tools=tools, max_tokens=max_tokens):
+            async for delta in self._stream(messages, images=images, tools=tools, max_tokens=max_tokens, expense_result=expense_result):
                 yield delta
         finally:
             if ticket is not None:
-                ticket.end(self.expense_result)
+                ticket.end(expense_result[0])
 
-    async def _stream(self, messages: list[Message], *, images=(), tools=(), max_tokens=800):
+    async def _stream(self, messages: list[Message], *, images=(), tools=(), max_tokens=800, expense_result=None):
         self.timing = StreamTiming()
         body = {
             "model": self.model,
@@ -99,7 +99,8 @@ class OpenAIResponses:
                         yield event["delta"]
                     elif kind == "response.completed":
                         self.timing.mark_done()
-                        self.expense_result = openai_estimate(f"{self.base_url}/responses", event["response"], body)
+                        if expense_result is not None:
+                            expense_result[0] = openai_estimate(f"{self.base_url}/responses", event["response"], body)
                         usage = event["response"].get("usage") or {}
                         self.timing.input_tokens = usage.get("input_tokens")
                         self.timing.output_tokens = usage.get("output_tokens")
