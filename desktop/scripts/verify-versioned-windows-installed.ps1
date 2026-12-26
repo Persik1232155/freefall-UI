@@ -132,11 +132,14 @@ function Click([int]$TargetPid,[string]$Name,[string]$Id='') {
     $allExact=@($ui.controls|Where-Object {$_.Name -ceq $Name -or ($Id -and $_.Id -ceq $Id)})
     $matches=@($ui.controls|Where-Object {$_.Enabled -and $_.Name -ceq $Name -and (!$Id -or $_.Id -ceq $Id) -and $_.Type -in @('Button','Hyperlink','ListItem') -and $_.Bounds[2] -ge 2 -and $_.Bounds[3] -ge 2})
     $bounds=''
-    if($Name -cin @('Diagnostics','Models & providers','Assistant') -and !$Id -and $matches.Count -gt 1){
-      $ordered=@($matches|Sort-Object {$_.Bounds[0]})
-      if($ordered[1].Bounds[0]-$ordered[0].Bounds[0] -lt 100){throw ('Owned navigation candidates have no unique sidebar geometry: '+$Name)}
-      $matches=@($ordered[0])
-      $bounds=$matches[0].Bounds -join ','
+    $navIds=@{'Diagnostics'='nav-diagnostics';'Models & providers'='nav-models';'Assistant'='nav-assistant'}
+    if($navIds.ContainsKey($Name) -and $Id -ceq $navIds[$Name]){
+      $rectangles=@($matches|ForEach-Object {$_.Bounds -join ','}|Sort-Object -Unique)
+      if($matches.Count -gt 0 -and $rectangles.Count -eq 1){
+        $bounds=$rectangles[0]
+        Write-Host ('OWNED_NAV_CANDIDATES '+$Name+' id='+$Id+' count='+$matches.Count+' bounds='+$bounds)
+        $matches=@($matches[0])
+      }
     }
     if($matches.Count -ne 1){
       $safe=@($allExact|ForEach-Object {[pscustomobject]@{role=$_.Type;enabled=$_.Enabled;hasId=[bool]$_.Id;bounds=$_.Bounds}})
@@ -144,7 +147,6 @@ function Click([int]$TargetPid,[string]$Name,[string]$Id='') {
       Start-Sleep -Milliseconds 400;continue
     }
     $target=$matches[0]
-    if($Name -cin @('Diagnostics','Models & providers','Assistant') -and !$Id){$bounds=$target.Bounds -join ','}
     $args=@('-NoProfile','-File',$tool,'-TargetPid',$TargetPid,'-Operation','click','-Name',$target.Name,'-Type',$target.Type)
     if($Id){$args+=@('-AutomationId',$Id)}
     if($bounds){$args+=@('-ExactBounds',$bounds)}
@@ -183,7 +185,7 @@ function ActualUI([string]$label,[string]$expectedReason='',[bool]$model=$false)
   $targetPid=$p.Id
   try{
     $null=WaitText $targetPid 'Diagnostics' 75
-    Click $targetPid 'Diagnostics'
+    Click $targetPid 'Diagnostics' 'nav-diagnostics'
     $null=WaitText $targetPid 'System check'
     $reason=$null
     $deadline=(Get-Date).AddSeconds(60)
@@ -196,14 +198,25 @@ function ActualUI([string]$label,[string]$expectedReason='',[bool]$model=$false)
     Write-Host ('ACTUAL_SHELL '+$label+' '+$reason)
     if($expectedReason){if($reason -cne $expectedReason){throw ('Actual native integrity reason mismatch '+$label)}}
     elseif($reason -notin $good){throw ('Actual shell runtime readiness failed before ordinary gate '+$reason)}
+    $expectedIntegrity=if($expectedReason){$reasonText[$expectedReason]}else{'Bundled runtime integrity verified.'}
+    $before=Snapshot $targetPid
+    $beforeCount=@($before.controls|Where-Object {$_.Name -ceq $expectedIntegrity}).Count
     Click $targetPid 'Verify' 'check-integrity'
-    if($expectedReason){$null=WaitText $targetPid $reasonText[$expectedReason]}
-    else{$null=WaitText $targetPid 'Bundled runtime integrity verified.'}
-    $ui=WaitText $targetPid 'Verify'
-    if(!(@($ui.controls|Where-Object {$_.Id -ceq 'check-integrity' -and $_.Enabled}).Count)){throw 'Actual integrity check did not finish'}
+    $deadline=(Get-Date).AddSeconds(60)
+    $completed=$false
+    while((Get-Date) -lt $deadline){
+      $ui=Snapshot $targetPid
+      if($ui){
+        $afterCount=@($ui.controls|Where-Object {$_.Name -ceq $expectedIntegrity}).Count
+        $readyButton=@($ui.controls|Where-Object {$_.Id -ceq 'check-integrity' -and $_.Enabled -and $_.Name -ceq 'Verify'}).Count
+        if($readyButton -ge 1 -and $afterCount -gt $beforeCount){$completed=$true;break}
+      }
+      Start-Sleep -Milliseconds 300
+    }
+    if(!$completed){throw 'Actual integrity check result was not independently added by Verify action'}
     Write-Host ('ACTUAL_DIAGNOSTICS_VERIFY '+$label+' '+$(if($expectedReason){$expectedReason}else{'ready'}))
     if($model){
-      Click $targetPid 'Models & providers'
+      Click $targetPid 'Models & providers' 'nav-models'
       $null=WaitText $targetPid 'Find a provider'
       TypeField $targetPid 'Find a provider' 'provider-search' 'OpenAI compatible'
       $null=WaitText $targetPid 'OpenAI compatible'
@@ -213,7 +226,7 @@ function ActualUI([string]$label,[string]$expectedReason='',[bool]$model=$false)
       TypeField $targetPid 'API endpoint' 'provider-url' 'http://127.0.0.1:1/v1'
       Click $targetPid 'Save & select' 'save-provider'
       $null=WaitText $targetPid 'Selected. The engine will use this configuration on the next task.'
-      Click $targetPid 'Assistant'
+      Click $targetPid 'Assistant' 'nav-assistant'
       $null=WaitText $targetPid 'fixture-integrity-only'
       TypeField $targetPid 'Your task' 'prompt' 'Synthetic readiness fixture. Do not perform any action.'
       $ui=WaitText $targetPid 'Start'
