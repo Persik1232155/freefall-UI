@@ -16,7 +16,7 @@ for line in manifest.read_text(encoding='utf-8').splitlines():
     digest, rel = match.groups()
     assert len(rel) <= 512 and all(p not in ('', '.', '..') for p in rel.split('/')) and rel not in expected
     expected[rel] = digest
-assert len(expected) == 7549
+assert len(expected) == 7551
 actual = {}
 for directory, dirs, files in os.walk(root, followlinks=False):
     for name in dirs + files:
@@ -30,6 +30,6 @@ for directory, dirs, files in os.walk(root, followlinks=False):
         with path.open('rb') as stream:
             actual[rel] = hashlib.file_digest(stream, 'sha256').hexdigest()
 assert actual == expected, 'Companion resource filenames or contents differ from verified manifest'
-assert os.access(root / 'runtime/node', os.X_OK)
-assert all(p in actual for p in ['runtime/node', 'runtime/LICENSE-Node.js', 'LICENSE-OpenCode', 'third-party-manifest.json', 'companion.mjs', 'service-companion.mjs', 'package-lock.json', 'audit.json'])
+assert os.access(root / 'runtime/node', os.X_OK) and os.access(root / 'runtime/opencode', os.X_OK)
+assert all(p in actual for p in ['runtime/node', 'runtime/opencode', 'runtime/LICENSE-Node.js', 'LICENSE-OpenCode', 'third-party-manifest.json', 'companion.mjs', 'service-companion.mjs', 'portable-profile.mjs', 'package-lock.json', 'audit.json'])
 print(f'Verified {len(actual)} exact companion files and executable runtime')

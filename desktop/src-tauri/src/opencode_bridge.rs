@@ -282,6 +282,10 @@ fn start_verified(bundle:VerifiedBundle,db:&Path,selection:&BackendSelection,_pe
 
 pub fn service_packaging_declared()->bool{packaging_declared()&&PACKAGED_MANIFEST.is_some_and(|m|m.lines().any(|line|line.split_once("  ").is_some_and(|(_,name)|name=="service-companion.mjs")))}
 pub fn service_packaged_available(root:&Path)->bool{service_packaging_declared()&&packaged_available(root)}
+const PORTABLE_CLI_SHA:&str="e92f7128630d206bd32ae5a8e9adfed106b1c97082ffdc591e742ae6a396d34f";
+pub fn portable_packaging_declared()->bool{service_packaging_declared()&&PACKAGED_MANIFEST.is_some_and(|m|m.lines().any(|line|line.split_once("  ")==Some((PORTABLE_CLI_SHA,"runtime/opencode")))&&m.lines().any(|line|line.split_once("  ").is_some_and(|(_,name)|name=="portable-profile.mjs")))}
+pub fn portable_bundle_paths(root:&Path)->Result<(PathBuf,PathBuf,PathBuf),String>{if !portable_packaging_declared(){return Err("Verified portable OpenCode runtime is not packaged.".into());}let bundle=verified_bundle_from_manifest(root,PACKAGED_MANIFEST.ok_or("Portable manifest unavailable.")?)?;let cli=root.join("runtime/opencode");let m=fs::metadata(&cli).map_err(|_|"Verified portable OpenCode executable missing.")?;if m.len()!=271_288_496{return Err("Portable OpenCode executable identity changed.".into());}#[cfg(unix)]{use std::os::unix::fs::MetadataExt;if m.mode()&0o111==0{return Err("Portable OpenCode executable is not executable.".into());}}Ok((bundle.node,cli,root.join("portable-profile.mjs")))}
+
 #[derive(Deserialize)]
 #[serde(rename_all="camelCase",deny_unknown_fields)]
 struct ServiceReady{#[serde(rename="type")]kind:String,port:u16,token:String,model:String,recipient:String,#[serde(rename="providerID")]provider_id:String,model_alias:String,#[serde(rename="modelID")]model_id:String,package:String,credential_type:String,service_version:String,#[serde(rename="sessionID")]session_id:String}

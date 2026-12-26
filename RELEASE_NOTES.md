@@ -1,3 +1,18 @@
+# Freefall Desktop 0.5.8
+
+The [0.5.8 release](https://github.com/Persik1232155/freefall-UI/releases/tag/desktop-v0.5.8-fresh-consent) includes Linux x86-64 AppImage and Arch/CachyOS packages plus a Windows x86-64 NSIS EXE installer. The exact tested Linux [source](https://github.com/Persik1232155/freefall-UI/commit/a2dcdbbd2774f3554827726cd74b85bc0cad952e) and Windows [build source](https://github.com/Persik1232155/freefall-UI/commit/917f2e4978dbeba6f0a0e6024bd09f4cb4a2f78d) are independently recorded. Upstream remains pinned to v0.3.1; the Linux and Windows derivative applies narrow timer, display-only observer and fresh desktop consent patches.
+
+Native deterministic synthetic-model verification includes fresh original refusal with matching remembered consent, Stop and safe restart, scoped controls, and independent virtual cursor evidence. Linux's previous actual model baseline was 3 exact passes of 12 completed cases. Real-model coverage remains incomplete. The Windows native/package proof passed; the build job's later draft-metadata step failed only after verified proof upload. See [source provenance](desktop/SOURCE_PROVENANCE.md). MSI and macOS packages are not included. The reconciled default-branch source combines platform snapshots and is not a new binary release or independently native-certified.
+
+## Assets
+
+- [Linux AppImage](https://github.com/Persik1232155/freefall-UI/releases/download/desktop-v0.5.8-fresh-consent/Freefall-Desktop-0.5.8-linux-x86_64.AppImage)
+- [Arch/CachyOS package](https://github.com/Persik1232155/freefall-UI/releases/download/desktop-v0.5.8-fresh-consent/freefall-desktop-bin-0.5.8-1-x86_64.pkg.tar.zst)
+- [Windows NSIS EXE](https://github.com/Persik1232155/freefall-UI/releases/download/desktop-v0.5.8-fresh-consent/Freefall-Desktop-0.5.8-windows-x86_64-setup.exe)
+- Linux and Windows SHA-256 checksums and verification metadata on the same release.
+
+---
+
 # Freefall Desktop 0.5.7 — Linux x86-64
 
 A compact, auto-growing task composer with optional typing motion (off by default), searchable OpenCode profiles, recognizable provider logos, color-matched light workspaces, ten offline interface languages and adaptive controls. Startup checks run before the webview and offer safe installation of missing runtime packages on supported distributions. Existing startup diagnostics and the eligible Wayland renderer retry remain available. MITNC-1.0 for original desktop additions; upstream and third-party licenses preserved. Based on pinned Freefall v0.3.1, with a timer-only source patch and recorded source and artifact hashes. Consent, stop and action safety policies remain intact.

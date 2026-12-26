@@ -934,8 +934,10 @@ dependencies = [
 
 [[package]]
 name = "freefall-desktop"
-version = "0.5.7"
+version = "0.5.8"
 dependencies = [
+ "gdkx11",
+ "gtk",
  "json5",
  "libc",
  "portable-pty",
@@ -951,6 +953,8 @@ dependencies = [
  "wayland-client",
  "wayland-scanner",
  "wayland-server",
+ "windows-sys 0.61.2",
+ "x11rb",
 ]
 
 [[package]]

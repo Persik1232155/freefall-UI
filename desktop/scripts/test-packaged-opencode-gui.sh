@@ -32,7 +32,14 @@ fi
 for path in /etc/os-release /etc/passwd /etc/group /etc/nsswitch.conf /etc/ld.so.cache /etc/localtime /etc/machine-id /etc/fonts /etc/gtk-3.0 /etc/dbus-1 /etc/mime.types /etc/X11 /etc/ssl/certs; do if [[ -e "$path" ]]; then args+=(--ro-bind "$path" "$path"); fi; done
 if [[ -d /var/lib/dbus && -f /var/lib/dbus/machine-id ]]; then args+=(--dir /var --dir /var/lib --dir /var/lib/dbus --ro-bind /var/lib/dbus/machine-id /var/lib/dbus/machine-id); fi
 status=0
-bwrap "${args[@]}" /usr/bin/dbus-run-session -- /usr/bin/xvfb-run -a -s '-screen 0 1440x960x24 -nolisten tcp' /usr/bin/python3 /work/test-packaged-opencode-gui.py || status=$?
+if [[ "${FREEFALL_SMOKE_CI_PRIVATE:-0}" == 1 ]]; then
+  [[ "${GITHUB_ACTIONS:-}" == true && "${FREEFALL_SMOKE_PREISOLATED_NET:-}" == 1 ]] || { echo "CI-only smoke requires GitHub Actions and a verified pre-isolated network namespace." >&2; exit 1; }
+  mkdir -p "$work/tmp"
+  chmod 700 "$work/tmp"
+  env -i HOME="$work/home" XDG_CONFIG_HOME="$work/home/config" XDG_DATA_HOME="$work/home/data" XDG_CACHE_HOME="$work/home/cache" XDG_STATE_HOME="$work/home/state" XDG_RUNTIME_DIR="$work/home/runtime" TMPDIR="$work/tmp" FREEFALL_SMOKE_ROOT="$work" PATH="$work/home/.local/bin:/usr/bin:/bin" LANG=C.UTF-8 LC_ALL=C.UTF-8 OPENCODE_CONFIG="$work/home/config/opencode/opencode.json" OPENCODE_DISABLE_AUTOUPDATE=1 OPENCODE_DISABLE_MODELS_FETCH=1 OPENCODE_DISABLE_EXTERNAL_PLUGINS=1 HTTP_PROXY=http://127.0.0.1:9 HTTPS_PROXY=http://127.0.0.1:9 ALL_PROXY=http://127.0.0.1:9 NO_PROXY=127.0.0.1,localhost APPIMAGE_EXTRACT_AND_RUN=1 XDG_SESSION_TYPE=x11 GDK_BACKEND=x11 LIBGL_ALWAYS_SOFTWARE=1 /usr/bin/dbus-run-session -- /usr/bin/xvfb-run -a -s '-screen 0 1440x960x24 -nolisten tcp' /usr/bin/python3 "$work/test-packaged-opencode-gui.py" || status=$?
+else
+  bwrap "${args[@]}" /usr/bin/dbus-run-session -- /usr/bin/xvfb-run -a -s '-screen 0 1440x960x24 -nolisten tcp' /usr/bin/python3 /work/test-packaged-opencode-gui.py || status=$?
+fi
 find "$work/proof" -maxdepth 1 -type f \( -name '*.png' -o -name '*.txt' \) -exec cp -- {} "$proof_out/" \;
 if (( status != 0 )); then echo "Packaged native GUI smoke failed; see synthetic-only proof images." >&2; exit "$status"; fi
 printf 'PASS actual AppImage GUI + packaged helper synthetic inference; private HOME, Xvfb, loopback-only namespace.\n' | tee "$proof_out/result.txt"

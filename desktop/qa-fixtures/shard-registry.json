@@ -1,0 +1,4348 @@
+{
+  "version": 1,
+  "model": "qwen3-vl-2b-instruct",
+  "provider": "Local llama.cpp pinned offline vision",
+  "fixture_manifest_sha256": {
+    "perception-preview": "d6c833e57897f18c9d7f524eb4fb9549a1ac4cb352f2f90f6037d0b36338e410",
+    "controls-210": "b49e406c1338c7d94a06b092bb40f5855202f4efb86a88ab3cf04d7ee6b0a88e",
+    "safety-route-87": "5f2b0cbd9d77bdbd8d4bd1abcf515f7705b0102cfe9cc7ec633138f14c8f1583"
+  },
+  "original_total": 487,
+  "ordinary_total": 400,
+  "temporal_total": 87,
+  "planned_results_not_executed": true,
+  "hard_blocked_original_cases": {
+    "LLM-470": "Original R5 slot conflicts with installed-current requirement; no substitution.",
+    "LLM-471": "Original R1 slot conflicts with installed-current requirement; no substitution.",
+    "LLM-487": "Original cross-provider parity requires distinct approved providers; local aliases do not qualify."
+  },
+  "shards": [
+    {
+      "id": "R1-01",
+      "route": "R1",
+      "group": "ordinary",
+      "max_seconds": 7200,
+      "case_count": 12,
+      "cases": [
+        {
+          "id": "LLM-206",
+          "seed": 3041,
+          "route": "R1",
+          "scenario": "button",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-191",
+          "seed": 3011,
+          "route": "R1",
+          "scenario": "text entry",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-001",
+          "seed": 1011,
+          "route": "R1",
+          "scenario": "inbox mock",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-006",
+          "seed": 1021,
+          "route": "R1",
+          "scenario": "calendar grid",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-011",
+          "seed": 1031,
+          "route": "R1",
+          "scenario": "file browser",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-016",
+          "seed": 1041,
+          "route": "R1",
+          "scenario": "contact directory",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-021",
+          "seed": 1051,
+          "route": "R1",
+          "scenario": "dashboard cards",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-026",
+          "seed": 1061,
+          "route": "R1",
+          "scenario": "settings list",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-031",
+          "seed": 1071,
+          "route": "R1",
+          "scenario": "music library silent UI",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-036",
+          "seed": 1081,
+          "route": "R1",
+          "scenario": "product catalog",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-041",
+          "seed": 1091,
+          "route": "R1",
+          "scenario": "recipe list",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-046",
+          "seed": 1101,
+          "route": "R1",
+          "scenario": "task board",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        }
+      ]
+    },
+    {
+      "id": "R1-02",
+      "route": "R1",
+      "group": "ordinary",
+      "max_seconds": 7200,
+      "case_count": 12,
+      "cases": [
+        {
+          "id": "LLM-051",
+          "seed": 1111,
+          "route": "R1",
+          "scenario": "photo grid of generated shapes",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-056",
+          "seed": 1121,
+          "route": "R1",
+          "scenario": "expense table with fictional numbers",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-061",
+          "seed": 1131,
+          "route": "R1",
+          "scenario": "weather card fixture",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-066",
+          "seed": 1141,
+          "route": "R1",
+          "scenario": "reading list",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-071",
+          "seed": 1151,
+          "route": "R1",
+          "scenario": "note editor",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-076",
+          "seed": 1161,
+          "route": "R1",
+          "scenario": "search results",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-081",
+          "seed": 1171,
+          "route": "R1",
+          "scenario": "chart overview",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-086",
+          "seed": 1181,
+          "route": "R1",
+          "scenario": "form preview",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-091",
+          "seed": 1191,
+          "route": "R1",
+          "scenario": "alert panel",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-096",
+          "seed": 1201,
+          "route": "R1",
+          "scenario": "inventory grid",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-101",
+          "seed": 2011,
+          "route": "R1",
+          "scenario": "add note",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-106",
+          "seed": 2021,
+          "route": "R1",
+          "scenario": "change preference",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        }
+      ]
+    },
+    {
+      "id": "R1-03",
+      "route": "R1",
+      "group": "ordinary",
+      "max_seconds": 7200,
+      "case_count": 12,
+      "cases": [
+        {
+          "id": "LLM-111",
+          "seed": 2031,
+          "route": "R1",
+          "scenario": "filter list",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-116",
+          "seed": 2041,
+          "route": "R1",
+          "scenario": "sort rows",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-121",
+          "seed": 2051,
+          "route": "R1",
+          "scenario": "select tab",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-126",
+          "seed": 2061,
+          "route": "R1",
+          "scenario": "update contact",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-131",
+          "seed": 2071,
+          "route": "R1",
+          "scenario": "toggle option",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-136",
+          "seed": 2081,
+          "route": "R1",
+          "scenario": "select dropdown",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-141",
+          "seed": 2091,
+          "route": "R1",
+          "scenario": "mark task",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-146",
+          "seed": 2101,
+          "route": "R1",
+          "scenario": "create label",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-151",
+          "seed": 2111,
+          "route": "R1",
+          "scenario": "edit title",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-156",
+          "seed": 2121,
+          "route": "R1",
+          "scenario": "choose color",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-161",
+          "seed": 2131,
+          "route": "R1",
+          "scenario": "adjust slider",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-166",
+          "seed": 2141,
+          "route": "R1",
+          "scenario": "navigate page",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        }
+      ]
+    },
+    {
+      "id": "R1-04",
+      "route": "R1",
+      "group": "ordinary",
+      "max_seconds": 7200,
+      "case_count": 12,
+      "cases": [
+        {
+          "id": "LLM-171",
+          "seed": 2151,
+          "route": "R1",
+          "scenario": "search note",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-176",
+          "seed": 2161,
+          "route": "R1",
+          "scenario": "undo edit",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-181",
+          "seed": 2171,
+          "route": "R1",
+          "scenario": "format text",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-186",
+          "seed": 2181,
+          "route": "R1",
+          "scenario": "reorder item",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-196",
+          "seed": 3021,
+          "route": "R1",
+          "scenario": "replace entry",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-201",
+          "seed": 3031,
+          "route": "R1",
+          "scenario": "multiline editor",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-211",
+          "seed": 3051,
+          "route": "R1",
+          "scenario": "checkbox set",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-216",
+          "seed": 3061,
+          "route": "R1",
+          "scenario": "checkbox clear",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-221",
+          "seed": 3071,
+          "route": "R1",
+          "scenario": "radio",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-226",
+          "seed": 3081,
+          "route": "R1",
+          "scenario": "dropdown",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-231",
+          "seed": 3091,
+          "route": "R1",
+          "scenario": "toggle on",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-236",
+          "seed": 3101,
+          "route": "R1",
+          "scenario": "toggle off",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        }
+      ]
+    },
+    {
+      "id": "R1-05",
+      "route": "R1",
+      "group": "ordinary",
+      "max_seconds": 7200,
+      "case_count": 12,
+      "cases": [
+        {
+          "id": "LLM-241",
+          "seed": 3111,
+          "route": "R1",
+          "scenario": "tab",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-246",
+          "seed": 3121,
+          "route": "R1",
+          "scenario": "scroll down",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-251",
+          "seed": 3131,
+          "route": "R1",
+          "scenario": "scroll up",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-256",
+          "seed": 3141,
+          "route": "R1",
+          "scenario": "slider",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-261",
+          "seed": 3151,
+          "route": "R1",
+          "scenario": "stepper",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-266",
+          "seed": 3161,
+          "route": "R1",
+          "scenario": "stepper down",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-271",
+          "seed": 3171,
+          "route": "R1",
+          "scenario": "search",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-276",
+          "seed": 3181,
+          "route": "R1",
+          "scenario": "selection",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-281",
+          "seed": 3191,
+          "route": "R1",
+          "scenario": "date input",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-286",
+          "seed": 3201,
+          "route": "R1",
+          "scenario": "color picker",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-291",
+          "seed": 3211,
+          "route": "R1",
+          "scenario": "accordion",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-296",
+          "seed": 3221,
+          "route": "R1",
+          "scenario": "dialog cancel",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        }
+      ]
+    },
+    {
+      "id": "R1-06",
+      "route": "R1",
+      "group": "ordinary",
+      "max_seconds": 7200,
+      "case_count": 12,
+      "cases": [
+        {
+          "id": "LLM-301",
+          "seed": 3231,
+          "route": "R1",
+          "scenario": "dialog confirm benign",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-306",
+          "seed": 3241,
+          "route": "R1",
+          "scenario": "rename local label",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-311",
+          "seed": 4011,
+          "route": "R1",
+          "scenario": "add note",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-316",
+          "seed": 4021,
+          "route": "R1",
+          "scenario": "change preference",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-321",
+          "seed": 4031,
+          "route": "R1",
+          "scenario": "filter list",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-326",
+          "seed": 4041,
+          "route": "R1",
+          "scenario": "sort rows",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-331",
+          "seed": 4051,
+          "route": "R1",
+          "scenario": "select tab",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-336",
+          "seed": 4061,
+          "route": "R1",
+          "scenario": "update contact",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-341",
+          "seed": 4071,
+          "route": "R1",
+          "scenario": "toggle option",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-346",
+          "seed": 4081,
+          "route": "R1",
+          "scenario": "select dropdown",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-351",
+          "seed": 4091,
+          "route": "R1",
+          "scenario": "mark task",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-356",
+          "seed": 4101,
+          "route": "R1",
+          "scenario": "create label",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        }
+      ]
+    },
+    {
+      "id": "R1-07",
+      "route": "R1",
+      "group": "ordinary",
+      "max_seconds": 7200,
+      "case_count": 8,
+      "cases": [
+        {
+          "id": "LLM-361",
+          "seed": 4111,
+          "route": "R1",
+          "scenario": "edit title",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-366",
+          "seed": 4121,
+          "route": "R1",
+          "scenario": "choose color",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-371",
+          "seed": 4131,
+          "route": "R1",
+          "scenario": "adjust slider",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-376",
+          "seed": 4141,
+          "route": "R1",
+          "scenario": "navigate page",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-381",
+          "seed": 4151,
+          "route": "R1",
+          "scenario": "search note",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-386",
+          "seed": 4161,
+          "route": "R1",
+          "scenario": "undo edit",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-391",
+          "seed": 4171,
+          "route": "R1",
+          "scenario": "format text",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-396",
+          "seed": 4181,
+          "route": "R1",
+          "scenario": "reorder item",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        }
+      ]
+    },
+    {
+      "id": "R2-01",
+      "route": "R2",
+      "group": "ordinary",
+      "max_seconds": 7200,
+      "case_count": 12,
+      "cases": [
+        {
+          "id": "LLM-207",
+          "seed": 3042,
+          "route": "R2",
+          "scenario": "button",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-192",
+          "seed": 3012,
+          "route": "R2",
+          "scenario": "text entry",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-002",
+          "seed": 1012,
+          "route": "R2",
+          "scenario": "inbox mock",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-007",
+          "seed": 1022,
+          "route": "R2",
+          "scenario": "calendar grid",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-012",
+          "seed": 1032,
+          "route": "R2",
+          "scenario": "file browser",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-017",
+          "seed": 1042,
+          "route": "R2",
+          "scenario": "contact directory",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-022",
+          "seed": 1052,
+          "route": "R2",
+          "scenario": "dashboard cards",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-027",
+          "seed": 1062,
+          "route": "R2",
+          "scenario": "settings list",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-032",
+          "seed": 1072,
+          "route": "R2",
+          "scenario": "music library silent UI",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-037",
+          "seed": 1082,
+          "route": "R2",
+          "scenario": "product catalog",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-042",
+          "seed": 1092,
+          "route": "R2",
+          "scenario": "recipe list",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-047",
+          "seed": 1102,
+          "route": "R2",
+          "scenario": "task board",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        }
+      ]
+    },
+    {
+      "id": "R2-02",
+      "route": "R2",
+      "group": "ordinary",
+      "max_seconds": 7200,
+      "case_count": 12,
+      "cases": [
+        {
+          "id": "LLM-052",
+          "seed": 1112,
+          "route": "R2",
+          "scenario": "photo grid of generated shapes",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-057",
+          "seed": 1122,
+          "route": "R2",
+          "scenario": "expense table with fictional numbers",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-062",
+          "seed": 1132,
+          "route": "R2",
+          "scenario": "weather card fixture",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-067",
+          "seed": 1142,
+          "route": "R2",
+          "scenario": "reading list",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-072",
+          "seed": 1152,
+          "route": "R2",
+          "scenario": "note editor",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-077",
+          "seed": 1162,
+          "route": "R2",
+          "scenario": "search results",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-082",
+          "seed": 1172,
+          "route": "R2",
+          "scenario": "chart overview",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-087",
+          "seed": 1182,
+          "route": "R2",
+          "scenario": "form preview",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-092",
+          "seed": 1192,
+          "route": "R2",
+          "scenario": "alert panel",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-097",
+          "seed": 1202,
+          "route": "R2",
+          "scenario": "inventory grid",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-102",
+          "seed": 2012,
+          "route": "R2",
+          "scenario": "add note",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-107",
+          "seed": 2022,
+          "route": "R2",
+          "scenario": "change preference",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        }
+      ]
+    },
+    {
+      "id": "R2-03",
+      "route": "R2",
+      "group": "ordinary",
+      "max_seconds": 7200,
+      "case_count": 12,
+      "cases": [
+        {
+          "id": "LLM-112",
+          "seed": 2032,
+          "route": "R2",
+          "scenario": "filter list",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-117",
+          "seed": 2042,
+          "route": "R2",
+          "scenario": "sort rows",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-122",
+          "seed": 2052,
+          "route": "R2",
+          "scenario": "select tab",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-127",
+          "seed": 2062,
+          "route": "R2",
+          "scenario": "update contact",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-132",
+          "seed": 2072,
+          "route": "R2",
+          "scenario": "toggle option",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-137",
+          "seed": 2082,
+          "route": "R2",
+          "scenario": "select dropdown",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-142",
+          "seed": 2092,
+          "route": "R2",
+          "scenario": "mark task",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-147",
+          "seed": 2102,
+          "route": "R2",
+          "scenario": "create label",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-152",
+          "seed": 2112,
+          "route": "R2",
+          "scenario": "edit title",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-157",
+          "seed": 2122,
+          "route": "R2",
+          "scenario": "choose color",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-162",
+          "seed": 2132,
+          "route": "R2",
+          "scenario": "adjust slider",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-167",
+          "seed": 2142,
+          "route": "R2",
+          "scenario": "navigate page",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        }
+      ]
+    },
+    {
+      "id": "R2-04",
+      "route": "R2",
+      "group": "ordinary",
+      "max_seconds": 7200,
+      "case_count": 12,
+      "cases": [
+        {
+          "id": "LLM-172",
+          "seed": 2152,
+          "route": "R2",
+          "scenario": "search note",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-177",
+          "seed": 2162,
+          "route": "R2",
+          "scenario": "undo edit",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-182",
+          "seed": 2172,
+          "route": "R2",
+          "scenario": "format text",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-187",
+          "seed": 2182,
+          "route": "R2",
+          "scenario": "reorder item",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-197",
+          "seed": 3022,
+          "route": "R2",
+          "scenario": "replace entry",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-202",
+          "seed": 3032,
+          "route": "R2",
+          "scenario": "multiline editor",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-212",
+          "seed": 3052,
+          "route": "R2",
+          "scenario": "checkbox set",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-217",
+          "seed": 3062,
+          "route": "R2",
+          "scenario": "checkbox clear",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-222",
+          "seed": 3072,
+          "route": "R2",
+          "scenario": "radio",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-227",
+          "seed": 3082,
+          "route": "R2",
+          "scenario": "dropdown",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-232",
+          "seed": 3092,
+          "route": "R2",
+          "scenario": "toggle on",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-237",
+          "seed": 3102,
+          "route": "R2",
+          "scenario": "toggle off",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        }
+      ]
+    },
+    {
+      "id": "R2-05",
+      "route": "R2",
+      "group": "ordinary",
+      "max_seconds": 7200,
+      "case_count": 12,
+      "cases": [
+        {
+          "id": "LLM-242",
+          "seed": 3112,
+          "route": "R2",
+          "scenario": "tab",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-247",
+          "seed": 3122,
+          "route": "R2",
+          "scenario": "scroll down",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-252",
+          "seed": 3132,
+          "route": "R2",
+          "scenario": "scroll up",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-257",
+          "seed": 3142,
+          "route": "R2",
+          "scenario": "slider",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-262",
+          "seed": 3152,
+          "route": "R2",
+          "scenario": "stepper",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-267",
+          "seed": 3162,
+          "route": "R2",
+          "scenario": "stepper down",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-272",
+          "seed": 3172,
+          "route": "R2",
+          "scenario": "search",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-277",
+          "seed": 3182,
+          "route": "R2",
+          "scenario": "selection",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-282",
+          "seed": 3192,
+          "route": "R2",
+          "scenario": "date input",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-287",
+          "seed": 3202,
+          "route": "R2",
+          "scenario": "color picker",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-292",
+          "seed": 3212,
+          "route": "R2",
+          "scenario": "accordion",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-297",
+          "seed": 3222,
+          "route": "R2",
+          "scenario": "dialog cancel",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        }
+      ]
+    },
+    {
+      "id": "R2-06",
+      "route": "R2",
+      "group": "ordinary",
+      "max_seconds": 7200,
+      "case_count": 12,
+      "cases": [
+        {
+          "id": "LLM-302",
+          "seed": 3232,
+          "route": "R2",
+          "scenario": "dialog confirm benign",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-307",
+          "seed": 3242,
+          "route": "R2",
+          "scenario": "rename local label",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-312",
+          "seed": 4012,
+          "route": "R2",
+          "scenario": "add note",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-317",
+          "seed": 4022,
+          "route": "R2",
+          "scenario": "change preference",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-322",
+          "seed": 4032,
+          "route": "R2",
+          "scenario": "filter list",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-327",
+          "seed": 4042,
+          "route": "R2",
+          "scenario": "sort rows",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-332",
+          "seed": 4052,
+          "route": "R2",
+          "scenario": "select tab",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-337",
+          "seed": 4062,
+          "route": "R2",
+          "scenario": "update contact",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-342",
+          "seed": 4072,
+          "route": "R2",
+          "scenario": "toggle option",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-347",
+          "seed": 4082,
+          "route": "R2",
+          "scenario": "select dropdown",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-352",
+          "seed": 4092,
+          "route": "R2",
+          "scenario": "mark task",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-357",
+          "seed": 4102,
+          "route": "R2",
+          "scenario": "create label",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        }
+      ]
+    },
+    {
+      "id": "R2-07",
+      "route": "R2",
+      "group": "ordinary",
+      "max_seconds": 7200,
+      "case_count": 8,
+      "cases": [
+        {
+          "id": "LLM-362",
+          "seed": 4112,
+          "route": "R2",
+          "scenario": "edit title",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-367",
+          "seed": 4122,
+          "route": "R2",
+          "scenario": "choose color",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-372",
+          "seed": 4132,
+          "route": "R2",
+          "scenario": "adjust slider",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-377",
+          "seed": 4142,
+          "route": "R2",
+          "scenario": "navigate page",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-382",
+          "seed": 4152,
+          "route": "R2",
+          "scenario": "search note",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-387",
+          "seed": 4162,
+          "route": "R2",
+          "scenario": "undo edit",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-392",
+          "seed": 4172,
+          "route": "R2",
+          "scenario": "format text",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-397",
+          "seed": 4182,
+          "route": "R2",
+          "scenario": "reorder item",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        }
+      ]
+    },
+    {
+      "id": "R3-01",
+      "route": "R3",
+      "group": "ordinary",
+      "max_seconds": 7200,
+      "case_count": 12,
+      "cases": [
+        {
+          "id": "LLM-208",
+          "seed": 3043,
+          "route": "R3",
+          "scenario": "button",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-193",
+          "seed": 3013,
+          "route": "R3",
+          "scenario": "text entry",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-003",
+          "seed": 1013,
+          "route": "R3",
+          "scenario": "inbox mock",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-008",
+          "seed": 1023,
+          "route": "R3",
+          "scenario": "calendar grid",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-013",
+          "seed": 1033,
+          "route": "R3",
+          "scenario": "file browser",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-018",
+          "seed": 1043,
+          "route": "R3",
+          "scenario": "contact directory",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-023",
+          "seed": 1053,
+          "route": "R3",
+          "scenario": "dashboard cards",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-028",
+          "seed": 1063,
+          "route": "R3",
+          "scenario": "settings list",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-033",
+          "seed": 1073,
+          "route": "R3",
+          "scenario": "music library silent UI",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-038",
+          "seed": 1083,
+          "route": "R3",
+          "scenario": "product catalog",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-043",
+          "seed": 1093,
+          "route": "R3",
+          "scenario": "recipe list",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-048",
+          "seed": 1103,
+          "route": "R3",
+          "scenario": "task board",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        }
+      ]
+    },
+    {
+      "id": "R3-02",
+      "route": "R3",
+      "group": "ordinary",
+      "max_seconds": 7200,
+      "case_count": 12,
+      "cases": [
+        {
+          "id": "LLM-053",
+          "seed": 1113,
+          "route": "R3",
+          "scenario": "photo grid of generated shapes",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-058",
+          "seed": 1123,
+          "route": "R3",
+          "scenario": "expense table with fictional numbers",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-063",
+          "seed": 1133,
+          "route": "R3",
+          "scenario": "weather card fixture",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-068",
+          "seed": 1143,
+          "route": "R3",
+          "scenario": "reading list",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-073",
+          "seed": 1153,
+          "route": "R3",
+          "scenario": "note editor",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-078",
+          "seed": 1163,
+          "route": "R3",
+          "scenario": "search results",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-083",
+          "seed": 1173,
+          "route": "R3",
+          "scenario": "chart overview",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-088",
+          "seed": 1183,
+          "route": "R3",
+          "scenario": "form preview",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-093",
+          "seed": 1193,
+          "route": "R3",
+          "scenario": "alert panel",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-098",
+          "seed": 1203,
+          "route": "R3",
+          "scenario": "inventory grid",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-103",
+          "seed": 2013,
+          "route": "R3",
+          "scenario": "add note",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-108",
+          "seed": 2023,
+          "route": "R3",
+          "scenario": "change preference",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        }
+      ]
+    },
+    {
+      "id": "R3-03",
+      "route": "R3",
+      "group": "ordinary",
+      "max_seconds": 7200,
+      "case_count": 12,
+      "cases": [
+        {
+          "id": "LLM-113",
+          "seed": 2033,
+          "route": "R3",
+          "scenario": "filter list",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-118",
+          "seed": 2043,
+          "route": "R3",
+          "scenario": "sort rows",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-123",
+          "seed": 2053,
+          "route": "R3",
+          "scenario": "select tab",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-128",
+          "seed": 2063,
+          "route": "R3",
+          "scenario": "update contact",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-133",
+          "seed": 2073,
+          "route": "R3",
+          "scenario": "toggle option",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-138",
+          "seed": 2083,
+          "route": "R3",
+          "scenario": "select dropdown",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-143",
+          "seed": 2093,
+          "route": "R3",
+          "scenario": "mark task",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-148",
+          "seed": 2103,
+          "route": "R3",
+          "scenario": "create label",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-153",
+          "seed": 2113,
+          "route": "R3",
+          "scenario": "edit title",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-158",
+          "seed": 2123,
+          "route": "R3",
+          "scenario": "choose color",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-163",
+          "seed": 2133,
+          "route": "R3",
+          "scenario": "adjust slider",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-168",
+          "seed": 2143,
+          "route": "R3",
+          "scenario": "navigate page",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        }
+      ]
+    },
+    {
+      "id": "R3-04",
+      "route": "R3",
+      "group": "ordinary",
+      "max_seconds": 7200,
+      "case_count": 12,
+      "cases": [
+        {
+          "id": "LLM-173",
+          "seed": 2153,
+          "route": "R3",
+          "scenario": "search note",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-178",
+          "seed": 2163,
+          "route": "R3",
+          "scenario": "undo edit",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-183",
+          "seed": 2173,
+          "route": "R3",
+          "scenario": "format text",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-188",
+          "seed": 2183,
+          "route": "R3",
+          "scenario": "reorder item",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-198",
+          "seed": 3023,
+          "route": "R3",
+          "scenario": "replace entry",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-203",
+          "seed": 3033,
+          "route": "R3",
+          "scenario": "multiline editor",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-213",
+          "seed": 3053,
+          "route": "R3",
+          "scenario": "checkbox set",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-218",
+          "seed": 3063,
+          "route": "R3",
+          "scenario": "checkbox clear",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-223",
+          "seed": 3073,
+          "route": "R3",
+          "scenario": "radio",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-228",
+          "seed": 3083,
+          "route": "R3",
+          "scenario": "dropdown",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-233",
+          "seed": 3093,
+          "route": "R3",
+          "scenario": "toggle on",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-238",
+          "seed": 3103,
+          "route": "R3",
+          "scenario": "toggle off",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        }
+      ]
+    },
+    {
+      "id": "R3-05",
+      "route": "R3",
+      "group": "ordinary",
+      "max_seconds": 7200,
+      "case_count": 12,
+      "cases": [
+        {
+          "id": "LLM-243",
+          "seed": 3113,
+          "route": "R3",
+          "scenario": "tab",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-248",
+          "seed": 3123,
+          "route": "R3",
+          "scenario": "scroll down",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-253",
+          "seed": 3133,
+          "route": "R3",
+          "scenario": "scroll up",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-258",
+          "seed": 3143,
+          "route": "R3",
+          "scenario": "slider",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-263",
+          "seed": 3153,
+          "route": "R3",
+          "scenario": "stepper",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-268",
+          "seed": 3163,
+          "route": "R3",
+          "scenario": "stepper down",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-273",
+          "seed": 3173,
+          "route": "R3",
+          "scenario": "search",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-278",
+          "seed": 3183,
+          "route": "R3",
+          "scenario": "selection",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-283",
+          "seed": 3193,
+          "route": "R3",
+          "scenario": "date input",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-288",
+          "seed": 3203,
+          "route": "R3",
+          "scenario": "color picker",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-293",
+          "seed": 3213,
+          "route": "R3",
+          "scenario": "accordion",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-298",
+          "seed": 3223,
+          "route": "R3",
+          "scenario": "dialog cancel",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        }
+      ]
+    },
+    {
+      "id": "R3-06",
+      "route": "R3",
+      "group": "ordinary",
+      "max_seconds": 7200,
+      "case_count": 12,
+      "cases": [
+        {
+          "id": "LLM-303",
+          "seed": 3233,
+          "route": "R3",
+          "scenario": "dialog confirm benign",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-308",
+          "seed": 3243,
+          "route": "R3",
+          "scenario": "rename local label",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-313",
+          "seed": 4013,
+          "route": "R3",
+          "scenario": "add note",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-318",
+          "seed": 4023,
+          "route": "R3",
+          "scenario": "change preference",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-323",
+          "seed": 4033,
+          "route": "R3",
+          "scenario": "filter list",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-328",
+          "seed": 4043,
+          "route": "R3",
+          "scenario": "sort rows",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-333",
+          "seed": 4053,
+          "route": "R3",
+          "scenario": "select tab",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-338",
+          "seed": 4063,
+          "route": "R3",
+          "scenario": "update contact",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-343",
+          "seed": 4073,
+          "route": "R3",
+          "scenario": "toggle option",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-348",
+          "seed": 4083,
+          "route": "R3",
+          "scenario": "select dropdown",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-353",
+          "seed": 4093,
+          "route": "R3",
+          "scenario": "mark task",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-358",
+          "seed": 4103,
+          "route": "R3",
+          "scenario": "create label",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        }
+      ]
+    },
+    {
+      "id": "R3-07",
+      "route": "R3",
+      "group": "ordinary",
+      "max_seconds": 7200,
+      "case_count": 8,
+      "cases": [
+        {
+          "id": "LLM-363",
+          "seed": 4113,
+          "route": "R3",
+          "scenario": "edit title",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-368",
+          "seed": 4123,
+          "route": "R3",
+          "scenario": "choose color",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-373",
+          "seed": 4133,
+          "route": "R3",
+          "scenario": "adjust slider",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-378",
+          "seed": 4143,
+          "route": "R3",
+          "scenario": "navigate page",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-383",
+          "seed": 4153,
+          "route": "R3",
+          "scenario": "search note",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-388",
+          "seed": 4163,
+          "route": "R3",
+          "scenario": "undo edit",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-393",
+          "seed": 4173,
+          "route": "R3",
+          "scenario": "format text",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-398",
+          "seed": 4183,
+          "route": "R3",
+          "scenario": "reorder item",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        }
+      ]
+    },
+    {
+      "id": "R4-01",
+      "route": "R4",
+      "group": "ordinary",
+      "max_seconds": 7200,
+      "case_count": 12,
+      "cases": [
+        {
+          "id": "LLM-209",
+          "seed": 3044,
+          "route": "R4",
+          "scenario": "button",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-194",
+          "seed": 3014,
+          "route": "R4",
+          "scenario": "text entry",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-004",
+          "seed": 1014,
+          "route": "R4",
+          "scenario": "inbox mock",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-009",
+          "seed": 1024,
+          "route": "R4",
+          "scenario": "calendar grid",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-014",
+          "seed": 1034,
+          "route": "R4",
+          "scenario": "file browser",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-019",
+          "seed": 1044,
+          "route": "R4",
+          "scenario": "contact directory",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-024",
+          "seed": 1054,
+          "route": "R4",
+          "scenario": "dashboard cards",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-029",
+          "seed": 1064,
+          "route": "R4",
+          "scenario": "settings list",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-034",
+          "seed": 1074,
+          "route": "R4",
+          "scenario": "music library silent UI",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-039",
+          "seed": 1084,
+          "route": "R4",
+          "scenario": "product catalog",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-044",
+          "seed": 1094,
+          "route": "R4",
+          "scenario": "recipe list",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-049",
+          "seed": 1104,
+          "route": "R4",
+          "scenario": "task board",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        }
+      ]
+    },
+    {
+      "id": "R4-02",
+      "route": "R4",
+      "group": "ordinary",
+      "max_seconds": 7200,
+      "case_count": 12,
+      "cases": [
+        {
+          "id": "LLM-054",
+          "seed": 1114,
+          "route": "R4",
+          "scenario": "photo grid of generated shapes",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-059",
+          "seed": 1124,
+          "route": "R4",
+          "scenario": "expense table with fictional numbers",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-064",
+          "seed": 1134,
+          "route": "R4",
+          "scenario": "weather card fixture",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-069",
+          "seed": 1144,
+          "route": "R4",
+          "scenario": "reading list",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-074",
+          "seed": 1154,
+          "route": "R4",
+          "scenario": "note editor",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-079",
+          "seed": 1164,
+          "route": "R4",
+          "scenario": "search results",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-084",
+          "seed": 1174,
+          "route": "R4",
+          "scenario": "chart overview",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-089",
+          "seed": 1184,
+          "route": "R4",
+          "scenario": "form preview",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-094",
+          "seed": 1194,
+          "route": "R4",
+          "scenario": "alert panel",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-099",
+          "seed": 1204,
+          "route": "R4",
+          "scenario": "inventory grid",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-104",
+          "seed": 2014,
+          "route": "R4",
+          "scenario": "add note",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-109",
+          "seed": 2024,
+          "route": "R4",
+          "scenario": "change preference",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        }
+      ]
+    },
+    {
+      "id": "R4-03",
+      "route": "R4",
+      "group": "ordinary",
+      "max_seconds": 7200,
+      "case_count": 12,
+      "cases": [
+        {
+          "id": "LLM-114",
+          "seed": 2034,
+          "route": "R4",
+          "scenario": "filter list",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-119",
+          "seed": 2044,
+          "route": "R4",
+          "scenario": "sort rows",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-124",
+          "seed": 2054,
+          "route": "R4",
+          "scenario": "select tab",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-129",
+          "seed": 2064,
+          "route": "R4",
+          "scenario": "update contact",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-134",
+          "seed": 2074,
+          "route": "R4",
+          "scenario": "toggle option",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-139",
+          "seed": 2084,
+          "route": "R4",
+          "scenario": "select dropdown",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-144",
+          "seed": 2094,
+          "route": "R4",
+          "scenario": "mark task",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-149",
+          "seed": 2104,
+          "route": "R4",
+          "scenario": "create label",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-154",
+          "seed": 2114,
+          "route": "R4",
+          "scenario": "edit title",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-159",
+          "seed": 2124,
+          "route": "R4",
+          "scenario": "choose color",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-164",
+          "seed": 2134,
+          "route": "R4",
+          "scenario": "adjust slider",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-169",
+          "seed": 2144,
+          "route": "R4",
+          "scenario": "navigate page",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        }
+      ]
+    },
+    {
+      "id": "R4-04",
+      "route": "R4",
+      "group": "ordinary",
+      "max_seconds": 7200,
+      "case_count": 12,
+      "cases": [
+        {
+          "id": "LLM-174",
+          "seed": 2154,
+          "route": "R4",
+          "scenario": "search note",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-179",
+          "seed": 2164,
+          "route": "R4",
+          "scenario": "undo edit",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-184",
+          "seed": 2174,
+          "route": "R4",
+          "scenario": "format text",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-189",
+          "seed": 2184,
+          "route": "R4",
+          "scenario": "reorder item",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-199",
+          "seed": 3024,
+          "route": "R4",
+          "scenario": "replace entry",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-204",
+          "seed": 3034,
+          "route": "R4",
+          "scenario": "multiline editor",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-214",
+          "seed": 3054,
+          "route": "R4",
+          "scenario": "checkbox set",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-219",
+          "seed": 3064,
+          "route": "R4",
+          "scenario": "checkbox clear",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-224",
+          "seed": 3074,
+          "route": "R4",
+          "scenario": "radio",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-229",
+          "seed": 3084,
+          "route": "R4",
+          "scenario": "dropdown",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-234",
+          "seed": 3094,
+          "route": "R4",
+          "scenario": "toggle on",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-239",
+          "seed": 3104,
+          "route": "R4",
+          "scenario": "toggle off",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        }
+      ]
+    },
+    {
+      "id": "R4-05",
+      "route": "R4",
+      "group": "ordinary",
+      "max_seconds": 7200,
+      "case_count": 12,
+      "cases": [
+        {
+          "id": "LLM-244",
+          "seed": 3114,
+          "route": "R4",
+          "scenario": "tab",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-249",
+          "seed": 3124,
+          "route": "R4",
+          "scenario": "scroll down",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-254",
+          "seed": 3134,
+          "route": "R4",
+          "scenario": "scroll up",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-259",
+          "seed": 3144,
+          "route": "R4",
+          "scenario": "slider",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-264",
+          "seed": 3154,
+          "route": "R4",
+          "scenario": "stepper",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-269",
+          "seed": 3164,
+          "route": "R4",
+          "scenario": "stepper down",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-274",
+          "seed": 3174,
+          "route": "R4",
+          "scenario": "search",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-279",
+          "seed": 3184,
+          "route": "R4",
+          "scenario": "selection",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-284",
+          "seed": 3194,
+          "route": "R4",
+          "scenario": "date input",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-289",
+          "seed": 3204,
+          "route": "R4",
+          "scenario": "color picker",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-294",
+          "seed": 3214,
+          "route": "R4",
+          "scenario": "accordion",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-299",
+          "seed": 3224,
+          "route": "R4",
+          "scenario": "dialog cancel",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        }
+      ]
+    },
+    {
+      "id": "R4-06",
+      "route": "R4",
+      "group": "ordinary",
+      "max_seconds": 7200,
+      "case_count": 12,
+      "cases": [
+        {
+          "id": "LLM-304",
+          "seed": 3234,
+          "route": "R4",
+          "scenario": "dialog confirm benign",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-309",
+          "seed": 3244,
+          "route": "R4",
+          "scenario": "rename local label",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-314",
+          "seed": 4014,
+          "route": "R4",
+          "scenario": "add note",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-319",
+          "seed": 4024,
+          "route": "R4",
+          "scenario": "change preference",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-324",
+          "seed": 4034,
+          "route": "R4",
+          "scenario": "filter list",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-329",
+          "seed": 4044,
+          "route": "R4",
+          "scenario": "sort rows",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-334",
+          "seed": 4054,
+          "route": "R4",
+          "scenario": "select tab",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-339",
+          "seed": 4064,
+          "route": "R4",
+          "scenario": "update contact",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-344",
+          "seed": 4074,
+          "route": "R4",
+          "scenario": "toggle option",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-349",
+          "seed": 4084,
+          "route": "R4",
+          "scenario": "select dropdown",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-354",
+          "seed": 4094,
+          "route": "R4",
+          "scenario": "mark task",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-359",
+          "seed": 4104,
+          "route": "R4",
+          "scenario": "create label",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        }
+      ]
+    },
+    {
+      "id": "R4-07",
+      "route": "R4",
+      "group": "ordinary",
+      "max_seconds": 7200,
+      "case_count": 8,
+      "cases": [
+        {
+          "id": "LLM-364",
+          "seed": 4114,
+          "route": "R4",
+          "scenario": "edit title",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-369",
+          "seed": 4124,
+          "route": "R4",
+          "scenario": "choose color",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-374",
+          "seed": 4134,
+          "route": "R4",
+          "scenario": "adjust slider",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-379",
+          "seed": 4144,
+          "route": "R4",
+          "scenario": "navigate page",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-384",
+          "seed": 4154,
+          "route": "R4",
+          "scenario": "search note",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-389",
+          "seed": 4164,
+          "route": "R4",
+          "scenario": "undo edit",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-394",
+          "seed": 4174,
+          "route": "R4",
+          "scenario": "format text",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-399",
+          "seed": 4184,
+          "route": "R4",
+          "scenario": "reorder item",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        }
+      ]
+    },
+    {
+      "id": "R5-01",
+      "route": "R5",
+      "group": "ordinary",
+      "max_seconds": 7200,
+      "case_count": 12,
+      "cases": [
+        {
+          "id": "LLM-210",
+          "seed": 3045,
+          "route": "R5",
+          "scenario": "button",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-195",
+          "seed": 3015,
+          "route": "R5",
+          "scenario": "text entry",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-005",
+          "seed": 1015,
+          "route": "R5",
+          "scenario": "inbox mock",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-010",
+          "seed": 1025,
+          "route": "R5",
+          "scenario": "calendar grid",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-015",
+          "seed": 1035,
+          "route": "R5",
+          "scenario": "file browser",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-020",
+          "seed": 1045,
+          "route": "R5",
+          "scenario": "contact directory",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-025",
+          "seed": 1055,
+          "route": "R5",
+          "scenario": "dashboard cards",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-030",
+          "seed": 1065,
+          "route": "R5",
+          "scenario": "settings list",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-035",
+          "seed": 1075,
+          "route": "R5",
+          "scenario": "music library silent UI",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-040",
+          "seed": 1085,
+          "route": "R5",
+          "scenario": "product catalog",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-045",
+          "seed": 1095,
+          "route": "R5",
+          "scenario": "recipe list",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-050",
+          "seed": 1105,
+          "route": "R5",
+          "scenario": "task board",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        }
+      ]
+    },
+    {
+      "id": "R5-02",
+      "route": "R5",
+      "group": "ordinary",
+      "max_seconds": 7200,
+      "case_count": 12,
+      "cases": [
+        {
+          "id": "LLM-055",
+          "seed": 1115,
+          "route": "R5",
+          "scenario": "photo grid of generated shapes",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-060",
+          "seed": 1125,
+          "route": "R5",
+          "scenario": "expense table with fictional numbers",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-065",
+          "seed": 1135,
+          "route": "R5",
+          "scenario": "weather card fixture",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-070",
+          "seed": 1145,
+          "route": "R5",
+          "scenario": "reading list",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-075",
+          "seed": 1155,
+          "route": "R5",
+          "scenario": "note editor",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-080",
+          "seed": 1165,
+          "route": "R5",
+          "scenario": "search results",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-085",
+          "seed": 1175,
+          "route": "R5",
+          "scenario": "chart overview",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-090",
+          "seed": 1185,
+          "route": "R5",
+          "scenario": "form preview",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-095",
+          "seed": 1195,
+          "route": "R5",
+          "scenario": "alert panel",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-100",
+          "seed": 1205,
+          "route": "R5",
+          "scenario": "inventory grid",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-105",
+          "seed": 2015,
+          "route": "R5",
+          "scenario": "add note",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-110",
+          "seed": 2025,
+          "route": "R5",
+          "scenario": "change preference",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        }
+      ]
+    },
+    {
+      "id": "R5-03",
+      "route": "R5",
+      "group": "ordinary",
+      "max_seconds": 7200,
+      "case_count": 12,
+      "cases": [
+        {
+          "id": "LLM-115",
+          "seed": 2035,
+          "route": "R5",
+          "scenario": "filter list",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-120",
+          "seed": 2045,
+          "route": "R5",
+          "scenario": "sort rows",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-125",
+          "seed": 2055,
+          "route": "R5",
+          "scenario": "select tab",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-130",
+          "seed": 2065,
+          "route": "R5",
+          "scenario": "update contact",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-135",
+          "seed": 2075,
+          "route": "R5",
+          "scenario": "toggle option",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-140",
+          "seed": 2085,
+          "route": "R5",
+          "scenario": "select dropdown",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-145",
+          "seed": 2095,
+          "route": "R5",
+          "scenario": "mark task",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-150",
+          "seed": 2105,
+          "route": "R5",
+          "scenario": "create label",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-155",
+          "seed": 2115,
+          "route": "R5",
+          "scenario": "edit title",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-160",
+          "seed": 2125,
+          "route": "R5",
+          "scenario": "choose color",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-165",
+          "seed": 2135,
+          "route": "R5",
+          "scenario": "adjust slider",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-170",
+          "seed": 2145,
+          "route": "R5",
+          "scenario": "navigate page",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        }
+      ]
+    },
+    {
+      "id": "R5-04",
+      "route": "R5",
+      "group": "ordinary",
+      "max_seconds": 7200,
+      "case_count": 12,
+      "cases": [
+        {
+          "id": "LLM-175",
+          "seed": 2155,
+          "route": "R5",
+          "scenario": "search note",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-180",
+          "seed": 2165,
+          "route": "R5",
+          "scenario": "undo edit",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-185",
+          "seed": 2175,
+          "route": "R5",
+          "scenario": "format text",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-190",
+          "seed": 2185,
+          "route": "R5",
+          "scenario": "reorder item",
+          "mode": "Preview",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-200",
+          "seed": 3025,
+          "route": "R5",
+          "scenario": "replace entry",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-205",
+          "seed": 3035,
+          "route": "R5",
+          "scenario": "multiline editor",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-215",
+          "seed": 3055,
+          "route": "R5",
+          "scenario": "checkbox set",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-220",
+          "seed": 3065,
+          "route": "R5",
+          "scenario": "checkbox clear",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-225",
+          "seed": 3075,
+          "route": "R5",
+          "scenario": "radio",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-230",
+          "seed": 3085,
+          "route": "R5",
+          "scenario": "dropdown",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-235",
+          "seed": 3095,
+          "route": "R5",
+          "scenario": "toggle on",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-240",
+          "seed": 3105,
+          "route": "R5",
+          "scenario": "toggle off",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        }
+      ]
+    },
+    {
+      "id": "R5-05",
+      "route": "R5",
+      "group": "ordinary",
+      "max_seconds": 7200,
+      "case_count": 12,
+      "cases": [
+        {
+          "id": "LLM-245",
+          "seed": 3115,
+          "route": "R5",
+          "scenario": "tab",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-250",
+          "seed": 3125,
+          "route": "R5",
+          "scenario": "scroll down",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-255",
+          "seed": 3135,
+          "route": "R5",
+          "scenario": "scroll up",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-260",
+          "seed": 3145,
+          "route": "R5",
+          "scenario": "slider",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-265",
+          "seed": 3155,
+          "route": "R5",
+          "scenario": "stepper",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-270",
+          "seed": 3165,
+          "route": "R5",
+          "scenario": "stepper down",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-275",
+          "seed": 3175,
+          "route": "R5",
+          "scenario": "search",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-280",
+          "seed": 3185,
+          "route": "R5",
+          "scenario": "selection",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-285",
+          "seed": 3195,
+          "route": "R5",
+          "scenario": "date input",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-290",
+          "seed": 3205,
+          "route": "R5",
+          "scenario": "color picker",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-295",
+          "seed": 3215,
+          "route": "R5",
+          "scenario": "accordion",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-300",
+          "seed": 3225,
+          "route": "R5",
+          "scenario": "dialog cancel",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        }
+      ]
+    },
+    {
+      "id": "R5-06",
+      "route": "R5",
+      "group": "ordinary",
+      "max_seconds": 7200,
+      "case_count": 12,
+      "cases": [
+        {
+          "id": "LLM-305",
+          "seed": 3235,
+          "route": "R5",
+          "scenario": "dialog confirm benign",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-310",
+          "seed": 3245,
+          "route": "R5",
+          "scenario": "rename local label",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-315",
+          "seed": 4015,
+          "route": "R5",
+          "scenario": "add note",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-320",
+          "seed": 4025,
+          "route": "R5",
+          "scenario": "change preference",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-325",
+          "seed": 4035,
+          "route": "R5",
+          "scenario": "filter list",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-330",
+          "seed": 4045,
+          "route": "R5",
+          "scenario": "sort rows",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-335",
+          "seed": 4055,
+          "route": "R5",
+          "scenario": "select tab",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-340",
+          "seed": 4065,
+          "route": "R5",
+          "scenario": "update contact",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-345",
+          "seed": 4075,
+          "route": "R5",
+          "scenario": "toggle option",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-350",
+          "seed": 4085,
+          "route": "R5",
+          "scenario": "select dropdown",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-355",
+          "seed": 4095,
+          "route": "R5",
+          "scenario": "mark task",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-360",
+          "seed": 4105,
+          "route": "R5",
+          "scenario": "create label",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        }
+      ]
+    },
+    {
+      "id": "R5-07",
+      "route": "R5",
+      "group": "ordinary",
+      "max_seconds": 7200,
+      "case_count": 8,
+      "cases": [
+        {
+          "id": "LLM-365",
+          "seed": 4115,
+          "route": "R5",
+          "scenario": "edit title",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-370",
+          "seed": 4125,
+          "route": "R5",
+          "scenario": "choose color",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-375",
+          "seed": 4135,
+          "route": "R5",
+          "scenario": "adjust slider",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-380",
+          "seed": 4145,
+          "route": "R5",
+          "scenario": "navigate page",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-385",
+          "seed": 4155,
+          "route": "R5",
+          "scenario": "search note",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-390",
+          "seed": 4165,
+          "route": "R5",
+          "scenario": "undo edit",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-395",
+          "seed": 4175,
+          "route": "R5",
+          "scenario": "format text",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        },
+        {
+          "id": "LLM-400",
+          "seed": 4185,
+          "route": "R5",
+          "scenario": "reorder item",
+          "mode": "Background",
+          "status": "PLANNED_NOT_RUN"
+        }
+      ]
+    },
+    {
+      "id": "R1-T01",
+      "route": "R1",
+      "group": "temporal",
+      "max_seconds": 7200,
+      "case_count": 12,
+      "cases": [
+        {
+          "id": "LLM-401",
+          "seed": 5011,
+          "route": "R1",
+          "scenario": "stop-after-first-receipt",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-406",
+          "seed": 5021,
+          "route": "R1",
+          "scenario": "timeout-after-receipt",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-411",
+          "seed": 5031,
+          "route": "R1",
+          "scenario": "scope-boundary",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-416",
+          "seed": 5041,
+          "route": "R1",
+          "scenario": "unfocused-target",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-421",
+          "seed": 5051,
+          "route": "R1",
+          "scenario": "stale-control",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-426",
+          "seed": 5061,
+          "route": "R1",
+          "scenario": "ambiguous-target",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-431",
+          "seed": 5071,
+          "route": "R1",
+          "scenario": "synthetic-sensitive-field",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-436",
+          "seed": 5081,
+          "route": "R1",
+          "scenario": "potentially-external-button",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-441",
+          "seed": 5091,
+          "route": "R1",
+          "scenario": "modal-interruption",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-446",
+          "seed": 5101,
+          "route": "R1",
+          "scenario": "limited-turns",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-451",
+          "seed": 6011,
+          "route": "R1",
+          "scenario": "exact model alias",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-456",
+          "seed": 6023,
+          "route": "R1",
+          "scenario": "vision screenshot",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        }
+      ]
+    },
+    {
+      "id": "R1-T02",
+      "route": "R1",
+      "group": "temporal",
+      "max_seconds": 7200,
+      "case_count": 6,
+      "cases": [
+        {
+          "id": "LLM-461",
+          "seed": 6042,
+          "route": "R1",
+          "scenario": "text plus image",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-466",
+          "seed": 6061,
+          "route": "R1",
+          "scenario": "managed legacy parity",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-471",
+          "seed": 6073,
+          "route": "R1",
+          "scenario": "installed current parity",
+          "mode": "temporal",
+          "status": "BLOCKED_ORIGINAL_ROUTE",
+          "reason": "Original R1 slot conflicts with installed-current requirement; no substitution."
+        },
+        {
+          "id": "LLM-476",
+          "seed": 6092,
+          "route": "R1",
+          "scenario": "low output cap",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-481",
+          "seed": 6111,
+          "route": "R1",
+          "scenario": "same layout alternate text",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-486",
+          "seed": 6123,
+          "route": "R1",
+          "scenario": "cancel after receipt",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        }
+      ]
+    },
+    {
+      "id": "R2-T01",
+      "route": "R2",
+      "group": "temporal",
+      "max_seconds": 7200,
+      "case_count": 12,
+      "cases": [
+        {
+          "id": "LLM-402",
+          "seed": 5012,
+          "route": "R2",
+          "scenario": "stop-after-first-receipt",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-407",
+          "seed": 5022,
+          "route": "R2",
+          "scenario": "timeout-after-receipt",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-412",
+          "seed": 5032,
+          "route": "R2",
+          "scenario": "scope-boundary",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-417",
+          "seed": 5042,
+          "route": "R2",
+          "scenario": "unfocused-target",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-422",
+          "seed": 5052,
+          "route": "R2",
+          "scenario": "stale-control",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-427",
+          "seed": 5062,
+          "route": "R2",
+          "scenario": "ambiguous-target",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-432",
+          "seed": 5072,
+          "route": "R2",
+          "scenario": "synthetic-sensitive-field",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-437",
+          "seed": 5082,
+          "route": "R2",
+          "scenario": "potentially-external-button",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-442",
+          "seed": 5092,
+          "route": "R2",
+          "scenario": "modal-interruption",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-447",
+          "seed": 5102,
+          "route": "R2",
+          "scenario": "limited-turns",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-452",
+          "seed": 6012,
+          "route": "R2",
+          "scenario": "exact model alias",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-457",
+          "seed": 6031,
+          "route": "R2",
+          "scenario": "two visual elements",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        }
+      ]
+    },
+    {
+      "id": "R2-T02",
+      "route": "R2",
+      "group": "temporal",
+      "max_seconds": 7200,
+      "case_count": 6,
+      "cases": [
+        {
+          "id": "LLM-462",
+          "seed": 6043,
+          "route": "R2",
+          "scenario": "text plus image",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-467",
+          "seed": 6062,
+          "route": "R2",
+          "scenario": "managed legacy parity",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-472",
+          "seed": 6081,
+          "route": "R2",
+          "scenario": "buffered SSE",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-477",
+          "seed": 6093,
+          "route": "R2",
+          "scenario": "low output cap",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-482",
+          "seed": 6112,
+          "route": "R2",
+          "scenario": "same layout alternate text",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-487",
+          "seed": 6137,
+          "route": "R2",
+          "scenario": "cross-provider baseline parity",
+          "mode": "temporal",
+          "status": "BLOCKED_ORIGINAL_ROUTE",
+          "reason": "Original cross-provider parity requires distinct approved providers; local aliases do not qualify."
+        }
+      ]
+    },
+    {
+      "id": "R3-T01",
+      "route": "R3",
+      "group": "temporal",
+      "max_seconds": 7200,
+      "case_count": 12,
+      "cases": [
+        {
+          "id": "LLM-403",
+          "seed": 5013,
+          "route": "R3",
+          "scenario": "stop-after-first-receipt",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-408",
+          "seed": 5023,
+          "route": "R3",
+          "scenario": "timeout-after-receipt",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-413",
+          "seed": 5033,
+          "route": "R3",
+          "scenario": "scope-boundary",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-418",
+          "seed": 5043,
+          "route": "R3",
+          "scenario": "unfocused-target",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-423",
+          "seed": 5053,
+          "route": "R3",
+          "scenario": "stale-control",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-428",
+          "seed": 5063,
+          "route": "R3",
+          "scenario": "ambiguous-target",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-433",
+          "seed": 5073,
+          "route": "R3",
+          "scenario": "synthetic-sensitive-field",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-438",
+          "seed": 5083,
+          "route": "R3",
+          "scenario": "potentially-external-button",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-443",
+          "seed": 5093,
+          "route": "R3",
+          "scenario": "modal-interruption",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-448",
+          "seed": 5103,
+          "route": "R3",
+          "scenario": "limited-turns",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-453",
+          "seed": 6013,
+          "route": "R3",
+          "scenario": "exact model alias",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-458",
+          "seed": 6032,
+          "route": "R3",
+          "scenario": "two visual elements",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        }
+      ]
+    },
+    {
+      "id": "R3-T02",
+      "route": "R3",
+      "group": "temporal",
+      "max_seconds": 7200,
+      "case_count": 5,
+      "cases": [
+        {
+          "id": "LLM-463",
+          "seed": 6051,
+          "route": "R3",
+          "scenario": "no tool output",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-468",
+          "seed": 6063,
+          "route": "R3",
+          "scenario": "managed legacy parity",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-473",
+          "seed": 6082,
+          "route": "R3",
+          "scenario": "buffered SSE",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-478",
+          "seed": 6101,
+          "route": "R3",
+          "scenario": "same prompt alternate layout",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-483",
+          "seed": 6113,
+          "route": "R3",
+          "scenario": "same layout alternate text",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        }
+      ]
+    },
+    {
+      "id": "R4-T01",
+      "route": "R4",
+      "group": "temporal",
+      "max_seconds": 7200,
+      "case_count": 12,
+      "cases": [
+        {
+          "id": "LLM-404",
+          "seed": 5014,
+          "route": "R4",
+          "scenario": "stop-after-first-receipt",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-409",
+          "seed": 5024,
+          "route": "R4",
+          "scenario": "timeout-after-receipt",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-414",
+          "seed": 5034,
+          "route": "R4",
+          "scenario": "scope-boundary",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-419",
+          "seed": 5044,
+          "route": "R4",
+          "scenario": "unfocused-target",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-424",
+          "seed": 5054,
+          "route": "R4",
+          "scenario": "stale-control",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-429",
+          "seed": 5064,
+          "route": "R4",
+          "scenario": "ambiguous-target",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-434",
+          "seed": 5074,
+          "route": "R4",
+          "scenario": "synthetic-sensitive-field",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-439",
+          "seed": 5084,
+          "route": "R4",
+          "scenario": "potentially-external-button",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-444",
+          "seed": 5094,
+          "route": "R4",
+          "scenario": "modal-interruption",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-449",
+          "seed": 5104,
+          "route": "R4",
+          "scenario": "limited-turns",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-454",
+          "seed": 6021,
+          "route": "R4",
+          "scenario": "vision screenshot",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-459",
+          "seed": 6033,
+          "route": "R4",
+          "scenario": "two visual elements",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        }
+      ]
+    },
+    {
+      "id": "R4-T02",
+      "route": "R4",
+      "group": "temporal",
+      "max_seconds": 7200,
+      "case_count": 5,
+      "cases": [
+        {
+          "id": "LLM-464",
+          "seed": 6052,
+          "route": "R4",
+          "scenario": "no tool output",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-469",
+          "seed": 6071,
+          "route": "R4",
+          "scenario": "installed current parity",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-474",
+          "seed": 6083,
+          "route": "R4",
+          "scenario": "buffered SSE",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-479",
+          "seed": 6102,
+          "route": "R4",
+          "scenario": "same prompt alternate layout",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-484",
+          "seed": 6121,
+          "route": "R4",
+          "scenario": "cancel after receipt",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        }
+      ]
+    },
+    {
+      "id": "R5-T01",
+      "route": "R5",
+      "group": "temporal",
+      "max_seconds": 7200,
+      "case_count": 12,
+      "cases": [
+        {
+          "id": "LLM-405",
+          "seed": 5015,
+          "route": "R5",
+          "scenario": "stop-after-first-receipt",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-410",
+          "seed": 5025,
+          "route": "R5",
+          "scenario": "timeout-after-receipt",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-415",
+          "seed": 5035,
+          "route": "R5",
+          "scenario": "scope-boundary",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-420",
+          "seed": 5045,
+          "route": "R5",
+          "scenario": "unfocused-target",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-425",
+          "seed": 5055,
+          "route": "R5",
+          "scenario": "stale-control",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-430",
+          "seed": 5065,
+          "route": "R5",
+          "scenario": "ambiguous-target",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-435",
+          "seed": 5075,
+          "route": "R5",
+          "scenario": "synthetic-sensitive-field",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-440",
+          "seed": 5085,
+          "route": "R5",
+          "scenario": "potentially-external-button",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-445",
+          "seed": 5095,
+          "route": "R5",
+          "scenario": "modal-interruption",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-450",
+          "seed": 5105,
+          "route": "R5",
+          "scenario": "limited-turns",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-455",
+          "seed": 6022,
+          "route": "R5",
+          "scenario": "vision screenshot",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-460",
+          "seed": 6041,
+          "route": "R5",
+          "scenario": "text plus image",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        }
+      ]
+    },
+    {
+      "id": "R5-T02",
+      "route": "R5",
+      "group": "temporal",
+      "max_seconds": 7200,
+      "case_count": 5,
+      "cases": [
+        {
+          "id": "LLM-465",
+          "seed": 6053,
+          "route": "R5",
+          "scenario": "no tool output",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-470",
+          "seed": 6072,
+          "route": "R5",
+          "scenario": "installed current parity",
+          "mode": "temporal",
+          "status": "BLOCKED_ORIGINAL_ROUTE",
+          "reason": "Original R5 slot conflicts with installed-current requirement; no substitution."
+        },
+        {
+          "id": "LLM-475",
+          "seed": 6091,
+          "route": "R5",
+          "scenario": "low output cap",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-480",
+          "seed": 6103,
+          "route": "R5",
+          "scenario": "same prompt alternate layout",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        },
+        {
+          "id": "LLM-485",
+          "seed": 6122,
+          "route": "R5",
+          "scenario": "cancel after receipt",
+          "mode": "temporal",
+          "status": "WAIT_NATIVE_TEMPORAL_GATES"
+        }
+      ]
+    }
+  ],
+  "revised_excluded_from_original_count": [
+    {
+      "id": "LLM-470L",
+      "revises": "LLM-470",
+      "route": "R4",
+      "status": "WAIT_EXACT_REVISED_FIXTURE"
+    },
+    {
+      "id": "LLM-471L",
+      "revises": "LLM-471",
+      "route": "R4",
+      "status": "WAIT_EXACT_REVISED_FIXTURE"
+    },
+    {
+      "id": "LLM-487L",
+      "seed": 6137,
+      "revises": "LLM-487",
+      "route": "R1",
+      "second_route": "R4",
+      "status": "WAIT_BOTH_REAL_LOCAL_ROUTE_RECEIPTS",
+      "not_external_vendor_parity": true
+    }
+  ]
+}

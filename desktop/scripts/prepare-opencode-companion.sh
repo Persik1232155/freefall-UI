@@ -39,18 +39,31 @@ printf '%s  %s\n' 98e92c95e370fec376bc87197af738e48c0e1ce8ad9e4440217a2a35938eed
 (cd "$root" && sha256sum --strict -c SHA256SUMS >/dev/null)
 sed 's|  \./|  |' "$root/SHA256SUMS" > "$work/manifest"
 rm "$root/SHA256SUMS"
-printf '%s  %s\n' c636da2079ee24ad3d42b844a9a1b6fd4a108cd8e1777891f2f1eada2589079e "$source_dir/service-companion.mjs" | sha256sum --strict -c -
+printf '%s  %s\n' bdb6a4700339529918b5bd1006742fde679a5db48fc43d3e4f5ff5a570308e7b "$source_dir/service-companion.mjs" | sha256sum --strict -c -
 install -m644 "$source_dir/service-companion.mjs" "$root/service-companion.mjs"
-printf '%s  %s\n' c636da2079ee24ad3d42b844a9a1b6fd4a108cd8e1777891f2f1eada2589079e service-companion.mjs >> "$work/manifest"
+printf '%s  %s\n' bdb6a4700339529918b5bd1006742fde679a5db48fc43d3e4f5ff5a570308e7b service-companion.mjs >> "$work/manifest"
+curl "${curl_args[@]}" -o "$work/cli267.tgz" 'https://registry.npmjs.org/@opencode/cli-linux-x64/-/cli-linux-x64-2.6.7.tgz'
+printf '%s  %s\n' fdde270813c51927d3b1344f91465c253b92141c476639b72048be7a4448a1ab "$work/cli267.tgz" | sha256sum --strict -c -
+mkdir "$work/portable-cli"
+tar -xzf "$work/cli267.tgz" -C "$work/portable-cli" package/bin/opencode package/package.json
+node -e 'const p=require(process.argv[1]);if(p.name!=="@opencode/cli-linux-x64"||p.version!=="2.6.7"||p.license!=="MIT")process.exit(1)' "$work/portable-cli/package/package.json"
+test "$(stat -c %s "$work/portable-cli/package/bin/opencode")" = 271288496
+printf '%s  %s\n' e92f7128630d206bd32ae5a8e9adfed106b1c97082ffdc591e742ae6a396d34f "$work/portable-cli/package/bin/opencode" | sha256sum --strict -c -
+install -m755 "$work/portable-cli/package/bin/opencode" "$root/runtime/opencode"
+printf '%s  %s\n' e92f7128630d206bd32ae5a8e9adfed106b1c97082ffdc591e742ae6a396d34f runtime/opencode >> "$work/manifest"
+printf '%s  %s\n' bcd5f4bd91213505b52d0f727152e78fda68b12e9de8b83de313f1912395dca5 "$source_dir/portable-profile.mjs" | sha256sum --strict -c -
+install -m644 "$source_dir/portable-profile.mjs" "$root/portable-profile.mjs"
+printf '%s  %s\n' bcd5f4bd91213505b52d0f727152e78fda68b12e9de8b83de313f1912395dca5 portable-profile.mjs >> "$work/manifest"
 node "$source_dir/service-companion-test.mjs"
 python3 "$desktop/scripts/verify-opencode-companion.py" "$root" "$work/manifest"
 cp -a "$root" "$work/test-resource"
 cp "$source_dir/"{test.mjs,run-cli-fixtures.sh} "$work/test-resource/"
 cp -a "$source_dir/fixtures" "$work/test-resource/"
 curl "${curl_args[@]}" -o "$work/cli245.tgz" 'https://registry.npmjs.org/@opencode/cli-linux-x64/-/cli-linux-x64-2.4.5.tgz'
-curl "${curl_args[@]}" -o "$work/cli267.tgz" 'https://registry.npmjs.org/@opencode/cli-linux-x64/-/cli-linux-x64-2.6.7.tgz'
 PATH="$work/test-resource/runtime:$PATH" bash "$work/test-resource/run-cli-fixtures.sh" "$work/cli245.tgz" "$work/cli267.tgz"
 PATH="$work/test-resource/runtime:$PATH" bash "$source_dir/run-service-fixtures.sh" "$work/cli245.tgz" "$work/cli267.tgz"
+curl "${curl_args[@]}" -o "$work/cli230.tgz" 'https://registry.npmjs.org/@opencode/cli-linux-x64/-/cli-linux-x64-2.3.0.tgz'
+PATH="$work/test-resource/runtime:$PATH" bash "$source_dir/run-portable-fixtures.sh" "$work/cli230.tgz" "$work/cli267.tgz"
 mkdir -p "$(dirname "$resource")" "$(dirname "$manifest")"
 mv "$root" "$resource"
 install -m644 "$work/manifest" "$manifest"

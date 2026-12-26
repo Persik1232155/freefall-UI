@@ -205,11 +205,12 @@ impl Drop for Controller { fn drop(&mut self) { self.clear(); } }
 
 #[derive(Deserialize)]
 struct Client { pid: u32, title: String, address: String }
+fn own_main_window(rows:&[Client],pid:u32)->Option<&Client>{rows.iter().find(|row|row.pid==pid&&matches!(row.title.as_str(),"Freefall"|"Freefall Desktop")&&row.address.starts_with("0x")&&(3..=20).contains(&row.address.len())&&row.address[2..].bytes().all(|b|b.is_ascii_hexdigit()))}
 pub fn focus_freefall() {
     let deadline = Instant::now()+Duration::from_millis(450);
     loop {
         if let Ok(rows) = ipc("j/clients").and_then(|raw| serde_json::from_str::<Vec<Client>>(&raw).map_err(|_| "Could not read Hyprland windows.".to_string())) {
-            if let Some(window) = rows.iter().find(|row| row.pid == std::process::id() && row.title == "Freefall" && row.address.starts_with("0x") && row.address.len() <= 20 && row.address[2..].bytes().all(|b| b.is_ascii_hexdigit())) {
+            if let Some(window) = own_main_window(&rows,std::process::id()) {
                 let focus = ipc(&format!("/dispatch focuswindow address:{}", window.address));
                 if !matches!(focus.as_ref(), Ok(value) if value.trim().eq_ignore_ascii_case("ok")) { let _ = ipc(&format!("/eval hl.dispatch(hl.dsp.focus({{ window = \"address:{}\" }}))", window.address)); }
                 return;
@@ -224,6 +225,8 @@ pub fn focus_freefall() {
 mod tests {
     use super::*;
     fn rows(s: &str) -> Vec<Bind> { serde_json::from_str(s).unwrap() }
+    #[test]
+    fn focus_targets_only_own_exact_main_title_and_safe_address(){let rows:Vec<Client>=serde_json::from_str(r#"[{"pid":43,"title":"Freefall Desktop","address":"0x1"},{"pid":42,"title":"Freefall activity","address":"0x2"},{"pid":42,"title":"Freefall Desktop","address":"0x"},{"pid":42,"title":"Freefall Desktop","address":"0xabc"}]"#).unwrap();assert_eq!(own_main_window(&rows,42).unwrap().address,"0xabc");assert!(own_main_window(&rows,44).is_none());let legacy:Vec<Client>=serde_json::from_str(r#"[{"pid":42,"title":"Freefall","address":"0x123"}]"#).unwrap();assert_eq!(own_main_window(&legacy,42).unwrap().address,"0x123");}
     #[test]
     fn check_conflicts_without_overwriting_other_binds() {
         assert_eq!(existing(&rows("[]"),Binding::CtrlShift),Existing::Vacant);

@@ -21,15 +21,15 @@ pub struct ProviderInfo {
 }
 
 const PROVIDERS: &[ProviderInfo] = &[
-    ProviderInfo { id: "openai", name: "OpenAI API", description: "OpenAI Responses API · API key", default_model: "gpt-6-luna", default_base_url: Some("https://api.openai.com/v1"), auth: "api-key", available: true },
+    ProviderInfo { id: "openai", name: "OpenAI API", description: "OpenAI Responses API · API key", default_model: "", default_base_url: Some("https://api.openai.com/v1"), auth: "api-key", available: true },
     ProviderInfo { id: "chatgpt", name: "Codex (ChatGPT)", description: "Codex CLI · browser sign-in from Settings", default_model: "", default_base_url: None, auth: "codex", available: true },
-    ProviderInfo { id: "anthropic", name: "Claude", description: "Anthropic Messages API · API key", default_model: "claude-sonnet-5-6", default_base_url: Some("https://api.anthropic.com/v1"), auth: "api-key", available: true },
-    ProviderInfo { id: "deepseek", name: "DeepSeek", description: "Native DeepSeek provider · vision-capable model required", default_model: "deepseek-flash", default_base_url: Some("https://api.deepseek.com"), auth: "api-key", available: true },
-    ProviderInfo { id: "grok", name: "Grok", description: "Grok legacy Chat Completions compatibility · API key", default_model: "grok-4.7", default_base_url: Some("https://api.grok.com/v1"), auth: "api-key", available: true },
-    ProviderInfo { id: "kimi", name: "Kimi", description: "Moonshot Chat Completions compatible endpoint", default_model: "kimi-k3.1-pro", default_base_url: Some("https://api.moonshot.ai/v1"), auth: "api-key", available: true },
-    ProviderInfo { id: "gemini", name: "Gemini", description: "Google AI Studio Gemini API · API key", default_model: "gemini-3.8-flash", default_base_url: Some("https://generativelanguage.googleapis.com/v1beta"), auth: "api-key", available: true },
-    ProviderInfo { id: "vertex", name: "Vertex / Gemini Platform", description: "Google Cloud project endpoint · short-lived access token, no automatic refresh", default_model: "google/gemini-3.8-flash", default_base_url: None, auth: "access-token", available: true },
-    ProviderInfo { id: "openrouter", name: "OpenRouter", description: "Hosted model router · API key", default_model: "anthropic/claude-haiku-5.5", default_base_url: Some("https://openrouter.ai/api/v1"), auth: "api-key", available: true },
+    ProviderInfo { id: "anthropic", name: "Claude", description: "Anthropic Messages API · API key", default_model: "", default_base_url: Some("https://api.anthropic.com/v1"), auth: "api-key", available: true },
+    ProviderInfo { id: "deepseek", name: "DeepSeek", description: "Native DeepSeek provider · vision-capable model required", default_model: "", default_base_url: Some("https://api.deepseek.com"), auth: "api-key", available: true },
+    ProviderInfo { id: "grok", name: "Grok", description: "Grok legacy Chat Completions compatibility · API key", default_model: "", default_base_url: Some("https://api.grok.com/v1"), auth: "api-key", available: true },
+    ProviderInfo { id: "kimi", name: "Kimi", description: "Moonshot Chat Completions compatible endpoint", default_model: "", default_base_url: Some("https://api.moonshot.ai/v1"), auth: "api-key", available: true },
+    ProviderInfo { id: "gemini", name: "Gemini", description: "Google AI Studio Gemini API · API key", default_model: "", default_base_url: Some("https://generativelanguage.googleapis.com/v1beta"), auth: "api-key", available: true },
+    ProviderInfo { id: "vertex", name: "Vertex / Gemini Platform", description: "Google Cloud project endpoint · short-lived access token, no automatic refresh", default_model: "", default_base_url: None, auth: "access-token", available: true },
+    ProviderInfo { id: "openrouter", name: "OpenRouter", description: "Hosted model router · API key", default_model: "", default_base_url: Some("https://openrouter.ai/api/v1"), auth: "api-key", available: true },
     ProviderInfo { id: "ollama", name: "Ollama", description: "Local OpenAI-compatible server", default_model: "", default_base_url: Some("http://localhost:11434/v1"), auth: "optional", available: true },
     ProviderInfo { id: "lmstudio", name: "LM Studio", description: "Local OpenAI-compatible server", default_model: "", default_base_url: Some("http://localhost:1234/v1"), auth: "optional", available: true },
     ProviderInfo { id: "vllm", name: "vLLM", description: "Local or self-hosted OpenAI-compatible server", default_model: "", default_base_url: Some("http://localhost:8000/v1"), auth: "optional", available: true },
@@ -50,7 +50,7 @@ pub struct ProviderSettings {
 
 impl Default for ProviderSettings {
     fn default() -> Self {
-        Self { provider: "openrouter".into(), model: "anthropic/claude-haiku-5.5".into(), base_url: Some("https://openrouter.ai/api/v1".into()), open_code_sync: false }
+        Self { provider: String::new(), model: String::new(), base_url: None, open_code_sync: false }
     }
 }
 
@@ -588,6 +588,19 @@ mod tests {
     use super::*;
     fn setting(provider: &str, model: &str, url: Option<&str>) -> ProviderSettings {
         ProviderSettings { provider: provider.into(), model: model.into(), base_url: url.map(str::to_owned), open_code_sync: false }
+    }
+    #[test] fn direct_catalog_and_fresh_settings_do_not_invent_models_or_launch_routes() {
+        assert!(provider_catalog().iter().all(|provider| provider.default_model.is_empty()));
+        let settings = ProviderSettings::default();
+        assert!(settings.provider.is_empty() && settings.model.is_empty() && settings.base_url.is_none());
+        assert!(!settings.open_code_sync);
+        assert!(provider_launch_env(&settings, None).is_err());
+        assert!(provider_launch_env(&settings, Some("synthetic-test-key")).is_err());
+        for provider in provider_catalog().iter().filter(|provider| provider.auth != "codex") {
+            assert!(validate(setting(provider.id, "", provider.default_base_url)).is_err());
+        }
+        let configured = setting("openai-compatible", "explicit-local-model", Some("http://127.0.0.1:8000/v1"));
+        assert!(provider_launch_env(&configured, None).unwrap().contains(&("FREEFALL_PROVIDER".into(), "openai-compatible:explicit-local-model".into())));
     }
     #[test] fn codex_status_classifies_without_exposing_output() {
         assert_eq!(classify_codex(true, "Logged in using ChatGPT").status, "chatgpt");

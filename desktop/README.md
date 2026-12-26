@@ -1,21 +1,18 @@
-# Freefall Desktop 0.5.7
+# Freefall Desktop 0.5.8
 
-A Tauri 2 shell for Freefall v0.3.1 with a narrow task timer-only modification on Linux x86-64.
+A Tauri 2 shell for Freefall v0.3.1. Linux and Windows packaged native clients use narrow timer, visual-only observer and fresh desktop consent patches. The macOS source preserves its separate Swift executor.
 
 ## Build from source
 
 Use a modern Linux distribution with Rust/Cargo, the Tauri 2 Linux prerequisites (GTK 3, WebKitGTK 4.1, AppIndicator and related development libraries), curl, and SHA-256 tools. See the [official Tauri prerequisites](https://v2.tauri.app/start/prerequisites/).
 
-From this directory:
+From this directory, the Linux packaging script builds the pinned core, managed OpenCode resource and desktop packages:
 
 ```sh
-./fetch-core.sh
-cd src-tauri
-cargo test --release --locked --features tauri/custom-protocol
-cargo build --release --locked --features tauri/custom-protocol
+bash scripts/package-linux.sh /absolute/path/to/output
 ```
 
-The core build script checks out the pinned upstream commit, verifies and applies the timer-only source patch, runs offline tests and builds the AppImage with the upstream packaging script. The artifact SHA-256 and source provenance are generated and included in each package. It does not execute live tasks. The binary resource is intentionally untracked in git. For a graphical package, install the official Tauri CLI and use `cargo tauri build --bundles appimage`; packaging may require the additional Tauri Linux bundling tools. The published thin AppImage and Arch package are Linux x86-64 builds.
+The core build script checks out the pinned upstream commit, verifies and applies the timer, visual-only client observer and fresh desktop consent patches, runs offline tests and builds the AppImage with the upstream packaging script. The artifact SHA-256 and source provenance are generated and included in each package. It does not execute live tasks. The binary resource is intentionally untracked in git. The package recipe includes the verified companion manifest and records the exact resource hashes. The native verification workflows are manual and do not publish. The published thin AppImage and Arch package are Linux x86-64 builds.
 
 UI tests run in Chromium with mock IPC instead of real capture/model calls. Install Playwright in a local development environment, set `FREEFALL_CHROME` to an installed Chromium executable and run the test scripts:
 
@@ -39,7 +36,7 @@ Run `bash scripts/test-launcher.sh` and `bash scripts/test-preflight.sh` to exer
 
 ## Privacy and platform notes
 
-API keys and tokens are session-only. Model profiles and saved tasks do not include configured credentials. Check prompts for private information before exporting. All engine launches and screen sharing remain subject to the original consent checks. The upstream source is preserved. No Windows desktop build has been verified; see [WINDOWS.md](WINDOWS.md).
+API keys and tokens are session-only. Model profiles and saved tasks do not include configured credentials. Check prompts for private information before exporting. All engine launches and screen sharing remain subject to explicit per-task consent. GUI-owned Linux and Windows clients disable remembered screen consent; the original action and stop safety checks remain. See [Windows](WINDOWS.md), [macOS](MACOS.md) and [source provenance](SOURCE_PROVENANCE.md).
 
 [Model providers](PROVIDERS.md) · [Runner](src-tauri/RUNNER.md) · [License](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)
 
@@ -50,3 +47,5 @@ English, Spanish, French, Brazilian Portuguese, Russian, German, Indonesian, Tur
 ## Hyprland shortcut
 
 Choose Ctrl+Space or Ctrl+Shift+Space in Preferences and enable the Hyprland shortcut. Freefall registers its dedicated Wayland global-shortcut action and checks the current compositor bindings before adding a session binding. It does not edit your Hyprland configuration or replace a conflicting shortcut. If you reload Hyprland’s configuration, reapply the shortcut in Preferences. The tray remains available. When registered, the shortcut opens or hides the assistant, or stops an active task; closing the idle window keeps the registered shortcut available until Quit. Other Wayland compositors may not support this integration.
+
+The virtual cursor is a separate, click-through visual for an owned task on X11 and Windows. It receives only authenticated numeric geometry after the original consent and only for a bound private application. Preview/Guide proposals do not mean a click happened; completed action feedback is emitted only after the existing native client accepts and executes the original action. It never warps the system pointer and never changes Drive, capture, input, stop or confirmation behavior. Full-screen capture is excluded because the overlay must not alter what the model sees. Wayland/Hyprland private portal streams do not expose an independently verifiable global window origin or selected-window identity; no global cursor is displayed on those sessions until an exact binding and compositor-specific rendering path can be verified.

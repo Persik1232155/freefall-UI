@@ -9,6 +9,7 @@ const cli=path.resolve('cli/package/bin/opencode'),guard=path.resolve('loopback-
 const root=await mkdtemp(path.join(os.tmpdir(),'freefall-opencode-transient-fixture-'));await chmod(root,0o700);
 const home=path.join(root,'home'),project=path.join(root,'project');for(const d of [home,project,...['config','data','cache','state'].map(x=>path.join(home,x))])await mkdir(d,{recursive:true});
 await chmod(project,0o700);
+const taskLocation=path.join(project,'task-child');await mkdir(taskLocation,{mode:0o700});
 const modelAlias='claude-fable-5-1@default',wireID='fixture-vision-wire',providerID=process.argv[2]||'fixture-vertex-label',key='synthetic-key-for-loopback-only';
 const png='iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAGUlEQVR4nGPUCKhgIAUwkaR6VMOohiGlAQARDQEQnT610QAAAABJRU5ErkJggg==';
 let calls=0,ended=0,closed=0,issues=[],captured=[],waiters=[];
@@ -36,14 +37,14 @@ import readline from 'node:readline';
 let bridge=null;
 try {
  const info=await health();
- let inv,entry;for(let i=0;i<30;i++){inv=await request('GET',undefined,'/api/model?directory='+encodeURIComponent(project));entry=inv.data.find(x=>x.providerID===providerID&&x.id===modelAlias);if(entry)break;await new Promise(r=>setTimeout(r,200));}assert(entry);
- const p=await request('GET',undefined,'/api/provider/'+providerID+'?directory='+encodeURIComponent(project));
+ const flat=await request('GET',undefined,'/api/model?directory='+encodeURIComponent(taskLocation));assert.equal(flat.location.directory,project,'legacy flat query must resolve the service default, not the task child');
+ let inv,entry,p;const query='?location%5Bdirectory%5D='+encodeURIComponent(taskLocation);for(let i=0;i<60;i++){try{inv=await request('GET',undefined,'/api/model'+query);assert.equal(inv.location.directory,taskLocation);entry=inv.data.find(x=>x.providerID===providerID&&x.id===modelAlias);if(entry){p=await request('GET',undefined,'/api/provider/'+providerID+query);assert.equal(p.location.directory,taskLocation);break;}}catch(e){if(e.name==='AssertionError')throw e;p=undefined;}await new Promise(r=>setTimeout(r,250));}assert(entry&&p,'nested task metadata did not settle');
  console.log('actual schema',JSON.stringify({info,modelLocation:inv.location,providerLocation:p.location,package:entry.package,limit:entry.limit,caps:entry.capabilities,activation:p.data.activation}));
  const companion=path.resolve('service-companion.mjs');
  bridge=spawn(process.execPath,[companion],{cwd:project,env,stdio:['pipe','pipe','pipe']});
  let errLog='',outLog='';bridge.stdout.on('data',d=>outLog+=d);bridge.stderr.on('data',d=>errLog+=d);
  const lines=readline.createInterface({input:bridge.stdout});const pending=[];const queue=[];lines.on('line',l=>{queue.push(JSON.parse(l));for(const resolve of pending.splice(0))resolve();});const get=async()=>{while(!queue.length)await Promise.race([new Promise(r=>pending.push(r)),new Promise((_,j)=>setTimeout(()=>j(Error('bridge timeout')),5000).unref())]);return queue.shift();};
- bridge.stdin.write(JSON.stringify({type:'start',consent:true,serviceURL:base,serviceAuth:auth(),serviceVersion:'2.6.7',servicePID:proc.pid,directory:await import('node:fs/promises').then(x=>x.realpath(project)),providerID,modelAlias,modelID:wireID,declaredRecipient:recipient,package:entry.package,maxOutputTokens:entry.limit.output,capabilities:{input:entry.capabilities.input,output:entry.capabilities.output}})+'\n');
+ bridge.stdin.write(JSON.stringify({type:'start',consent:true,serviceURL:base,serviceAuth:auth(),serviceVersion:'2.6.7',servicePID:proc.pid,directory:await import('node:fs/promises').then(x=>x.realpath(taskLocation)),providerID,modelAlias,modelID:wireID,declaredRecipient:recipient,package:entry.package,maxOutputTokens:entry.limit.output,capabilities:{input:entry.capabilities.input,output:entry.capabilities.output}})+'\n');
  const ready=await get();assert.equal(ready.type,'ready',JSON.stringify(ready));assert.equal(ready.recipient,recipient);
  const response=await fetch('http://127.0.0.1:'+ready.port+'/v1/chat/completions',{method:'POST',headers:{Authorization:'Bearer '+ready.token,'Content-Type':'application/json'},body:JSON.stringify({model:ready.model,stream:true,max_tokens:80,messages:[{role:'system',content:'Freefall exact fixture system'},{role:'user',content:[{type:'text',text:'synthetic transient prompt'},{type:'image_url',image_url:{url:'data:image/png;base64,'+png}}]}],stream_options:{include_usage:true}})});
  const sse=await response.text();assert.equal(response.status,200,sse);assert(sse.includes('synthetic first second'));assert(sse.includes('[DONE]'));assert.equal(calls,1);assert.equal(captured[0].tools,0);assert(captured[0].system);

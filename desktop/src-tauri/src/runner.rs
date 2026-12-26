@@ -30,13 +30,18 @@ struct Inner {
     next: u64,
     active: Option<Active>,
     last_diagnostic: Option<Diagnostic>,
+    last_terminal: Option<TerminalOutcome>,
 }
+
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+struct TerminalOutcome { run_id: u64, status: &'static str }
 
 struct Active {
     id: u64,
     phase: &'static str,
     stop: bool,
     awaiting_consent: bool,
+    fresh_core_approved: bool,
     remote_challenge: Option<&'static str>,
     remote_consent: RemoteConsent,
     writer: Option<PtyWriter>,
@@ -75,6 +80,8 @@ pub struct EngineStatus {
     brain_port: Option<u16>,
     brain_connection: &'static str,
     diagnostic: Option<&'static str>,
+    last_terminal_run_id: Option<u64>,
+    last_terminal_status: Option<&'static str>,
 }
 
 #[derive(Clone, Serialize)]
@@ -177,6 +184,8 @@ pub fn engine_status(app: AppHandle, state: State<'_, RunnerState>) -> EngineSta
         brain_port: active.and_then(|a| a.brain_port),
         brain_connection: active.map_or("idle", |a| a.brain_connection),
         diagnostic: guard.last_diagnostic.map(|d| d.message),
+        last_terminal_run_id: guard.last_terminal.map(|t| t.run_id),
+        last_terminal_status: guard.last_terminal.map(|t| t.status),
         message: if !available {
             "The upstream engine is not bundled for this platform."
         } else if active.is_some() {
@@ -225,6 +234,8 @@ fn classify_failure(line: &str) -> Option<Diagnostic> {
         ("pipewire-stream", "Freefall reported a PipeWire capture problem. Check the system’s screen-sharing services and retry in the desktop session.")
     } else if any(&["screencast", "remote desktop portal", "org.freedesktop.portal", "portal:"]) {
         ("screen-portal", "Freefall reported a desktop screen-sharing portal problem. Check the desktop’s XDG portal backend and screen-share permission.")
+    } else if any(&["private mode needs the at-spi bus", "org.a11y.bus", "at-spi2-core"]) {
+        ("accessibility-bus", "Private app control requires the Linux accessibility service (at-spi2-core). Check that it is installed and available in your desktop session before retrying.")
     } else if any(&["no display", "no visible window", "x11 connect", "failed to open display", "display is not set", "display unavailable"]) {
         ("display", "Freefall reported an unavailable display or target window. Open the intended app in the active graphical session and retry.")
     } else if any(&["owner proof", "owner handshake", "owner token", "brain did not prove", "brain identity"]) {
@@ -305,6 +316,7 @@ fn update_phase(state: &RunnerState, id: u64, phase: &'static str, consent: bool
     let Some(active) = s.active.as_mut().filter(|a| a.id == id && !a.stop) else {
         return false;
     };
+    if phase == "running" && !active.fresh_core_approved { return false; }
     active.phase = phase;
     active.awaiting_consent = consent;
     true
@@ -315,22 +327,26 @@ fn stopped(state: &RunnerState, id: u64) -> bool {
         .is_some_and(|a| a.id == id && !a.stop)
 }
 
-fn finish(app: &AppHandle, state: &RunnerState, id: u64, result: Result<u32, String>) {
-    let mut guard = state.0.lock().unwrap_or_else(|e| e.into_inner());
-    if !guard.active.as_ref().is_some_and(|a| a.id == id) {
-        return;
-    }
-    let was_stopped = guard.active.as_ref().is_some_and(|a| a.stop);
-    guard.active = None;
+fn finish_state(guard: &mut Inner, id: u64, result: Result<u32, String>) -> Option<StateEvent> {
+    let was_stopped = guard.active.as_ref().filter(|a| a.id == id)?.stop;
     let diagnostic = guard.last_diagnostic.map(|d| d.message);
-    drop(guard);
-    match result {
-        Ok(code) if code == 0 || was_stopped => emit_state(app, id, "exited",
-            Some(if was_stopped { "Stopped." } else { "Session finished." }.into()), Some(code)),
-        Ok(code) => emit_state(app, id, "error", Some(diagnostic.unwrap_or("Freefall ended with an error. See session details.").into()), Some(code)),
-        Err(_) if was_stopped => emit_state(app, id, "exited", Some("Stopped.".into()), None),
-        Err(err) => emit_state(app, id, "error", Some(err), None),
-    }
+    let (status, message, exit_code) = match result {
+        Ok(code) if was_stopped => ("stopped", "Stopped.".into(), Some(code)),
+        Ok(0) => ("exited", "Session finished.".into(), Some(0)),
+        Ok(code) => ("error", diagnostic.unwrap_or("Freefall ended with an error. See session details.").into(), Some(code)),
+        Err(err) => ("error", err, None),
+    };
+    guard.active = None;
+    guard.last_terminal = Some(TerminalOutcome { run_id: id, status });
+    Some(StateEvent { run_id: id, status, message: Some(message), exit_code })
+}
+
+fn finish(app: &AppHandle, state: &RunnerState, id: u64, result: Result<u32, String>) {
+    let event = {
+        let mut guard = state.0.lock().unwrap_or_else(|e| e.into_inner());
+        finish_state(&mut guard, id, result)
+    };
+    if let Some(event) = event { let _ = app.emit("freefall:state", event); }
 }
 
 fn valid_request(r: &TaskRequest) -> Result<(), String> {
@@ -487,7 +503,8 @@ pub async fn start_task(app: AppHandle, state: State<'_, RunnerState>, request: 
     guard.next = guard.next.checked_add(1).ok_or("Session counter exhausted; restart Freefall.")?;
     let id = guard.next;
     guard.last_diagnostic = None;
-    guard.active = Some(Active { id, phase: "starting", stop: false, awaiting_consent: false, remote_challenge:bridge.as_ref().map(BackendPlan::challenge), remote_consent:RemoteConsent::default(), writer: None, brain_port: None, brain_connection: "starting" });
+    guard.last_terminal = None;
+    guard.active = Some(Active { id, phase: "starting", stop: false, awaiting_consent: false, fresh_core_approved: false, remote_challenge:bridge.as_ref().map(BackendPlan::challenge), remote_consent:RemoteConsent::default(), writer: None, brain_port: None, brain_connection: "starting" });
     drop(guard);
     let shared = state.inner().clone();
     emit_state(&app, id, "starting", Some(if bridge.is_some(){"Preparing the OpenCode recipient disclosure."}else{"Starting the bundled local engine."}.into()), None);
@@ -512,14 +529,16 @@ pub fn answer_consent(state: State<'_, RunnerState>, run_id: u64, accepted: bool
         if !accepted{active.stop=true;}
         return Ok(());
     }
-    if challenge_id.as_deref()!=Some(CORE_CHALLENGE)&&(active.remote_challenge.is_some()||challenge_id.is_some()){return Err("No matching Freefall core disclosure.".into());}
+    if challenge_id.as_deref()!=Some(CORE_CHALLENGE){return Err("No matching Freefall core disclosure.".into());}
     let writer = active.writer.as_ref().ok_or("Freefall input is not available.")?.clone();
     active.awaiting_consent = false;
     active.phase = "starting";
     let mut input = writer.lock().unwrap_or_else(|e| e.into_inner());
     input.write_all(if accepted { b"y\n" } else { b"n\n" })
         .and_then(|_| input.flush())
-        .map_err(|_| "Could not send the consent response.".into())
+        .map_err(|_| "Could not send the consent response.".to_string())?;
+    active.fresh_core_approved = accepted;
+    Ok(())
 }
 
 fn set_stop(state: &RunnerState, id: Option<u64>) -> Result<u64, String> {
@@ -543,6 +562,8 @@ pub fn stop_task(app: AppHandle, state: State<'_, RunnerState>, run_id: u64) -> 
     emit_state(&app, id, "stopping", Some("Stopping Freefall…".into()), None);
     Ok(())
 }
+
+pub(crate) fn ghost_permitted(state:&RunnerState,id:u64)->bool{state.0.lock().unwrap_or_else(|e|e.into_inner()).active.as_ref().is_some_and(|a|a.id==id&&a.phase=="running"&&!a.stop&&!a.awaiting_consent)}
 
 pub fn is_running(state: &RunnerState) -> bool {
     state.0.lock().unwrap_or_else(|e| e.into_inner()).active.is_some()
@@ -572,7 +593,17 @@ fn owner_token() -> Result<String, String> {
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
-fn fresh_config(app: &AppHandle, id: u64) -> Result<PathBuf, String> {
+fn task_config(service_limit: Option<u32>) -> Result<String, String> {
+    let mut config = "log_sessions = false\napp_notes = false\nconfirmations = true\ndrive_allowed = false\n".to_string();
+    if let Some(limit) = service_limit {
+        if limit == 0 { return Err("The selected OpenCode model has an invalid output limit.".into()); }
+        config.push_str(&format!("max_tokens = {}\n", limit.min(600)));
+    }
+    Ok(config)
+}
+
+fn fresh_config(app: &AppHandle, id: u64, service_limit: Option<u32>) -> Result<PathBuf, String> {
+    let config = task_config(service_limit)?;
     let dir = app.path().app_cache_dir().map_err(|_| "Cannot locate desktop cache.")?;
     fs::create_dir_all(&dir).map_err(|_| "Cannot create desktop cache.")?;
     let path = dir.join(format!("session-{}-{id}.toml", std::process::id()));
@@ -584,7 +615,7 @@ fn fresh_config(app: &AppHandle, id: u64) -> Result<PathBuf, String> {
         options.mode(0o600);
     }
     let mut file = options.open(&path).map_err(|_| "Could not create a private session config.")?;
-    file.write_all(b"log_sessions = false\napp_notes = false\nconfirmations = true\ndrive_allowed = false\n")
+    file.write_all(config.as_bytes())
         .map_err(|_| "Could not write private session config.")?;
     Ok(path)
 }
@@ -691,7 +722,7 @@ impl Transcript {
                     self.owner_verified = true;
                     events.push(TranscriptEvent::OwnerVerified);
                 }
-                if self.owner_verified && !self.gate_complete && line.starts_with("consent: accepted ") {
+                if self.owner_verified && self.prompt_seen && !self.gate_complete && line.starts_with("consent: accepted for ") {
                     self.gate_complete = true;
                     events.push(TranscriptEvent::GateReady);
                 }
@@ -717,6 +748,11 @@ impl Transcript {
     }
 }
 
+fn display_transcript_line(mut line: String) -> String {
+    line.push('\n');
+    line
+}
+
 fn read_client(
     app: AppHandle, state: RunnerState, id: u64,
     mut reader: Box<dyn Read + Send>, key: Option<String>,
@@ -734,7 +770,7 @@ fn read_client(
                     if line.starts_with("error:") || line.starts_with("log:") || line.starts_with("capture:") {
                         if let Some(d) = classify_failure(&line) { note_diagnostic(&app, &state, id, d); }
                     }
-                    emit_line(&app, id, line);
+                    emit_line(&app, id, display_transcript_line(line));
                 }
                 TranscriptEvent::OwnerVerified => update_connection(&state, id, None, "verified"),
                 TranscriptEvent::GateReady => {
@@ -752,7 +788,7 @@ fn read_client(
         }
     }
     if !parser.buf.is_empty() && !parser.discarding {
-        emit_line(&app, id, safe_text(&parser.buf, key.as_deref()));
+        emit_line(&app, id, display_transcript_line(safe_text(&parser.buf, key.as_deref())));
     }
 }
 
@@ -762,6 +798,7 @@ fn run(
 ) -> Result<u32, String> {
     verify_engine(path)?;
     if stopped(state, id) { return Ok(130); }
+    let service_limit=match bridge.as_ref(){Some(BackendPlan::Service(plan))=>Some(plan.profile.max_output_tokens),_=>None};
     let mut companion=if let Some(plan)=bridge{
         let Some(permit)=await_remote_consent(app,state,id,plan.challenge(),plan.disclosure())? else{return Ok(130)};
         if stopped(state,id){return Ok(130);}
@@ -774,7 +811,7 @@ fn run(
     update_connection(state, id, Some(addr.port()), "starting");
     let brain_url = format!("ws://{addr}/v1/session");
     let token = owner_token()?;
-    let config = ConfigGuard(fresh_config(app, id)?);
+    let config = ConfigGuard(fresh_config(app, id, service_limit)?);
 
     let mut client_env = process_env();
     client_env.extend(provider_env.iter().filter(|(k, _)| k == "FREEFALL_PROVIDER" || k.ends_with("_BASE_URL"))
@@ -782,7 +819,9 @@ fn run(
     client_env.extend([
         ("FREEFALL_OWNER_TOKEN".into(), token.clone()),
         ("FREEFALL_OWNER_BRAIN".into(), brain_url.clone()),
+        ("FREEFALL_DESKTOP_FRESH_CONSENT".into(), "1".into()),
     ]);
+    let _ghost=crate::ghost_cursor::GhostRun::start(app,state,id,request.private_target.as_deref().is_some_and(|s|!s.trim().is_empty())).map(|(guard,env)|{client_env.extend(env);guard});
     let brain_env = owned_brain_env(&request, provider_env, token);
     let mut brain = start_brain(path, addr, &config.0, &brain_env)?;
     drop(brain_env);
@@ -911,6 +950,36 @@ mod tests {
         assert!(verify_engine(&path).is_ok());
     }
     #[test]
+    fn terminal_outcomes_require_matching_active_run_and_clean_stop() {
+        let state = ghost_fixture_state(7);
+        assert!(set_stop(&state, Some(6)).is_err());
+        assert_eq!(set_stop(&state, Some(7)).unwrap(), 7);
+        let mut guard = state.0.lock().unwrap();
+        assert!(finish_state(&mut guard, 6, Ok(0)).is_none());
+        assert_eq!(guard.active.as_ref().map(|a| a.id), Some(7));
+        assert!(guard.last_terminal.is_none());
+        let event = finish_state(&mut guard, 7, Ok(130)).unwrap();
+        assert_eq!(event.status, "stopped");
+        assert_eq!(event.exit_code, Some(130));
+        assert_eq!(guard.last_terminal, Some(TerminalOutcome { run_id: 7, status: "stopped" }));
+        assert!(guard.active.is_none());
+        assert!(finish_state(&mut guard, 7, Ok(0)).is_none());
+        let next = ghost_fixture_state(8);
+        let mut next = next.0.lock().unwrap();
+        next.active.as_mut().unwrap().stop = true;
+        let event = finish_state(&mut next, 8, Err("cleanup failed".into())).unwrap();
+        assert_eq!(event.status, "error");
+        assert_eq!(event.message.as_deref(), Some("cleanup failed"));
+        assert_eq!(next.last_terminal, Some(TerminalOutcome { run_id: 8, status: "error" }));
+        for (code, expected) in [(0, "exited"), (130, "error"), (1, "error")] {
+            let state = ghost_fixture_state(9);
+            let mut active = state.0.lock().unwrap();
+            let event = finish_state(&mut active, 9, Ok(code)).unwrap();
+            assert_eq!(event.status, expected);
+        }
+    }
+
+    #[test]
     fn modes_and_arguments_never_bypass_consent() {
         assert!(valid_request(&request("drive")).is_err());
         assert!(valid_request(&request("background")).is_err());
@@ -920,6 +989,14 @@ mod tests {
         let args = client_args(&background, "ws://127.0.0.1:1234/v1/session");
         assert!(!args.contains(&"--yes".into()));
         assert_eq!(args[args.iter().position(|a| a == "--text").unwrap()+1], "--yes; bad");
+    }
+    #[test]
+    fn service_task_config_respects_attested_model_output_limit() {
+        let base = task_config(None).unwrap();
+        assert_eq!(base, "log_sessions = false\napp_notes = false\nconfirmations = true\ndrive_allowed = false\n");
+        assert_eq!(task_config(Some(512)).unwrap(), format!("{base}max_tokens = 512\n"));
+        assert_eq!(task_config(Some(2048)).unwrap(), format!("{base}max_tokens = 600\n"));
+        assert!(task_config(Some(0)).is_err());
     }
     #[test]
     fn selected_duration_matches_owned_brain_and_client() {
@@ -964,6 +1041,30 @@ mod tests {
         assert!(parser.push(prompt.as_bytes(), None).is_empty());
     }
     #[test]
+    fn remembered_or_command_line_consent_never_unlocks_gui() {
+        let prompt = format!("{CONSENT_START}Anthropic, while this run lasts. {CONSENT_END}");
+        let mut parser = Transcript::default();
+        parser.push(b"brain verified: it is the brain this launch started\n", None);
+        for line in [b"consent: accepted on an earlier run for these recipients\n".as_slice(), b"consent: accepted with --yes for Anthropic\n".as_slice(), b"consent: accepted for Anthropic\n".as_slice()] {
+            assert!(!parser.push(line, None).contains(&TranscriptEvent::GateReady));
+        }
+        assert_eq!(parser.push(prompt.as_bytes(), None), vec![TranscriptEvent::Consent(prompt)]);
+        assert!(!parser.push(b"consent: accepted on an earlier run for these recipients\n", None).contains(&TranscriptEvent::GateReady));
+        assert!(!parser.push(b"consent: accepted with --yes for Anthropic\n", None).contains(&TranscriptEvent::GateReady));
+        assert!(parser.push(b"consent: accepted for Anthropic\n", None).contains(&TranscriptEvent::GateReady));
+    }
+    #[test]
+    fn native_running_requires_current_fresh_core_approval() {
+        let state = ghost_fixture_state(17);
+        state.0.lock().unwrap().active.as_mut().unwrap().fresh_core_approved = false;
+        assert!(!update_phase(&state, 17, "running", false));
+        assert!(update_phase(&state, 17, "awaiting-consent", true));
+        assert!(!update_phase(&state, 17, "running", false));
+        state.0.lock().unwrap().active.as_mut().unwrap().fresh_core_approved = true;
+        assert!(!update_phase(&state, 16, "running", false));
+        assert!(update_phase(&state, 17, "running", false));
+    }
+    #[test]
     fn diagnostics_are_static_and_hide_sensitive_details() {
         let d = classify_failure("error: invalid_api_key sk-secret at https://private.invalid/path").unwrap();
         assert_eq!(d.code, "provider-auth");
@@ -971,7 +1072,20 @@ mod tests {
         assert!(!d.message.contains("private.invalid"));
         assert_eq!(classify_failure("error: port 43210 is already in use").unwrap().code, "port-busy");
         assert_eq!(classify_failure("error: Freefall's Linux client needs PipeWire's library (libpipewire-0.3.so.0)").unwrap().code, "pipewire-library");
+        assert_eq!(classify_failure("error: Private mode needs the AT-SPI bus (at-spi2-core): private details").unwrap().code, "accessibility-bus");
         assert!(classify_failure("arbitrary unrecognized trace with secret").is_none());
+    }
+
+    #[test]
+    fn transcript_display_preserves_sanitized_line_boundaries() {
+        let mut parser = Transcript::default();
+        let first = parser.push(b"say: hello\r\nerror: sk-se", Some("sk-secret"));
+        let second = parser.push(b"cret\r\n\n", Some("sk-secret"));
+        let shown: String = first.into_iter().chain(second).filter_map(|event| match event {
+            TranscriptEvent::Line(line) => Some(display_transcript_line(line)),
+            _ => None,
+        }).collect();
+        assert_eq!(shown, "say: hello\nerror: [credential hidden]\n");
     }
 
     #[test]
@@ -981,3 +1095,13 @@ mod tests {
         assert_eq!(parser.push(b"cret\r\n", Some("sk-secret")), vec![TranscriptEvent::Line("error: [credential hidden]".into())]);
     }
 }
+
+#[cfg(all(test,target_os="linux"))]
+pub(crate) fn ghost_fixture_state(id:u64)->RunnerState{
+    let state=RunnerState::default();
+    state.0.lock().unwrap().active=Some(Active{id,phase:"running",stop:false,awaiting_consent:false,fresh_core_approved:true,remote_challenge:None,remote_consent:RemoteConsent::default(),writer:None,brain_port:None,brain_connection:"reachable"});
+    state
+}
+
+#[cfg(all(test,target_os="linux"))]
+pub(crate) fn ghost_fixture_revoke(state:&RunnerState){if let Some(active)=state.0.lock().unwrap().active.as_mut(){active.stop=true;active.phase="stopping";}}

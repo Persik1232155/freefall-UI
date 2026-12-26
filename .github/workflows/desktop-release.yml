@@ -2,20 +2,6 @@ name: Freefall Desktop Linux release
 
 on:
   workflow_dispatch:
-    inputs:
-      publish_release:
-        description: Publish verified Linux packages to GitHub Releases (main only)
-        type: boolean
-        default: false
-  push:
-    branches:
-      - main
-    tags:
-      - 'desktop-v*'
-    paths:
-      - 'desktop/**'
-      - '.github/workflows/desktop-release.yml'
-
 permissions:
   contents: read
 
@@ -29,7 +15,7 @@ env:
 
 jobs:
   build:
-    if: github.repository == 'Persik1232155/freefall-UI' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/desktop-v'))
+    if: ${{ false }}
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     outputs:
@@ -59,6 +45,9 @@ jobs:
           assert re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', v)
           assert v == json.loads((p / 'tauri.conf.json').read_text())['version']
           assert [x['version'] for x in tomllib.loads((p / 'Cargo.lock').read_text())['package'] if x['name'] == 'freefall-desktop'] == [v]
+          ui = p.parent / 'ui'
+          assert re.findall(r"const APP_VERSION='([^']+)'", (ui / 'workspace.js').read_text()) == [v]
+          assert re.findall(r'Desktop edition <span>v([^<]+)</span>', (ui / 'index.html').read_text()) == [v]
           print(v)
           PY
           )"
@@ -103,7 +92,7 @@ jobs:
           mkdir -p screenshots
           node build-locales.cjs
           git diff --exit-code -- ui/locales
-          for script in integration-test.cjs workspace-test.cjs advanced-test.cjs palette-test.cjs utilities-test.cjs motion-test.cjs composer-test.cjs composer-start-test.cjs localization-test.cjs hotkey-test.cjs opencode-inventory-test.cjs opencode-bridge-ui-test.cjs service-bridge-ui-test.cjs service-bridge-sync-ui-test.cjs; do
+          for script in integration-test.cjs workspace-test.cjs advanced-test.cjs palette-test.cjs utilities-test.cjs motion-test.cjs composer-test.cjs composer-start-test.cjs localization-test.cjs hotkey-test.cjs opencode-inventory-test.cjs opencode-bridge-ui-test.cjs service-bridge-ui-test.cjs service-bridge-sync-ui-test.cjs portable-service-ui-test.cjs; do
             timeout 180 node "$script"
           done
 
@@ -166,7 +155,7 @@ jobs:
           app="$(find "$RUNNER_TEMP/freefall-release" -maxdepth 1 -name '*.AppImage' -type f -print -quit)"
           test -n "$app" && test -x "$app"
           curl --fail --location --proto '=https' --tlsv1.2 --retry 2 -o "$RUNNER_TEMP/cli267-gui.tgz" 'https://registry.npmjs.org/@opencode/cli-linux-x64/-/cli-linux-x64-2.6.7.tgz'
-          timeout 480 sudo unshare --net --fork -- bash -c 'set -e; ip link set lo up; runuser -u "$1" -- env FREEFALL_SMOKE_PREISOLATED_NET=1 FREEFALL_SMOKE_WORK_ROOT="$2" bash "$3" "$4" "$5" "$6"' _ "$(id -un)" "$PWD" "$PWD/desktop/scripts/test-packaged-opencode-gui.sh" "$app" "$RUNNER_TEMP/cli267-gui.tgz" "$RUNNER_TEMP/verified-gui-proof"
+          timeout 480 sudo unshare --net --fork -- bash -c 'set -e; ip link set lo up; runuser -u "$1" -- env GITHUB_ACTIONS=true FREEFALL_SMOKE_CI_PRIVATE=1 FREEFALL_SMOKE_PREISOLATED_NET=1 FREEFALL_SMOKE_WORK_ROOT="$2" bash "$3" "$4" "$5" "$6"' _ "$(id -un)" "$PWD" "$PWD/desktop/scripts/test-packaged-opencode-gui.sh" "$app" "$RUNNER_TEMP/cli267-gui.tgz" "$RUNNER_TEMP/verified-gui-proof"
 
       - name: Upload synthetic GUI verification proof
         if: always()
@@ -179,11 +168,11 @@ jobs:
 
   release:
     needs: build
-    if: github.repository == 'Persik1232155/freefall-UI' && (startsWith(github.ref, 'refs/tags/desktop-v') || (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Build and publish Freefall Desktop v0.5.7 on Linux' && needs.build.outputs.version == '0.5.7') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish_release))
+    if: ${{ false }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
-      contents: write
+      contents: read
 
     steps:
       - name: Download the verified packages from this run only
@@ -242,14 +231,14 @@ jobs:
           cat > "$RUNNER_TEMP/desktop-release-notes.md" <<NOTES
           # Freefall Desktop $VERSION
 
-          Linux x86-64 desktop shell for Freefall v0.3.1 with a narrow source-level task timeout modification. Shell additions are licensed under MITNC-1.0; upstream and third-party terms are preserved.
+          Linux x86-64 desktop shell for Freefall v0.3.1 with a narrow source-level task timeout modification and display-only client telemetry. Shell additions are licensed under MITNC-1.0; upstream and third-party terms are preserved.
 
           - Arch/CachyOS: open the .pkg.tar.zst using your graphical package manager when available.
           - Thin AppImage: mark executable in your file manager. Requires glibc 2.39 or newer, GTK 3, WebKitGTK 4.1, PipeWire and a FUSE-capable Linux desktop.
           - The launcher checks the runtime before startup, offers supported package installation when safe, and reports blocked dependencies. The composer grows with text, optional typing motion is off by default, light palettes color the workspace, OpenCode profiles are searchable, and the interface is available offline in ten languages.
           - SHA-256 checksums in $sums.
 
-          Native release tests and mock Chromium UI scenarios passed. The derivative engine checksum, source/patch provenance and embedded UI assets were verified in both packages. Original safety, consent, stop and turn limits remain in place. No live engine, screen capture, model providers or native desktop sessions were exercised in CI.
+          Native release tests and mock Chromium UI scenarios passed. The derivative engine checksum, source/patch provenance and embedded UI assets were verified in both packages. Original safety, consent, stop and turn limits remain in place. This packaging workflow does not attest live model inference or real desktop action results; any additional native verification is documented separately.
 
           Windows and macOS builds will be appended to this same versioned release only after their native verification. The original upstream installers are distinct from this project.
 

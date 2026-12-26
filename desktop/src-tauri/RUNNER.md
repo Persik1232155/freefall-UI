@@ -1,7 +1,8 @@
 # Desktop session adapter
-This Linux x86-64 shell bundles the exact official Freefall 0.3.1 AppImage
-(MIT; SHA-256 checked before launch). It does not modify the upstream brain,
-input policy, private-window rules, stop monitor or consent gate.
+Linux and Windows bundle a SHA-256-verified derivative of Freefall v0.3.1.
+Narrow timer, visual-only observer and fresh desktop consent patches preserve
+original input policy, private-window rules and stop monitor. macOS uses the
+separate Swift executor.
 
 - App startup and engine status never launch Freefall. Start is explicit.
 - The desktop launches only an owned local brain on an ephemeral loopback
@@ -13,16 +14,17 @@ input policy, private-window rules, stop monitor or consent gate.
   metadata needed for disclosure, not model credentials.
 - The upstream terminal consent prompt is relayed via a private PTY only
   after the owner proof. The user chooses accept or deny; no --yes flag or
-  automatic consent is used. Other prompts cannot be answered by the webview.
+  automatic consent is used. Each GUI-owned task asks anew; remembered approval
+  cannot unlock a desktop task. Other prompts cannot be answered by the webview.
 - Dry run and Guide do not post input. Background requires a specific private
   app; the upstream core's action confirmation policy remains unchanged.
   Full Drive stays unavailable as in the official Linux CLI.
 - Stop sends Ctrl+C to this session's PTY. An owned process-only termination
   fallback and the brain's upstream stdin EOF lease avoid leaving the
   assistant behind; no process is killed by name or port.
-- Runtime verification: unit tests use only static parser/argument fixtures,
-  never screen capture, API calls, or an actual agent run. Real agent behavior
-  remains untested in this cloud environment.
+- Runtime verification includes static parser and argument tests and actual
+  packaged Linux and Windows scoped controls, consent and Stop tests against
+  synthetic model transport. See release evidence; not blanket real-model certification.
 
 ## Diagnostics and shortcuts
 
