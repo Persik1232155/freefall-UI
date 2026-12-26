@@ -18,8 +18,9 @@ proof=root/'proof'; proof.mkdir(exist_ok=True)
 cli=home/'.local/bin/opencode'
 phase=sys.argv[1]
 sequence_mode=phase=='mock-stop-restart'
+fresh_refuse=phase=='mock-fresh-refuse'
 sequence=None
-if sequence_mode:
+if sequence_mode or fresh_refuse:
     from verify_restart_sequence import SequenceGate,owned_companions,gone
     sequence=SequenceGate()
 qa=phase=='qa';direct_mock=phase in ('direct-mock-action','direct-mock-invalid','direct-mock-cancel','direct-mock-cancel-escape');direct_smoke=phase=='direct-click-guided' or direct_mock;route=os.environ.get('FREEFALL_QA_ROUTE','R1') if qa else ('R5' if direct_smoke else 'R1')
@@ -32,14 +33,14 @@ real=phase in ('real','real-click','real-click-guided','real-type-guided','direc
 folder=phase=='real-folder'
 folder_path=root/'folder-fixture';folder_ready=root/'folder-ready.json'
 mock_action=phase in ('mock-action','direct-mock-action')
-mock_invalid=phase in ('mock-invalid','direct-mock-invalid');mock_cancel=phase in ('mock-cancel','direct-mock-cancel','direct-mock-cancel-escape','mock-stop-restart');mock_transport=mock_invalid or mock_cancel
+mock_invalid=phase in ('mock-invalid','direct-mock-invalid');mock_cancel=phase in ('mock-cancel','direct-mock-cancel','direct-mock-cancel-escape','mock-stop-restart');mock_transport=mock_invalid or mock_cancel or fresh_refuse
 ghost_mode=os.environ.get('FREEFALL_VERIFY_GHOST')=='1'
 assert not ghost_mode or mock_action, 'Ghost proof only runs deterministic synthetic Background phase'
 ghost=None
 if ghost_mode:
     from verify_ghost_overlay import GhostProof
 private=real or mock_action or mock_transport
-controls=phase in ('mock-action','direct-mock-action','mock-invalid','mock-cancel','direct-mock-invalid','direct-mock-cancel','direct-mock-cancel-escape','real-click','real-click-guided','direct-click-guided','mock-stop-restart')
+controls=phase in ('mock-action','direct-mock-action','mock-invalid','mock-cancel','direct-mock-invalid','direct-mock-cancel','direct-mock-cancel-escape','real-click','real-click-guided','direct-click-guided','mock-stop-restart','mock-fresh-refuse')
 control_state=root/'control-state.json'
 alias='migration-fixture/claude-fable-5-1@default'
 wire=os.environ['FREEFALL_VISION_MODEL'] if real else 'synthetic-migrated-vision'
@@ -49,6 +50,19 @@ assert endpoint.startswith('http://127.0.0.1:') and endpoint.endswith('/v1')
 if direct and not direct_mock:
     req=urllib.request.Request(endpoint+'/models',headers={'Authorization':'Bearer '+key});opener=urllib.request.build_opener(urllib.request.ProxyHandler({}));ids=[x['id'] for x in json.load(opener.open(req,timeout=4))['data']];assert ids==[wire],'Direct model must be actually reported by exact local authenticated recipient'
 calls=[];gateway_errors=[];first_request=threading.Event();cancel_release=threading.Event();cancel_peer_closed=threading.Event()
+remembered_path=home/'.freefall/client-consent.json';remembered_bytes=b'{"accepted":[]}\n';remembered_identity=None
+if sequence_mode or fresh_refuse:
+    import stat
+    remembered_path.parent.mkdir(mode=0o700,exist_ok=False)
+    fd=os.open(remembered_path,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+    with os.fdopen(fd,'wb') as f:f.write(remembered_bytes)
+    st=remembered_path.stat();remembered_identity=(st.st_dev,st.st_ino,st.st_mtime_ns)
+    print('Actual isolated matching local recipient remembered acceptance preseeded, exact prior approved empty hosted-recipient set; no actual user file',flush=True)
+def verify_remembered_unchanged():
+    st=remembered_path.lstat()
+    assert stat.S_ISREG(st.st_mode) and st.st_uid==os.geteuid() and st.st_mode&0o077==0 and st.st_nlink==1
+    assert (st.st_dev,st.st_ino,st.st_mtime_ns)==remembered_identity and remembered_path.read_bytes()==remembered_bytes,'Remembered original consent file changed'
+
 def access_connection():
     from gi.repository import Gio,GLib
     session=Gio.bus_get_sync(Gio.BusType.SESSION,None)
@@ -125,7 +139,7 @@ class Gateway(http.server.BaseHTTPRequestHandler):
             x=json.loads(self.rfile.read(n)); m=x.get('messages',[])
             image=any('data:image/' in json.dumps(v) for v in m); tools=len(x.get('tools') or [])
             assert self.path=='/v1/chat/completions' and self.headers.get('Authorization')=='Bearer '+key and x['model']==wire and image and tools==0 and (not direct_mock or x.get('stream') is True)
-            if sequence_mode and not sequence.admit(arrival_ns,json.dumps(m,ensure_ascii=False)):
+            if (sequence_mode or fresh_refuse) and not sequence.admit(arrival_ns,json.dumps(m,ensure_ascii=False)):
                 gateway_errors.append('sequence-consent-violation')
                 print('SEQUENCE_PROVIDER_REFUSED '+json.dumps(sequence.proof(),separators=(',',':')),flush=True)
                 self.send_error(403,'Exact current fresh consent not established');return
@@ -734,13 +748,12 @@ def exact_synthetic_error(captured=None):
             if any(k.lower() in line.lower() for k in known):print('Synthetic core error: '+line[:500],flush=True)
     except Exception:print('Synthetic exact task error output unavailable',flush=True)
 def restarted_sequence(first_tracker,first_terminal,first_evidence,first_run,first_companions,target,ed,before):
-    from verify_qa_consent import reset_after_terminal,assert_fresh_consent
     from verify_ghost_overlay import windows as ghost_windows,pointer as physical_pointer,shape_rectangles
     assert first_terminal=='stopped' and gone(first_companions) and not owned_companions(owned_window_pid()),'Stopped task companion still alive'
     assert not gateway_errors and json.loads(control_state.read_text())==before and not ghost_windows(),'First terminal mutated target or left visible cursor'
     print('SEQUENCE_STOP_VERIFIED '+json.dumps({'first_run':first_run,'provider_calls':len(calls),'prior_companion_gone':True,'target_unchanged':True,'ghost_hidden':True,'gate':sequence.proof()},separators=(',',':')),flush=True)
-    reset_after_terminal(root,first_tracker,first_terminal,first_evidence,True)
-    assert_fresh_consent(root);sequence.next()
+    verify_remembered_unchanged();sequence.next()
+    print('Actual remembered matching local consent file unchanged after first Stop; no fixture deletion/reset; second must ask fresh',flush=True)
     time.sleep(.75)
     assert len(calls)==1 and not gateway_errors and not sequence.proof()['refused'],'Provider access after Stop before fresh Start'
     wait_home();wait(alias)
@@ -757,7 +770,7 @@ def restarted_sequence(first_tracker,first_terminal,first_evidence,first_run,fir
     wait('Provider: migration-fixture');wait('OpenCode model: claude-fable-5-1@default');wait('Resolved model: '+wire);wait('Declared recipient: '+endpoint)
     assert len(calls)==1 and not gateway_errors and not sequence.proof()['refused'],'Provider access before second remote consent'
     primary_button('OpenCode service remote consent',(620,530,235,180),(390,145,450,115))
-    wait('Screen sharing consent',80);second_tracker=begin_owned_task()
+    wait('Screen sharing consent',80);wait('names no hosted service');verify_remembered_unchanged();second_tracker=begin_owned_task()
     second_companions=owned_companions(owned_window_pid());assert len(second_companions)==1 and first_companions.isdisjoint(second_companions) and gone(first_companions)
     assert first_tracker.seen['brain'].isdisjoint(second_tracker.seen['brain']) and first_tracker.seen['client'].isdisjoint(second_tracker.seen['client'])
     assert len(calls)==1 and not gateway_errors and not sequence.proof()['refused'] and not ghost_windows(),'Provider or cursor became active before second original consent'
@@ -793,8 +806,9 @@ def restarted_sequence(first_tracker,first_terminal,first_evidence,first_run,fir
     calls2=calls[1:];assert [x['action'] for x in calls2 if x['action']!='wait']==['press','type','done'] and all(x['image'] and x['tools']==0 and x['sse_done_sent'] for x in calls2)
     accepted=re.findall(r'c_[A-Za-z0-9]+\s+ok=true',second_raw,re.I);assert len(accepted)>=3,'Actual second accepted scoped action receipts missing'
     time.sleep(.75)
+    verify_remembered_unchanged()
     g=sequence.proof();assert not gateway_errors and not g['refused'] and len(g['accepted'])==len(calls) and g['closed'] is True and not ghost_windows(),'Unexpected post-terminal provider access or cursor'
-    print('SEQUENCE_RESTART_PASS '+json.dumps({'first_run':first_run,'second_run':second_run,'terminal':second_terminal,'actual_provider_calls_first':1,'actual_provider_calls_second':len(calls2),'accepted_core_receipts':len(accepted),'first_target_unchanged':True,'second_exact_target':True,'old_and_new_companions_gone':True,'physical_pointer_focus_samples':samples,'gate':g,'non_llm':True},separators=(',',':')),flush=True)
+    print('SEQUENCE_RESTART_PASS '+json.dumps({'first_run':first_run,'second_run':second_run,'terminal':second_terminal,'actual_provider_calls_first':1,'actual_provider_calls_second':len(calls2),'accepted_core_receipts':len(accepted),'first_target_unchanged':True,'second_exact_target':True,'old_and_new_companions_gone':True,'remembered_matching_consent_unchanged':True,'physical_pointer_focus_samples':samples,'gate':g,'non_llm':True},separators=(',',':')),flush=True)
 
 app=None;editor=None;wid=None;real_ghost_probe=None
 try:
@@ -909,7 +923,7 @@ try:
             assert list(folder_path.iterdir())==[];print('Independent actual confined file-manager initial directory empty',flush=True)
         elif controls:
             task='Click Add one exactly once. Then type SYNTHETIC OK in QA entry. Leave all other controls unchanged. Then stop.' if mock_action else ('Using the numbered accessibility table, perform the Add one button using press #N, where N is its actual current element id. Press it exactly once, then stop. Do not use coordinate clicks.' if phase in ('real-click-guided','direct-click-guided') else 'Click the Add one button exactly once. Then stop.')
-            if sequence_mode:task='SEQUENCE FIRST FIXTURE. '+task
+            if sequence_mode or fresh_refuse:task='SEQUENCE FIRST FIXTURE. '+task
             xdo('type','--clearmodifiers',task)
             before=json.loads(control_state.read_text());assert before=={'count':0,'text':'','reference':'UNCHANGED','flag':False,'entry_changes':0}
             print('Independent synthetic controls initial state verified',flush=True)
@@ -926,7 +940,7 @@ try:
     if private:
         wait(target)
         if direct:verify_direct_start_disclosure('OpenAI compatible',endpoint,target,300)
-        if sequence_mode:verify_service_start_disclosure(alias,endpoint,target,300,'Background')
+        if sequence_mode or fresh_refuse:verify_service_start_disclosure(alias,endpoint,target,300,'Background')
         try:verify_modal_timeout()
         except RuntimeError:
             # Never approve an unverified timeout. Cancel and change the visible
@@ -938,17 +952,30 @@ try:
     else:primary_button('Start task',(620,380,235,320),(390,160,450,180))
     if not direct:
         wait('OpenCode service remote consent');wait('Runtime: OpenCode 2.6.7');screen('remote-consent')
-        if sequence_mode:
+        if sequence_mode or fresh_refuse:
             wait('app-managed private compatible OpenCode runtime');wait('Provider: migration-fixture');wait('OpenCode model: claude-fable-5-1@default');wait('Resolved model: '+wire);wait('Declared recipient: '+endpoint)
             assert not calls and not gateway_errors
         primary_button('OpenCode service remote consent',(620,530,235,180),(390,145,450,115))
     wait('Screen sharing consent',80);screen('core-consent');consent_at=time.monotonic();tracker=begin_owned_task() if private else None
-    if sequence_mode:
+    if sequence_mode or fresh_refuse:
+        wait('names no hosted service');verify_remembered_unchanged()
         first_companions=owned_companions(owned_window_pid())
         assert len(first_companions)==1 and not calls and not gateway_errors,'First owned companion/pre-consent invariant failed'
         from verify_ghost_overlay import windows as ghost_windows
         assert not ghost_windows(),'Ghost visible before first fresh consent'
         print('Actual first original core and one exact owned service companion attested, no provider request or visible cursor before consent',flush=True)
+    if fresh_refuse:
+        exact_task_action('Cancel',(380,205,480,475));sequence.close()
+        refused_terminal,refused_raw,refused_evidence=terminal_after_owned(tracker)
+        native=refused_evidence.get('native_terminal') or {}
+        assert refused_terminal=='error' and native.get('outcome')=='error' and native.get('current')==native.get('terminal_id') not in (None,'none')
+        assert refused_evidence['transcript_source']!='unavailable' and 'no screen sent: you did not accept' in refused_raw.lower(),'Fresh refusal terminal evidence absent'
+        assert not re.findall(r'c_[A-Za-z0-9]+\s+ok=true',refused_raw,re.I),'Refused screen sharing produced accepted core command'
+        assert not calls and not gateway_errors and not sequence.proof()['refused'] and not sequence.proof()['accepted'],'Provider request reached fixture before explicit fresh acceptance'
+        assert gone(first_companions) and not owned_companions(owned_window_pid()) and not ghost_windows() and json.loads(control_state.read_text())==before
+        verify_remembered_unchanged()
+        print('FRESH_REMEMBERED_REFUSAL_PASS '+json.dumps({'actual_original_refusal':True,'provider_posts':0,'accepted_core_commands':0,'target_unchanged':True,'old_companion_gone':True,'ghost_hidden':True,'remembered_matching_consent_unchanged':True,'terminal':refused_terminal},separators=(',',':')),flush=True)
+        raise SystemExit(0)
     primary_button('Screen sharing consent',(620,380,235,300),(390,205,450,190),sequence_consent_click if sequence_mode else None)
     if private:
         xdo('windowraise',ed);xdo('windowfocus',ed)

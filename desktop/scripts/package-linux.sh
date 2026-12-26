@@ -37,6 +37,7 @@ runtime_license_sha=aa154fc9070614bbe7921f89db11efd1dba7a1f3a41685958110e2230f9c
 core="$desktop/src-tauri/resources/core/Freefall-linux-x86_64.AppImage"
 bash "$desktop/fetch-core.sh"
 grep -Fxq 'Visual client observer patch SHA-256: 2603c509aa9976cc85dbe51ad4b0a7d631ebd11d6ac6a43132012ba0bb05f597' "$desktop/src-tauri/resources/core/CORE-BUILD.txt"
+grep -Fxq 'Fresh desktop consent patch SHA-256: b7e869a41530ac922804fed31ccd2cc0cdeedf76fac2e88301fe204f8ec5c1c8' "$desktop/src-tauri/resources/core/CORE-BUILD.txt"
 core_sha="$(awk '{print $1}' "$desktop/src-tauri/resources/core/SHA256SUMS")"
 [[ "$core_sha" =~ ^[0-9a-f]{64}$ ]]
 printf '%s  %s\n' "$core_sha" "$core" | sha256sum --strict -c -

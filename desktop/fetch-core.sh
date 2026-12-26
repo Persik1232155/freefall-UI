@@ -7,6 +7,8 @@ desktop="$(cd -- "$(dirname -- "$0")" && pwd)"
 dir="$desktop/src-tauri/resources/core"
 patch="$desktop/core-patches/upstream-no-time-limit.patch"
 ghost_patch="$desktop/core-patches/upstream-ghost-client.patch"
+fresh_patch="$desktop/core-patches/upstream-fresh-consent.patch"
+fresh_sha=b7e869a41530ac922804fed31ccd2cc0cdeedf76fac2e88301fe204f8ec5c1c8
 ghost_sha=2603c509aa9976cc85dbe51ad4b0a7d631ebd11d6ac6a43132012ba0bb05f597
 upstream=88520b21c6afdb85ad616d3486ca6cf988a40eeb
 patch_sha=78e954c5a5ab084f900990597c459eeaf43274da5607acd8d3d4ad1dabe197d6
@@ -18,6 +20,7 @@ test "$(uname -s)" = Linux && test "$(uname -m)" = x86_64
 [[ "$(cargo --version)" == "cargo $rust_version "* ]]
 printf '%s  %s\n' "$patch_sha" "$patch" | sha256sum --strict -c -
 printf '%s  %s\n' "$ghost_sha" "$ghost_patch" | sha256sum --strict -c -
+printf '%s  %s\n' "$fresh_sha" "$fresh_patch" | sha256sum --strict -c -
 mkdir -p "$dir"
 work="$(mktemp -d)"
 trap 'rm -rf -- "$work"' EXIT
@@ -29,9 +32,20 @@ git -C "$source" apply --check "$patch"
 git -C "$source" apply "$patch"
 git -C "$source" apply --check "$ghost_patch"
 git -C "$source" apply "$ghost_patch"
+git -C "$source" apply --check "$fresh_patch"
+git -C "$source" apply "$fresh_patch"
 git -C "$source" diff --check
+git -C "$source" diff --exit-code -- clients/Cargo.lock
+python3 - "$source" "$patch" "$ghost_patch" "$fresh_patch" <<'PY2'
+import subprocess,sys
+root,*patches=sys.argv[1:]
+allowed={line.split(chr(9),2)[2] for p in patches for line in subprocess.check_output(["git","-C",root,"apply","--numstat",p],text=True).splitlines()}
+changed=set(subprocess.check_output(["git","-C",root,"diff","--name-only","HEAD"],text=True).splitlines())|set(subprocess.check_output(["git","-C",root,"ls-files","--others","--exclude-standard"],text=True).splitlines())
+assert changed==allowed, (changed,allowed)
+PY2
 cargo test --manifest-path "$source/clients/Cargo.toml" --locked -p freefall-client-core --lib runner::tests
 cargo test --manifest-path "$source/clients/Cargo.toml" --locked -p freefall-client-core --lib ghost::tests
+cargo test --manifest-path "$source/clients/Cargo.toml" --locked -p freefall-client-core --lib consent::tests
 (cd "$source" && bash clients/linux/packaging/build-appimage.sh)
 artifact="$source/.scratch/appimage/Freefall-x86_64.AppImage"
 appdir="$source/.scratch/appimage/Freefall.AppDir"
@@ -61,7 +75,7 @@ core_sha="$(sha256sum "$artifact" | cut -d' ' -f1)"
 [[ "$core_sha" =~ ^[0-9a-f]{64}$ ]]
 install -m755 "$artifact" "$work/$name"
 printf '%s  %s\n' "$core_sha" "$name" > "$work/SHA256SUMS"
-printf 'Core: Freefall v0.3.1+desktop-timer.1\nUpstream commit: %s\nTimer patch SHA-256: %s\nVisual client observer patch SHA-256: %s\nCore SHA-256: %s\nRust: %s\nCargo: %s\n' "$upstream" "$patch_sha" "$ghost_sha" "$core_sha" "$(rustc --version)" "$(cargo --version)" > "$work/CORE-BUILD.txt"
+printf 'Core: Freefall v0.3.1+desktop-timer.1\nUpstream commit: %s\nTimer patch SHA-256: %s\nVisual client observer patch SHA-256: %s\nFresh desktop consent patch SHA-256: %s\nCore SHA-256: %s\nRust: %s\nCargo: %s\n' "$upstream" "$patch_sha" "$ghost_sha" "$fresh_sha" "$core_sha" "$(rustc --version)" "$(cargo --version)" > "$work/CORE-BUILD.txt"
 (cd "$work" && sha256sum --strict -c SHA256SUMS)
 install -m755 "$work/$name" "$dir/.core.image"
 install -m644 "$work/SHA256SUMS" "$dir/.core.sums"
