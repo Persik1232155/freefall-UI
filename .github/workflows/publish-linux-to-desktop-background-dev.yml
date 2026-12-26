@@ -1,0 +1,78 @@
+name: Attach verified Linux X11 development assets to current Windows development prerelease
+on:
+  push:
+    branches: [publish-linux-to-desktop-background-dev-51927105408]
+    paths: ['.github/workflows/publish-linux-to-desktop-background-dev.yml']
+permissions:
+  contents: read
+jobs:
+  transfer:
+    if: github.repository == 'Persik1232155/freefall-UI' && github.ref == 'refs/heads/publish-linux-to-desktop-background-dev-51927105408' && github.event.head_commit.message == 'Attach requested verified Linux development assets'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Verify exact source and transfer verified assets to the current public prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo='Persik1232155/freefall-UI'
+          test "$GITHUB_REPOSITORY" = "$repo"
+          from=498246057
+          to=498235094
+          ltag='desktop-v0.5.8-linux-desktop-background-dev-51927105408'
+          wtag='desktop-v0.5.8-windows-desktop-background-dev-51925579237'
+          lsource='a98c97a3f9d9df2c99f39f000214c21dc2a9b24e'
+          wsource='0f616667cba066077f6dabae26eebe9ba5bc7cc4'
+          expected_linux='[{"id":945579555,"name":"Freefall-Desktop-0.5.8-linux-x86_64-r2.AppImage","size":276335096,"digest":"sha256:f118c52814373196cfdd7bb7085a79c7531de230baddb3cb87f9fb07a2e68951","state":"uploaded"},{"id":945580800,"name":"freefall-desktop-bin-0.5.8-2-x86_64.pkg.tar.zst","size":251958395,"digest":"sha256:41bda79807e10ef17854a0a67e8636811db844d5a32597fe00df5087157569b1","state":"uploaded"},{"id":945581457,"name":"SHA256SUMS-desktop-0.5.8-r2.txt","size":228,"digest":"sha256:07932fbd0af0cc816d68e1d26a1703b109e0b989c8159ae3122628c15300d2aa","state":"uploaded"},{"id":945581506,"name":"CORE-BUILD-linux.txt","size":773,"digest":"sha256:6a9afe220bb6bd25492cf8a9d29c7ae3908a3e1e44b3aca7369f3567df14ce08","state":"uploaded"},{"id":945581567,"name":"FREEFALL-LINUX-DEVELOPMENT.json","size":1153,"digest":"sha256:9648a9b05a9958ac6e96c239b3409098d10fd72c43b147fcdf56379545538aa5","state":"uploaded"}]'
+          expected_win='[{"id":945522649,"name":"Freefall-Desktop-0.5.8-desktop-background-DEV-windows-x86_64-setup.exe","size":168270966,"digest":"sha256:a1a6bb796ac5ab66252e161c7b8562753b975b0d90f6a22bb31a551f97b12e02","state":"uploaded"},{"id":945523056,"name":"SHA256SUMS-windows-0.5.8.txt","size":138,"digest":"sha256:449d689de34894b95ba6a7ee908caa0b0853d98526b815daffe22bf9e92b0b2f","state":"uploaded"},{"id":945523146,"name":"CORE-BUILD-windows.txt","size":876,"digest":"sha256:97fa5095b1f70fb2efdf7fe4266142c376221b6560f9756d7109845aa6ae573b","state":"uploaded"},{"id":945523216,"name":"opencode-companion.manifest","size":983317,"digest":"sha256:9c3696009e2ad1eb991a0cd449d09ae6cb55d7941c957cf3c5b75a06b9f546d2","state":"uploaded"}]'
+          gh api "repos/$repo/actions/runs/51927105408" | jq -e --arg sha "$lsource" '.head_sha==$sha and .status=="completed" and .conclusion=="success"' >/dev/null
+          gh api "repos/$repo/actions/runs/51925579237" | jq -e --arg sha "$wsource" '.head_sha==$sha and .status=="completed" and .conclusion=="success"' >/dev/null
+          orig="$(gh api "repos/$repo/releases/$from")"
+          before="$(gh api "repos/$repo/releases/$to")"
+          jq -e --arg tag "$ltag" --arg source "$lsource" --argjson want "$expected_linux" '.id==498246057 and .tag_name==$tag and .target_commitish==$source and .draft==true and .published_at==null and ((.assets|map({id,name,size,digest,state})|sort_by(.id))==($want|sort_by(.id)))' <<<"$orig" >/dev/null
+          jq -e --arg tag "$wtag" --arg source "$wsource" --argjson want "$expected_win" '.id==498235094 and .tag_name==$tag and .target_commitish==$source and .draft==false and .prerelease==true and .published_at!=null and ((.assets|map({id,name,size,digest,state})|sort_by(.id))==($want|sort_by(.id)))' <<<"$before" >/dev/null
+          test "$(gh api "repos/$repo/git/ref/tags/$wtag" --jq .object.sha)" = "$wsource"
+          work="$(mktemp -d)"
+          while IFS=$'\t' read -r aid name size digest; do
+            gh api -H 'Accept: application/octet-stream' "repos/$repo/releases/assets/$aid" > "$work/$name"
+            test "$(stat -c %s "$work/$name")" = "$size"
+            test "$(sha256sum "$work/$name" | cut -d' ' -f1)" = "${digest#sha256:}"
+          done < <(jq -r '.[]|[.id,.name,.size,.digest]|@tsv' <<<"$expected_linux")
+          (cd "$work" && sha256sum -c SHA256SUMS-desktop-0.5.8-r2.txt)
+          while IFS= read -r name; do
+            gh release upload "$wtag" "$work/$name" --repo "$repo"
+          done < <(jq -r '.[].name' <<<"$expected_linux")
+          after="$(gh api "repos/$repo/releases/$to")"
+          check_joined(){
+            jq -e --arg tag "$wtag" --argjson win "$expected_win" --argjson linux "$expected_linux" '
+              .id==498235094 and .tag_name==$tag and .draft==false and .prerelease==true and .published_at!=null and
+              (.assets|length)==9 and
+              ((.assets|map(select(.id as $id|any($win[];.id==$id))|{id,name,size,digest,state})|sort_by(.id))==($win|sort_by(.id))) and
+              ((.assets|map(select(.name as $name|any($linux[];.name==$name))|{name,size,digest,state})|sort_by(.name))==($linux|map({name,size,digest,state})|sort_by(.name)))'
+          }
+          check_joined <<<"$after" >/dev/null
+          notes="$(jq -r '.body|sub("Linux and macOS builds are not included yet.";"macOS is not included yet.")' <<<"$before")"
+          notes="$notes
+
+          ### Linux x86_64 (X11 development build)
+
+          - AppImage and Arch package compiled and package hashes verified.
+          - Native test controlled two separate compatible GTK/AT-SPI windows independently, preserved the physical pointer, and masked unknown surfaces.
+          - Supports the current subset of ordinary eligible direct-root opaque 24-bit windows on a local single-display X11 desktop. Wayland/Hyprland are not supported and fail closed. Not all desktop surfaces/actions are supported; the new multi-app virtual cursor and real-model operation are not certified.
+          - Explicit task consent, per-target ownership and protected surface checks remain in place.
+
+          Linux source: a98c97a3f9d9df2c99f39f000214c21dc2a9b24e
+          Linux build: https://github.com/Persik1232155/freefall-UI/actions/runs/51927105408
+          The release tag points to the Windows source listed above; Linux is built from its separate exact source commit."
+          final="$(gh api --method PATCH "repos/$repo/releases/$to" -f name='Freefall Desktop 0.5.8 - DesktopBackground DEV (Windows + Linux X11)' -f body="$notes")"
+          check_joined <<<"$final" >/dev/null
+          live="$(gh api "repos/$repo/releases/$to")"
+          check_joined <<<"$live" >/dev/null
+          test "$(gh api "repos/$repo/git/ref/tags/$wtag" --jq .object.sha)" = "$wsource"
+          echo "PUBLIC_COMBINED_RELEASE=$to"
+          jq -r '.html_url, (.assets[]|select(.name|endswith(".AppImage") or endswith(".pkg.tar.zst"))|.browser_download_url)' <<<"$live"
