@@ -1,6 +1,6 @@
 param(
   [Parameter(Mandatory=$true)][int]$TargetPid,
-  [Parameter(Mandatory=$true)][ValidateSet('snapshot','click','type','select','selected','core-diagnostic','escape-stop')][string]$Operation,
+  [Parameter(Mandatory=$true)][ValidateSet('snapshot','click','type','type-checked','focus-evidence','select','selected','core-diagnostic','escape-stop')][string]$Operation,
   [string]$Name='',
   [ValidateSet('','Button','Edit','ComboBox','Text','CheckBox','Hyperlink','ListItem')][string]$Type='',
   [ValidateSet('exact','contains')][string]$Match='exact',
@@ -198,6 +198,17 @@ if ($Operation -eq 'snapshot') {
   [pscustomobject]@{window=$root.Current.Name;bounds=@([int]$root.Current.BoundingRectangle.X,[int]$root.Current.BoundingRectangle.Y,[int]$root.Current.BoundingRectangle.Width,[int]$root.Current.BoundingRectangle.Height);controls=$safe} | ConvertTo-Json -Depth 5 -Compress
   exit 0
 }
+if($Operation -eq 'focus-evidence'){
+  if($Type -ne 'Edit' -or !$AutomationId -or $Value.Length -gt 512){throw 'Only exact synthetic edit evidence is permitted'}
+  $m=@($elements|Where-Object {$_.Enabled -and $_.Type -eq 'Edit' -and $_.Id -ceq $AutomationId -and $_.Name -ceq $Name})
+  if($m.Count -ne 1){[pscustomobject]@{found=$false;foreground=$false;focused=$false;valueSupported=$false;valueLength=-1;valueMatches=$false}|ConvertTo-Json -Compress;exit 0}
+  $current=$m[0].Element;$focused=[System.Windows.Automation.AutomationElement]::FocusedElement;$walk=[System.Windows.Automation.TreeWalker]::RawViewWalker;$id=($current.GetRuntimeId() -join ',');$same=$false
+  for($j=0;$j -lt 32 -and $focused;$j++){if(($focused.GetRuntimeId() -join ',') -ceq $id){$same=$true;break};$focused=$walk.GetParent($focused)}
+  $pattern=$null;$supported=$current.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern,[ref]$pattern);$len=-1;$exact=$false
+  if($supported){$v=([System.Windows.Automation.ValuePattern]$pattern).Current.Value;$len=$v.Length;$exact=$v -ceq $Value}
+  [pscustomobject]@{found=$true;foreground=([NativeFixtureFocus]::GetAncestor([NativeFixtureFocus]::GetForegroundWindow(),2) -eq $hwnd);focused=$same;valueSupported=$supported;valueLength=$len;valueMatches=$exact}|ConvertTo-Json -Compress
+  exit 0
+}
 $matches=@($elements | Where-Object { $_.Enabled -and (!$Type -or $_.Type -eq $Type) -and (!$AutomationId -or $_.Id -ceq $AutomationId) -and $(if ($Match -eq 'contains') { $_.Name -like "*$Name*" } else { $_.Name -eq $Name }) })
 if ($matches.Count -ne 1) { throw "Expected unique enabled visible $Type control '$Name', found $($matches.Count)" }
 $target=$matches[0]
@@ -272,6 +283,53 @@ switch ($Operation) {
     if ($element.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern,[ref]$pattern)) {
       if (([System.Windows.Automation.ValuePattern]$pattern).Current.Value -ne $Value) { throw 'Input value did not match synthetic typed text' }
     }
+  }
+  'type-checked' {
+    if($Type -ne 'Edit' -or $Value.Length -gt 512 -or $Value -match '[+^%~{}()\[\]]' -or !$AutomationId -or $target.Id -cne $AutomationId){throw 'Only exact bounded synthetic text typing is permitted'}
+    function GetExactEdit {
+      $m=@((Elements)|Where-Object {$_.Enabled -and $_.Type -eq 'Edit' -and $_.Id -ceq $AutomationId -and $_.Name -ceq $Name})
+      if($m.Count -ne 1){return $null};return $m[0].Element
+    }
+    function IsExactFocus($current){
+      if(!$current -or [NativeFixtureFocus]::GetAncestor([NativeFixtureFocus]::GetForegroundWindow(),2) -ne $hwnd){return $false}
+      $focused=[System.Windows.Automation.AutomationElement]::FocusedElement
+      $walk=[System.Windows.Automation.TreeWalker]::RawViewWalker;$id=($current.GetRuntimeId() -join ',')
+      for($i=0;$i -lt 32 -and $focused;$i++){if(($focused.GetRuntimeId() -join ',') -ceq $id){return $true};$focused=$walk.GetParent($focused)}
+      return $false
+    }
+    [void][NativeFixtureFocus]::SetForegroundWindow($hwnd)
+    $element.SetFocus()
+    $until=[DateTime]::UtcNow.AddSeconds(2);$current=$null
+    while([DateTime]::UtcNow -lt $until){$current=GetExactEdit;if(IsExactFocus $current){break};Start-Sleep -Milliseconds 50}
+    if(!(IsExactFocus $current)){
+      $current=GetExactEdit;if(!$current){throw 'Exact edit unavailable for focus recovery'}
+      [void][NativeFixtureFocus]::SetForegroundWindow($hwnd);Start-Sleep -Milliseconds 100
+      $b=$current.Current.BoundingRectangle;$point=[System.Windows.Point]::new(0,0)
+      if(!$current.TryGetClickablePoint([ref]$point)){$point=[System.Windows.Point]::new($b.X+$b.Width/2,$b.Y+$b.Height/2)}
+      $x=[int][Math]::Floor($point.X);$y=[int][Math]::Floor($point.Y)
+      if($x -lt $b.X -or $x -ge $b.Right -or $y -lt $b.Y -or $y -ge $b.Bottom){throw 'Exact edit recovery point is outside its bounds'}
+      $hit=[System.Windows.Automation.AutomationElement]::FromPoint([System.Windows.Point]::new($x,$y))
+      $walk=[System.Windows.Automation.TreeWalker]::RawViewWalker;$id=($current.GetRuntimeId() -join ',');$same=$false
+      for($i=0;$i -lt 32 -and $hit;$i++){if(($hit.GetRuntimeId() -join ',') -ceq $id){$same=$true;break};$hit=$walk.GetParent($hit)}
+      if(!$same -or ![NativeFixtureFocus]::ClickVisiblePoint($hwnd,$x,$y)){throw 'Exact edit focus recovery did not hit selected control'}
+      Start-Sleep -Milliseconds 100;$current=GetExactEdit
+      if(!(IsExactFocus $current)){throw 'Exact native edit did not acquire foreground keyboard focus'}
+    }
+    [System.Windows.Forms.SendKeys]::SendWait('^a')
+    $current=GetExactEdit;if(!(IsExactFocus $current)){throw 'Exact native edit lost focus before typing'}
+    [System.Windows.Forms.SendKeys]::SendWait($Value)
+    $until=[DateTime]::UtcNow.AddSeconds(3);$observedLength=-1;$verified=$false
+    while([DateTime]::UtcNow -lt $until){
+      $current=GetExactEdit;if(!$current){Start-Sleep -Milliseconds 50;continue}
+      $pattern=$null
+      if($current.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern,[ref]$pattern)){
+        $valueRead=([System.Windows.Automation.ValuePattern]$pattern).Current.Value;$observedLength=$valueRead.Length
+        if($valueRead -ceq $Value -and (IsExactFocus $current)){$verified=$true;break}
+      }
+      Start-Sleep -Milliseconds 50
+    }
+    if(!$verified){throw "Fresh exact native edit readback mismatch (expected length $($Value.Length), observed length $observedLength)"}
+    $method='FocusedSendWaitFreshValue'
   }
   'select' {
     if ($Name -cne 'Task timeout' -or $Type -cne 'ComboBox' -or $AutomationId -cne 'timeout' -or $Value -cne '300 seconds') { throw 'Only the synthetic test timeout choice is permitted' }

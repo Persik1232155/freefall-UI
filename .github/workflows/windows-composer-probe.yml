@@ -1,0 +1,45 @@
+name: Verify exact Windows composer native typing (no release)
+on:
+  push:
+    branches:
+      - windows-058-composer-probe
+permissions:
+  contents: read
+jobs:
+  native:
+    if: github.repository == 'Persik1232155/freefall-UI' && github.ref == 'refs/heads/windows-058-composer-probe'
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Native parser and exact WebView2 host
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $tokens=$null; $errors=$null
+          [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'desktop/windows-service-probe/uia-driver.ps1').Path,[ref]$tokens,[ref]$errors)|Out-Null
+          if($errors.Count){$errors|Format-List;throw 'Native driver parser failed'}
+          node --check desktop/windows-service-probe/composer-probe.mjs
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+          $packages="$env:RUNNER_TEMP/composer-probe-nuget"
+          dotnet restore desktop/windows-host-probe/HostProbe.csproj --packages $packages --source https://api.nuget.org/v3/index.json
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+          $nupkg=Join-Path $packages 'microsoft.web.webview2/1.0.4402.50/microsoft.web.webview2.1.0.4402.50.nupkg'
+          if((Get-FileHash $nupkg -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'ce932a5fc2e49a050839434eec3d31f8ff0b7cb8e2ffcc79cb541b256f4b1f2b'){throw 'Official WebView2 SDK identity mismatch'}
+          dotnet nuget verify --all $nupkg
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+          dotnet build desktop/windows-host-probe/HostProbe.csproj -c Release --no-restore
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+          dotnet build desktop/windows-service-probe/editor/FreefallCoreFixtureEditor.csproj -c Release
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+      - name: Actual exact native WebView2 composer and editor typing contrast
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $env:FREEFALL_CI_LOOPBACK_GUARD='1'
+          $hostProbe=(Resolve-Path 'desktop/windows-host-probe/bin/Release/net8.0-windows/HostProbe.exe').Path
+          $editor=(Resolve-Path 'desktop/windows-service-probe/editor/bin/Release/net8.0-windows/FreefallCoreFixtureEditor.exe').Path
+          node desktop/windows-service-probe/composer-probe.mjs $hostProbe $editor "$env:RUNNER_TEMP/composer-proof"
+          if($LASTEXITCODE){exit $LASTEXITCODE}

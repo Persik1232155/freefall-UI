@@ -8,12 +8,39 @@ using Microsoft.Web.WebView2.WinForms;
 
 internal static class Program
 {
+
+    static void ComposerUi(string profile,string status,string ui,string init)
+    {
+        if(Environment.GetEnvironmentVariable("GITHUB_ACTIONS")!="true"||Environment.GetEnvironmentVariable("FREEFALL_CI_LOOPBACK_GUARD")!="1")throw new InvalidOperationException();
+        Application.SetHighDpiMode(HighDpiMode.SystemAware);
+        Application.EnableVisualStyles();
+        using var form=new Form{Text="Freefall",ClientSize=new Size(1240,810),StartPosition=FormStartPosition.CenterScreen,FormBorderStyle=FormBorderStyle.None};
+        using var web=new WebView2{Dock=DockStyle.Fill};
+        form.Controls.Add(web);
+        form.Shown+=async (_,_)=>{
+            try{
+                var environment=await CoreWebView2Environment.CreateAsync(null,profile);
+                await web.EnsureCoreWebView2Async(environment);
+                web.CoreWebView2.SetVirtualHostNameToFolderMapping("freefall-fixture.test",Path.GetFullPath(ui),CoreWebView2HostResourceAccessKind.DenyCors);
+                web.CoreWebView2.AddWebResourceRequestedFilter("*",CoreWebView2WebResourceContext.All);
+                web.CoreWebView2.WebResourceRequested+=(_,e)=>{if(!Uri.TryCreate(e.Request.Uri,UriKind.Absolute,out var url)||url.Scheme!="https"||url.Host!="freefall-fixture.test")e.Response=environment.CreateWebResourceResponse(null,403,"Synthetic local UI only","Content-Type: text/plain");};
+                await web.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(File.ReadAllText(init));
+                web.CoreWebView2.WebMessageReceived+=(_,e)=>{
+                    try{var text=e.TryGetWebMessageAsString();if(text.Length>2048)return;using var value=JsonDocument.Parse(text);if(value.RootElement.GetProperty("kind").GetString()!="composer-probe")return;File.WriteAllText(status,text);}catch{}
+                };
+                web.CoreWebView2.Navigate("https://freefall-fixture.test/index.html");
+                form.Activate();
+            }catch(Exception e){File.WriteAllText(status,JsonSerializer.Serialize(new{kind="error",type=e.GetType().Name,hresult=e.HResult}));}
+        };
+        Application.Run(form);
+    }
     [STAThread]
     static void Main(string[] args)
     {
         if(Environment.GetEnvironmentVariable("FREEFALL_HOST_PROBE")!="1") return;
         try
         {
+            if(args.Length==5&&args[0]=="composer-ui"){ComposerUi(args[1],args[2],args[3],args[4]);return;}
             if(args.Length==4&&args[0]=="extract"){MsiStatic.Extract(args[1],args[2],args[3]);return;}
             if(args.Length==2&&args[0]=="fixture"){MsiStatic.Fixture(args[1]);return;}
             if(args.Length!=3||args[0]!="gui")throw new ArgumentException("Expected GUI profile and status paths.");
