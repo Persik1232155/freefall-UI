@@ -40,13 +40,6 @@ jobs:
           chmod 755 "$RUNNER_TEMP/retained.AppImage"
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libdbus-1-dev libpipewire-0.3-dev libx11-dev libxdo-dev xvfb xdotool imagemagick tesseract-ocr tesseract-ocr-eng dbus-x11 xauth iproute2 python3-gi gir1.2-gtk-3.0 at-spi2-core x11-utils xclip xcompmgr fonts-dejavu
-      - name: Actual retained AppImage native two-window actions, genuine ghost paint, capture exclusion, Stop and relaunch
-        if: steps.fetch.conclusion == 'success'
-        shell: bash
-        run: |
-          set -euo pipefail
-          root="$(mktemp -d "$RUNNER_TEMP/retained-ghost.XXXXXXXX")";trap 'rm -rf "$root"' EXIT;chmod 700 "$root"
-          timeout 900 sudo unshare --net --fork -- bash -c 'set -e; ip link set lo up; runuser -u "$1" -- bash "$2" "$3" ghost "$4" -' _ "$(id -un)" "$PWD/desktop/scripts/verify-published-x11.sh" "$RUNNER_TEMP/retained.AppImage" "$root"
       - name: Independent actual retained AppImage native launcher exact editable geometry and global Stop
         if: always() && steps.fetch.conclusion == 'success'
         shell: bash

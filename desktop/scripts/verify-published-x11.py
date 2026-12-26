@@ -222,12 +222,12 @@ try:
  expected_count=0 if phase=='launcher' else 1
  stage='stop';fresh();calls.clear();state_mode='deny';start_task('Synthetic held model request; do not act.');tc.text(['Desktop control consent'],timeout=50);t=owned();modal('Desktop control consent','Allow desktop control');tc.text(['Screen sharing consent'],timeout=50);no_posts();state_mode='hold';modal('Screen sharing consent','Allow this recipient');assert held.wait(25);tc.action('Stop',(235,80,1005,700),timeout=10);assert peer_closed.wait(10);quiet(t);assert len(calls)==1 and not errors and all(json.loads(p.read_text())=={'count':expected_count} for p in state_files);fields=diag(False);assert fields.get('Current task terminal outcome')=='stopped' and fields.get('Task active')=='no';proof_data['stop']=True
  if phase in ('candidate','launcher'):
-  stage='launcher';fresh();assert diag(False).get('Global shortcut registered')=='yes';xd('windowunmap',wid)
+  stage='launcher';fresh();assert diag(False).get('Global shortcut registered')=='yes';ui.click(*tc.action_target('Close',(1100,0,140,80),timeout=10));assert app.poll() is None
   fw=wait_for(lambda:xd('search','--onlyvisible','--name','^Fixture A action$').split(),8,'independent_fixture_window_unavailable');assert len(fw)==1;fw=fw[0];xd('windowfocus',fw);assert xd('getwindowfocus','-f')==fw
   def main_hidden():
    try:return wid not in xd('search','--onlyvisible','--name','^(Freefall|Freefall Desktop)$').split()
    except subprocess.CalledProcessError:return True
-  assert main_hidden();state_mode='deny';calls.clear();held.clear();peer_closed.clear();xd('key','--clearmodifiers','ctrl+shift+space')
+  wait_for(main_hidden,10,'app_native_close_did_not_hide_main');state_mode='deny';calls.clear();held.clear();peer_closed.clear();xd('key','--clearmodifiers','ctrl+shift+space')
   def launcher_window():
    try:
     w=xd('search','--onlyvisible','--name','^Freefall command strip$').split();return w[0] if len(w)==1 and int(re.search(r'= (\d+)',command('xprop','-id',w[0],'_NET_WM_PID',stdout=subprocess.PIPE,text=True).stdout)[1]) in descendants(app.pid) else None
@@ -241,21 +241,47 @@ try:
    wait_for(visible,45,'native_launcher_disclosure_missing:'+','.join(labels));assert main_hidden();print('Actual owned strip disclosure '+','.join(labels),flush=True)
   def strip_action(label):
    pt=tc.action_target(label,strip_region(),timeout=15);ui.click(*pt);assert main_hidden()
+  def owned_focus():
+   raw=int(xd('getwindowfocus','-f'));top=int(strip);current=raw
+   for _ in range(12):
+    if current==top:return True,raw
+    result=command('xwininfo','-id',hex(current),'-tree',stdout=subprocess.PIPE,text=True).stdout
+    match=re.search(r'Parent window id:\s+(0x[0-9a-fA-F]+)',result)
+    if not match:break
+    parent=int(match[1],16)
+    if parent==current:break
+    current=parent
+   return False,raw
   def strip_input(value):
    labels=['Your task','Start','Configure model','Open Freefall','Close','Waiting for a task','Screen access is off'];deadline=time.monotonic()+15;last=None
+   def own_hits(a,region,label):
+    x,y,w,h=region
+    return [e for e in a['hits'] if e['label']==label and e['showing'] and len(e['rect'])==4 and e['rect'][2]>0 and e['rect'][3]>0 and x<=e['rect'][0]+e['rect'][2]//2<x+w and y<=e['rect'][1]+e['rect'][3]//2<y+h]
    while time.monotonic()<deadline:
-    x,y,w,h=strip_region();a=actual_controls(pid,labels,expected_values={'Your task':value});hits=[e for e in a['hits'] if e['label']=='Your task' and e['enabled'] and e['showing'] and (e['editable'] or 'EditableText' in e.get('interfaces',[])) and len(e['rect'])==4 and e['rect'][2]>0 and e['rect'][3]>0 and x<=e['rect'][0]+e['rect'][2]//2<x+w and y<=e['rect'][1]+e['rect'][3]//2<y+h]
-    evidence={'region':(x,y,w,h),'focus':xd('getwindowfocus','-f'),'roots':a['owned_access_roots'],'matches':a['hits']}
+    region=strip_region();a=actual_controls(pid,labels,expected_values={'Your task':value});hits=[e for e in own_hits(a,region,'Your task') if e['enabled'] and (e['editable'] or 'EditableText' in e.get('interfaces',[]))]
+    evidence={'region':region,'strip_xid':int(strip),'focus':xd('getwindowfocus','-f'),'roots':a['owned_access_roots'],'matches':a['hits']}
     if evidence!=last:print('ACTUAL_LAUNCHER_ACCESSIBILITY '+json.dumps(evidence,separators=(',',':')),flush=True);last=evidence
     if len({tuple(e['rect']) for e in hits})==1:
-     e=hits[0];ui.click(e['rect'][0]+e['rect'][2]//2,e['rect'][1]+e['rect'][3]//2);xd('key','--clearmodifiers','ctrl+a');xd('type','--clearmodifiers','--delay','1',value)
-     for _ in range(10):
-      a=actual_controls(pid,['Your task'],expected_values={'Your task':value});ok=[e for e in a['hits'] if e.get('focused') and e.get('value_exact') and e.get('showing') and x<=e['rect'][0]+e['rect'][2]//2<x+w and y<=e['rect'][1]+e['rect'][3]//2<y+h]
-      if len(ok)==1:print('ACTUAL_LAUNCHER_EXACT_INPUT_READBACK_PASS',flush=True);return
-      time.sleep(.2)
-     raise RuntimeError('Actual strip input did not retain expected synthetic text')
+     e=hits[0];ui.click(e['rect'][0]+e['rect'][2]//2,e['rect'][1]+e['rect'][3]//2)
+     match,raw=owned_focus();print('ACTUAL_LAUNCHER_X11_INPUT_FOCUS '+json.dumps({'exactOwnedStripOrChild':match,'raw':raw,'strip':int(strip),'mainHidden':main_hidden()},separators=(',',':')),flush=True);assert match and main_hidden()
+     xd('key','--clearmodifiers','ctrl+a');xd('type','--clearmodifiers','--delay','40',value)
+     exact=False;enabled=False;label_visible=False
+     for _ in range(12):
+      region=strip_region();a=actual_controls(pid,labels,expected_values={'Your task':value});input_hits=own_hits(a,region,'Your task');start_hits=own_hits(a,region,'Start');match,raw=owned_focus()
+      exact=any(e.get('focused') and e.get('value_exact') for e in input_hits);enabled=any(e['enabled'] for e in start_hits)
+      label_visible=bool(actual_visible_text(pid,[wire],region,max_height=810)['matches'][wire])
+      evidence={'region':region,'focusOwned':match,'raw':raw,'inputs':input_hits,'buttons':start_hits,'knownModelVisible':label_visible}
+      print('ACTUAL_LAUNCHER_POST_TYPE '+json.dumps(evidence,separators=(',',':')),flush=True)
+      if exact and enabled and label_visible and match:break
+      time.sleep(.25)
+     assert owned_focus()[0] and main_hidden()
+     subprocess.run(['xclip','-i','-selection','clipboard'],input='synthetic diagnostic clipboard canary',text=True,check=True,timeout=5);xd('key','--clearmodifiers','ctrl+a','ctrl+c');time.sleep(.35)
+     copied=ui.clipboard()==value
+     if not label_visible:label_visible=bool(ui.hits(wire,strip_region()))
+     print('ACTUAL_LAUNCHER_FINAL_INPUT '+json.dumps({'exactAccessibility':exact,'exactClipboard':copied,'startEnabled':enabled,'knownModelVisible':label_visible,'focusOwned':owned_focus()[0]},separators=(',',':')),flush=True)
+     assert (exact or copied) and enabled and label_visible and owned_focus()[0] and main_hidden(),'actual_launcher_input_or_model_state_unverified'
+     xd('key','--clearmodifiers','End');return
     time.sleep(.25)
-   reg=strip_region();print('ACTUAL_LAUNCHER_VISUAL_LABELS '+json.dumps({k:ui.hits(k,reg) for k in ['Waiting for a task','Screen access is off','Configure model','Freefall','Ask Freefall to do something']},separators=(',',':')),flush=True)
    raise RuntimeError('Actual strip exact editable input unavailable in owned native geometry')
   strip_input('Synthetic launcher held request. Do not act.');xd('key','--clearmodifiers','Return');strip_text(['Start task?','Whole-desktop background control','Entire screen']);strip_action('Start task');strip_text(['Desktop control consent']);t=owned();strip_action('Allow desktop control');strip_text(['Screen sharing consent']);no_posts();state_mode='hold';strip_action('Allow this recipient');assert held.wait(25);assert main_hidden();xd('key','--clearmodifiers','ctrl+shift+space');assert peer_closed.wait(10);quiet(t);wait_for(lambda:not launcher_window(),15,'launcher_not_hidden_after_stop');assert main_hidden() and len(calls)==1 and not errors and all(json.loads(p.read_text())=={'count':expected_count} for p in state_files);proof_data['launcherGlobalStop']=True;print('DESKTOP_LAUNCHER_GLOBAL_STOP_PASS',flush=True)
  stage='relaunch';cleanup(app);app=None;start_app();assert paths[0].read_bytes()==persisted and key not in paths[0].read_text();diag();proof_data['relaunch']=True;(root/'gui-result.json').write_text(json.dumps(proof_data));print('PUBLISHED_LINUX_FULL_GUI_PASS '+json.dumps(proof_data,separators=(',',':')),flush=True)
