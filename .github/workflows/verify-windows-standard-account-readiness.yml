@@ -36,6 +36,16 @@ jobs:
           $sha=@(Get-Content -LiteralPath $manifest|Where-Object {$_ -cmatch '^Windows client SHA-256: [a-f0-9]{64}$'})
           if($sha.Count -ne 1 -or (Get-FileHash -LiteralPath $clients[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant() -cne $sha[0].Split(' ')[3]){throw 'Native client hash mismatch'}
           "FREEFALL_STANDARD_CLIENT=$($clients[0].FullName)"|Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Validate exact PowerShell AST syntax before account creation
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          foreach($file in @('desktop/scripts/verify-standard-windows-host.ps1','desktop/scripts/verify-standard-windows-probe.ps1')){
+            $tokens=$null;$errors=$null
+            $ast=[System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $file).Path,[ref]$tokens,[ref]$errors)
+            if($errors.Count){$errors|ForEach-Object{Write-Host ('PARSE_ERROR '+$_.ErrorId+' line '+$_.Extent.StartLineNumber)};throw 'Exact PowerShell AST failed'}
+          }
+          Write-Host 'PASS both exact PowerShell source files parse'
       - name: Actual documented standard local account probe and cleanup
         shell: pwsh
         run: |
