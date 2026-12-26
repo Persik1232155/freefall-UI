@@ -26,8 +26,34 @@ if [[ "$route" != R5 ]]; then
 else
     [[ "$archive_arg" = - ]]
 fi
-root="$(mktemp -d "${RUNNER_TEMP:-/tmp}/freefall-managed-XXXXXX")"
-trap 'rm -rf -- "$root"' EXIT
+root_parent="$(realpath "${RUNNER_TEMP:-/tmp}")"
+root="$(mktemp -d "$root_parent/freefall-managed-XXXXXX")"
+child_started=0; child_returned=0
+cleanup_private_root() {
+    local status=$? attempt
+    trap - EXIT
+    set +e
+    if [[ "$root" != "$root_parent"/freefall-managed-* || -L "$root" || ( "$child_started" = 1 && "$child_returned" != 1 ) ]]; then
+        echo 'Synthetic private cleanup ownership or child-return invariant failed' >&2
+        exit 1
+    fi
+    if [[ -e "$root" ]]; then
+        if [[ ! -d "$root" || "$(realpath -- "$root")" != "$root" || "$(stat -c %u -- "$root")" != "$(id -u)" || "$(stat -c %a -- "$root")" != 700 ]]; then
+            echo 'Synthetic private cleanup path/permissions invariant failed' >&2
+            exit 1
+        fi
+    fi
+    for attempt in 1 2 3; do
+        if rm -rf -- "$root" && [[ ! -e "$root" && ! -L "$root" ]]; then
+            echo "SYNTHETIC_PRIVATE_ROOT_CLEANUP attempts=$attempt child_returned=$child_returned"
+            exit "$status"
+        fi
+        sleep 0.4
+    done
+    echo 'Synthetic private root cleanup failed after bounded retries' >&2
+    exit 1
+}
+trap cleanup_private_root EXIT
 h="$root/home"; mkdir -p "$h"/{config/opencode,data,cache,state,runtime,.local/bin,tmp} "$root/cli"
 chmod 700 "$h/runtime"
 if [[ "$route" != R5 ]]; then
@@ -45,4 +71,10 @@ if [[ "$ghost" = 1 || "${FREEFALL_VERIFY_COMPOSITOR:-0}" = 1 ]]; then
     screen_args+=' +extension Composite'
     run=(bash "$script/verify-managed-compositor-inner.sh" "${run[@]}")
 fi
+child_started=1
+set +e
 env -i HOME="$h" XDG_CONFIG_HOME="$h/config" XDG_DATA_HOME="$h/data" XDG_CACHE_HOME="$h/cache" XDG_STATE_HOME="$h/state" XDG_RUNTIME_DIR="$h/runtime" TMPDIR="$h/tmp" PATH="$h/.local/bin:/usr/bin:/bin" LANG=C.UTF-8 LC_ALL=C.UTF-8 OPENCODE_CONFIG="$h/config/opencode/opencode.json" OPENCODE_DISABLE_MODELS_FETCH=1 OPENCODE_DISABLE_AUTOUPDATE=1 OPENCODE_DISABLE_EXTERNAL_PLUGINS=1 HTTP_PROXY=http://127.0.0.1:9 HTTPS_PROXY=http://127.0.0.1:9 ALL_PROXY=http://127.0.0.1:9 NO_PROXY=127.0.0.1,localhost APPIMAGE_EXTRACT_AND_RUN=1 XDG_SESSION_TYPE=x11 GDK_BACKEND=x11 LIBGL_ALWAYS_SOFTWARE=1 FREEFALL_VISION_VARIANT="${FREEFALL_VISION_VARIANT:-2b}" FREEFALL_VERIFY_SUMMARY_FILE="${FREEFALL_VERIFY_SUMMARY_FILE:-}" FREEFALL_SUMMARY_ROOT="${RUNNER_TEMP:-/tmp}" FREEFALL_QA_ROUTE="$route" FREEFALL_QA_CASES="$qa_cases" FREEFALL_QA_FIXTURES="$qa_fixtures" FREEFALL_QA_MAX_SECONDS="${FREEFALL_QA_MAX_SECONDS:-10800}" FREEFALL_VERIFY_GHOST="$ghost" FREEFALL_GHOST_CAPTURE_PROBE="$ghost_probe" FREEFALL_VERIFY_ROOT="$root" FREEFALL_VERIFY_APP="$app" FREEFALL_VISION_ASSETS="$assets" dbus-run-session -- xvfb-run -a -s "$screen_args" "${run[@]}"
+child_status=$?
+child_returned=1
+set -e
+exit "$child_status"
