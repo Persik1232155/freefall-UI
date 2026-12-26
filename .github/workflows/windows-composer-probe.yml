@@ -1,4 +1,4 @@
-name: Verify exact Windows native timeout selection (no release)
+name: Verify actual WebView2 terminal projection (no release)
 on:
   push:
     branches:
@@ -34,7 +34,7 @@ jobs:
           if($LASTEXITCODE){exit $LASTEXITCODE}
           dotnet build desktop/windows-service-probe/editor/FreefallCoreFixtureEditor.csproj -c Release
           if($LASTEXITCODE){exit $LASTEXITCODE}
-      - name: Actual exact native WebView2 timeout selection contrast
+      - name: Actual native WebView2 terminal projection with synthetic events only
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
