@@ -1,58 +1,37 @@
-name: Freefall Desktop Windows consolidated verification (no release)
+name: Verify and stage Windows fresh-consent candidate (private draft only)
 
 on:
   push:
     branches:
-      - windows-058-final-verify
-  workflow_dispatch:
+      - windows-058-package-fresh
 
 permissions:
   contents: read
   actions: read
 
 concurrency:
-  group: windows-058-final-verify-${{ github.sha }}
+  group: windows-058-package-fresh-${{ github.sha }}
   cancel-in-progress: false
 
 jobs:
-  prepare:
-    if: github.repository == 'Persik1232155/freefall-UI' && github.ref == 'refs/heads/windows-058-final-verify'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - name: Extract and validate upstream MSI without installation
-        shell: bash
-        run: |
-          set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends msitools
-          curl --fail --location --proto '=https' --tlsv1.2 --retry 2 -o "$RUNNER_TEMP/Freefall-windows-x64.msi" 'https://github.com/walidboulanouar/freefall/releases/download/v0.3.1/Freefall-windows-x64.msi'
-          python3 desktop/scripts/prepare-windows-core.py "$RUNNER_TEMP/Freefall-windows-x64.msi" desktop/src-tauri/resources/core/windows
-          tar -cf "$RUNNER_TEMP/windows-core.tar" -C desktop/src-tauri/resources/core windows
-          sha256sum "$RUNNER_TEMP/windows-core.tar"
-      - name: Transfer validated runtime
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: windows-core
-          path: ${{ runner.temp }}/windows-core.tar
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 7
-
   windows:
-    needs: prepare
+    if: github.repository == 'Persik1232155/freefall-UI' && github.ref == 'refs/heads/windows-058-package-fresh'
+    permissions:
+      contents: write
+      actions: read
     runs-on: windows-2025
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          fetch-depth: 5
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: windows-core
+          run-id: 51879012729
+          github-token: ${{ github.token }}
+          repository: Persik1232155/freefall-UI
           path: ${{ runner.temp }}/freefall-core
       - name: Stage verified runtime on Windows
         shell: pwsh
@@ -68,6 +47,10 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node desktop/stop-terminal-test.cjs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $changed=@(git diff --name-only c3ec08181b1a21c6545613e5b40204ad20aad97f HEAD)
+          if ($changed.Count -ne 1 -or $changed[0] -ne '.github/workflows/windows-service-candidate.yml') { throw 'Packaged product must match exact verified fresh-consent source c3ec08181b' }
+          $tar="$env:RUNNER_TEMP/freefall-core/windows-core.tar"
+          if((Get-FileHash -LiteralPath $tar -Algorithm SHA256).Hash.ToLowerInvariant() -ne '17bc81bdfd6919fa418d9b7795fcf807ebb168682b430b526344faefc5ca7e3a'){throw 'Exact previously validated upstream archive identity mismatch'}
           New-Item -ItemType Directory -Force desktop/src-tauri/resources/core | Out-Null
           tar -xf "$env:RUNNER_TEMP/freefall-core/windows-core.tar" -C desktop/src-tauri/resources/core
           if ($LASTEXITCODE -ne 0) { throw 'Windows runtime unpack failed' }
@@ -354,40 +337,75 @@ jobs:
               $env:FREEFALL_WIN_CORE_PYTHON = (Join-Path $msiAppRoot 'resources/core/windows/runtime/brain/python/python.exe')
               $env:FREEFALL_WIN_CORE_CLIENT = (Join-Path $msiAppRoot 'resources/core/windows/client/bin/freefall-windows.exe')
               $msiNode = Join-Path $msiAppRoot 'resources/opencode-companion/runtime/node.exe'
-              & $msiNode desktop/windows-service-probe/gui-start.mjs decline
-              if ($LASTEXITCODE) { exit $LASTEXITCODE }
+              $nativeDigest=(Get-FileHash -LiteralPath $apps[0].FullName -Algorithm SHA256).Hash
+              if ((Get-FileHash -LiteralPath $msiApps[0].FullName -Algorithm SHA256).Hash -ne $nativeDigest) { throw 'MSI and NSIS application bytes differ' }
+              Write-Host ('Both packaged native application SHA256 '+$nativeDigest.ToLowerInvariant())
+              foreach ($phase in @('decline','action')) {
+                & $msiNode desktop/windows-service-probe/gui-start.mjs $phase
+                if ($LASTEXITCODE) { exit $LASTEXITCODE }
+              }
               $env:FREEFALL_WIN_DESKTOP = $apps[0].FullName
               $env:FREEFALL_WIN_MANAGED_CLI = (Join-Path $appRoot 'resources/opencode-companion/runtime/opencode.exe')
               $env:FREEFALL_WIN_CORE_PYTHON = (Join-Path $appRoot 'resources/core/windows/runtime/brain/python/python.exe')
               $env:FREEFALL_WIN_CORE_CLIENT = (Join-Path $appRoot 'resources/core/windows/client/bin/freefall-windows.exe')
             }
             & $nodes[0].FullName desktop/windows-service-probe/gui-start.mjs stop
-            $stopExit=$LASTEXITCODE
-            if($stopExit){Write-Warning "Actual deterministic Stop gate failed; mandatory real-model gate still runs: $stopExit"}
-            $vision = Join-Path $env:RUNNER_TEMP 'freefall-windows-vision'
-            New-Item -ItemType Directory -Force $vision | Out-Null
-            $archive = Join-Path $vision 'llama.zip'
-            curl.exe --fail --location --proto '=https' --tlsv1.2 --retry 2 -o $archive https://github.com/ggml-org/llama.cpp/releases/download/b10688/llama-b10688-bin-win-cpu-x64.zip
-            if ($LASTEXITCODE) { exit $LASTEXITCODE }
-            if ((Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne '890f607c09bb8b9a5464d94c6007064d1d1a00489d48633345851a68c7120ccd') { throw 'Official Windows llama runtime hash mismatch' }
-            Expand-Archive -LiteralPath $archive -DestinationPath $vision
-            $servers = @(Get-ChildItem $vision -Recurse -File -Filter 'llama-server.exe')
-            if ($servers.Count -ne 1) { throw 'Expected one verified Windows local vision executable' }
-            $base = 'https://huggingface.co/Qwen/Qwen3-VL-2B-Instruct-GGUF/resolve/52d6c8ffea26cc873ac5ad116f8631268d7eb503'
-            $pins = @{'Qwen3VL-2B-Instruct-Q4_K_M.gguf'='089d75c52f4b7ffc56ba998ffc50aae89fcafc755f9e7208aacca281dca6c2ae';'mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf'='f9a68fabba69c3b81e153367b2c7521030b0fa8bb0de400c9599c8e6725f9c82'}
-            foreach ($name in $pins.Keys) {
-              $target = Join-Path $vision $name
-              curl.exe --fail --location --proto '=https' --tlsv1.2 --retry 2 -o $target "$base/$name"
-              if ($LASTEXITCODE) { exit $LASTEXITCODE }
-              if ((Get-FileHash $target -Algorithm SHA256).Hash.ToLowerInvariant() -ne $pins[$name]) { throw "Local vision model hash mismatch: $name" }
-            }
-            $env:FREEFALL_VISION_ASSETS = $vision
-            $env:FREEFALL_VISION_SERVER = $servers[0].FullName
-            & $nodes[0].FullName desktop/windows-service-probe/gui-start.mjs real
-            if ($LASTEXITCODE) { exit $LASTEXITCODE }
-            if($stopExit){throw "Actual native Stop gate remained incomplete: $stopExit"}
+            if($LASTEXITCODE){throw 'Actual packaged deterministic Stop/restart gate failed'}
+            Write-Host 'PASS both package payloads, genuine scoped click/type and separate ghost, original fresh refusal and repeat Stop/Esc/error. Real LLM action is not certified; weak model cohort not rerun by owner instruction.'
             if ($msiFailure) { throw "MSI verification remained incomplete: $msiFailure" }
           } finally {
             Remove-Item -LiteralPath $extract -Recurse -Force -ErrorAction SilentlyContinue
-            Remove-Item -LiteralPath $candidate -Recurse -Force -ErrorAction SilentlyContinue
           }
+      - name: Stage verified Windows assets in private draft only
+        if: success()
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:GITHUB_REPOSITORY -cne 'Persik1232155/freefall-UI' -or $env:GITHUB_REF -cne 'refs/heads/windows-058-package-fresh') { throw 'Unexpected release staging scope' }
+          $tag = 'desktop-v0.5.8-windows-fresh-consent'
+          $repo = $env:GITHUB_REPOSITORY
+          $api = "https://api.github.com/repos/$repo"
+          $headers = @{ Authorization = ("Bearer " + $env:GH_TOKEN); Accept = 'application/vnd.github+json'; 'X-GitHub-Api-Version' = '2022-11-28' }
+          $candidate = "$env:RUNNER_TEMP/freefall-windows-candidate"
+          $names = @('Freefall-Desktop-0.5.8-windows-x86_64-setup.exe','Freefall-Desktop-0.5.8-windows-x86_64.msi','SHA256SUMS-windows-0.5.8.txt','CORE-BUILD-windows.txt','opencode-companion.manifest')
+          foreach($name in $names){if(!(Test-Path -LiteralPath (Join-Path $candidate $name) -PathType Leaf)){throw "Verified staging file missing: $name"}}
+          $sums=@{}
+          foreach($line in Get-Content -LiteralPath (Join-Path $candidate 'SHA256SUMS-windows-0.5.8.txt')){
+            if($line -cnotmatch '^([a-f0-9]{64})  (Freefall-Desktop-0\.5\.8-windows-x86_64(?:-setup\.exe|\.msi))$'){throw 'Invalid installer digest record'}
+            if($sums.ContainsKey($Matches[2])){throw 'Duplicate installer digest record'}
+            $sums[$Matches[2]]=$Matches[1]
+          }
+          if($sums.Count -ne 2){throw 'Both installer digests required'}
+          foreach($entry in $sums.GetEnumerator()){
+            if((Get-FileHash -LiteralPath (Join-Path $candidate $entry.Key) -Algorithm SHA256).Hash.ToLowerInvariant() -cne $entry.Value){throw 'Installer digest changed since verified package gate'}
+          }
+          $existing = Invoke-WebRequest -Method Get -Uri "$api/git/ref/tags/$tag" -Headers $headers -SkipHttpErrorCheck
+          if([int]$existing.StatusCode -ne 404){throw 'Draft staging tag already exists or could not be checked; refusing overwrite'}
+          $body = @{tag_name=$tag;target_commitish=$env:GITHUB_SHA;name='Freefall Desktop 0.5.8 Windows verified candidate (private)';draft=$true;prerelease=$false;generate_release_notes=$false;body="Private verified Windows package staging. Exact product c3ec08181b1a21c6545613e5b40204ad20aad97f; build source $env:GITHUB_SHA; run $env:GITHUB_RUN_ID. Both genuine package payloads, native deterministic action and ghost, fresh original refusal and repeated Stop/Esc/error verified. Real model inference not certified in this run. Do not publish this staging draft."} | ConvertTo-Json -Compress
+          $draft=Invoke-RestMethod -Method Post -Uri "$api/releases" -Headers $headers -ContentType 'application/json' -Body $body
+          if(!$draft.id -or !$draft.draft -or $draft.tag_name -cne $tag -or $draft.target_commitish -cne $env:GITHUB_SHA -or $draft.published_at){throw 'Server did not confirm the requested unpublished draft'}
+          [long]$releaseID=$draft.id
+          Write-Host ("PRIVATE_DRAFT_ID=$releaseID")
+          $release=Invoke-RestMethod -Uri "$api/releases/$releaseID" -Headers $headers
+          if($release.id -ne $releaseID -or !$release.draft -or $release.tag_name -cne $tag -or $release.published_at){throw 'Exact numeric draft verification failed'}
+          $expectedUpload="https://uploads.github.com/repos/$repo/releases/$releaseID/assets"
+          if(($draft.upload_url -replace '\{\?name,label\}$','') -cne $expectedUpload){throw 'Unexpected upload URL for verified private draft'}
+          foreach($name in $names){
+            $file=Get-Item -LiteralPath (Join-Path $candidate $name)
+            $sha=(Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            $uri=$expectedUpload+'?name='+[Uri]::EscapeDataString($name)
+            $asset=Invoke-RestMethod -Method Post -Uri $uri -Headers $headers -ContentType 'application/octet-stream' -InFile $file.FullName -TimeoutSec 900
+            if(!$asset.id -or $asset.name -cne $name -or $asset.state -cne 'uploaded' -or [long]$asset.size -ne $file.Length -or $asset.digest -cne ("sha256:"+$sha)){throw 'Server upload identity or digest mismatch'}
+            $actual=Invoke-RestMethod -Uri "$api/releases/assets/$($asset.id)" -Headers $headers
+            if($actual.id -ne $asset.id -or $actual.name -cne $name -or [long]$actual.size -ne $file.Length -or $actual.digest -cne ("sha256:"+$sha)){throw 'Numeric asset readback verification failed'}
+            Write-Host ("PRIVATE_ASSET_ID="+$actual.id+" NAME="+$name+" SIZE="+$file.Length+" DIGEST="+$actual.digest)
+          }
+          $release=Invoke-RestMethod -Uri "$api/releases/$releaseID" -Headers $headers
+          if(!$release.draft -or $release.published_at -or $release.tag_name -cne $tag -or $release.assets.Count -ne $names.Count){throw 'Final private draft readback mismatch'}
+          Write-Host ("PASS exact private draft and verified server asset digests; release ID "+$releaseID)
+      - name: Remove local package staging
+        if: always()
+        shell: pwsh
+        run: Remove-Item -LiteralPath "$env:RUNNER_TEMP/freefall-windows-candidate" -Recurse -Force -ErrorAction SilentlyContinue
