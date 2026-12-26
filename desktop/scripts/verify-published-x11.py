@@ -93,7 +93,7 @@ def diag(require_integrity=True):
  fields={k:v for k,v in (line.split(': ',1) for line in text.splitlines() if ': ' in line) if k in ('Task active','Current task run','Current task terminal run','Current task terminal outcome','Integrity','Model configured')};print('PUBLISHED_DIAGNOSTICS_PASS '+json.dumps(fields),flush=True)
  click_label('Assistant',(0,90,244,695));return fields
 def fresh():
- click_label('New task',(0,90,244,695));exact_text(['Assistant'])
+ xd('key','--clearmodifiers','ctrl+n');exact_text(['Assistant'])
 def start_task(prompt,model_expected=None):
  tc.input('Your task',prompt,timeout=15);xd('key','--clearmodifiers','ctrl+Return');tc.text(['Start task?','Whole-desktop background control','Entire screen'],timeout=40)
  if model_expected:tc.text([model_expected],timeout=15)
@@ -131,14 +131,14 @@ def opencode_select():
  click_label('OpenCode sync',(0,90,244,695));exact_text(['Enable synchronization']);click_label('Enable synchronization',(235,80,1005,700));modal('Connect OpenCode','Connect OpenCode');exact_text(['OpenCode connected'],timeout=75)
  click_label('Assistant',(0,90,244,695))
  def model_button():
-  a=ui.access(['Select model','OpenCode',alias]);hits=[h for h in a['hits'] if h['role']=='push button' and h['enabled'] and h['showing'] and len(h['rect'])==4 and h['rect'][2]>0 and h['rect'][3]>0 and 235<=h['rect'][0]+h['rect'][2]//2<1240 and 0<=h['rect'][1]+h['rect'][3]//2<810]
-  if len({tuple(h['rect']) for h in hits})==1:
-   h=hits[0];print('Synthetic exact composer model control '+json.dumps({'label':h['label'],'role':h['role'],'rect':h['rect']}),flush=True);return (h['rect'][0]+h['rect'][2]//2,h['rect'][1]+h['rect'][3]//2)
+  a=ui.access(['Select model','OpenCode',alias]);hits=[h for h in a['hits'] if 'Action' in h.get('interfaces',[]) and h['enabled'] and h['showing'] and len(h['rect'])==4 and h['rect'][2]>0 and h['rect'][3]>0 and 235<=h['rect'][0]+h['rect'][2]//2<1240 and 0<=h['rect'][1]+h['rect'][3]//2<810]
+  unique={tuple(h['rect']):h for h in hits};ordered=sorted(unique.values(),key=lambda h:h['rect'][1]+h['rect'][3]//2)
+  if len(ordered)==1 or len(ordered)==2 and ordered[1]['rect'][1]>ordered[0]['rect'][1]+ordered[0]['rect'][3]:
+   h=ordered[-1];print('Synthetic exact composer model control '+json.dumps({'label':h['label'],'role':h['role'],'rect':h['rect'],'matching_actions':len(ordered)}),flush=True);return (h['rect'][0]+h['rect'][2]//2,h['rect'][1]+h['rect'][3]//2)
   return None
  try:pt=wait_for(model_button,10,'owned_model_picker_button_unavailable')
  except RuntimeError:
-  a=ui.access(['Select model','OpenCode',alias]);print('Synthetic model control evidence '+json.dumps(a),flush=True)
-  pts=[p for label in ('Select model','OpenCode') for p in ui.hits(label,(235,0,1005,810))];assert len(pts)==1,'exact_visible_model_button_unavailable';pt=pts[0]
+  a=ui.access(['Select model','OpenCode',alias]);print('Synthetic model control evidence '+json.dumps(a),flush=True);raise
  ui.click(*pt);tc.input('Search models or providers','Synthetic migration vision',timeout=15);exact_text(['Synthetic migration vision',alias],timeout=45);xd('key','Return');exact_text([alias],timeout=60);print('PUBLISHED_OPENCODE_MODEL_SELECTION_PASS '+json.dumps({'exact_synthetic_reference':True,'actual_owned_picker':True,'installed_version':'2.6.7'}),flush=True)
 def prepare_fixtures():
  for i,name in enumerate(('Fixture A action','Fixture B action')):
