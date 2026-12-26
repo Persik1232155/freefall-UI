@@ -1,0 +1,94 @@
+name: Windows native owned navigation fixture regression
+on:
+  push:
+    branches:
+      - verify-win-owned-nav-regression-058
+    paths:
+      - '.github/workflows/verify-win-owned-nav-regression-058.yml'
+permissions:
+  contents: read
+jobs:
+  native:
+    if: github.repository == 'Persik1232155/freefall-UI' && github.ref == 'refs/heads/verify-win-owned-nav-regression-058'
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+      - name: Native owned WPF diagnostic navigation regression
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$false
+          $env:FREEFALL_CI_LOOPBACK_GUARD='1'
+          $driver=(Resolve-Path 'desktop/windows-service-probe/uia-driver.ps1').Path
+          $original=Join-Path $env:RUNNER_TEMP 'native-nav-before.ps1'
+          git show '6f98d223dd68077a2ac6c87e1a44b1ba97c19e80:desktop/windows-service-probe/uia-driver.ps1' | Set-Content -LiteralPath $original -Encoding utf8
+          if($LASTEXITCODE){throw 'Could not load exact original fixture'}
+          foreach($script in @($driver,$original)){
+            $tokens=$null; $errors=$null
+            $null=[System.Management.Automation.Language.Parser]::ParseFile($script,[ref]$tokens,[ref]$errors)
+            if($errors.Count){throw 'Fixture PowerShell syntax invalid'}
+          }
+          $receipt=Join-Path $env:RUNNER_TEMP 'owned-native-nav-click.txt'
+          $fixture=Join-Path $env:RUNNER_TEMP 'owned-native-nav-window.ps1'
+          @'
+          param([string]$Receipt)
+          $ErrorActionPreference='Stop'
+          Add-Type -AssemblyName PresentationFramework
+          $script:receiptPath=$Receipt
+          $script:count=0
+          $window=[Windows.Window]::new()
+          $window.Title='Freefall Desktop'
+          $window.Width=620
+          $window.Height=420
+          $window.WindowStartupLocation='CenterScreen'
+          $window.Topmost=$true
+          $button=[Windows.Controls.Button]::new()
+          $button.Content='Diagnostics'
+          $button.Width=193
+          $button.Height=36
+          [Windows.Automation.AutomationProperties]::SetName($button,'Diagnostics')
+          [Windows.Automation.AutomationProperties]::SetAutomationId($button,'nav-diagnostics')
+          $button.Add_Click({$script:count++;[IO.File]::WriteAllText($script:receiptPath,[string]$script:count)})
+          $window.Content=$button
+          $window.Add_Loaded({$null=$window.Activate()})
+          $null=$window.ShowDialog()
+          '@ | Set-Content -LiteralPath $fixture -Encoding utf8
+          $p=Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile','-STA','-File',('"'+$fixture+'"'),('"'+$receipt+'"')) -PassThru
+          try{
+            $control=$null
+            for($i=0;$i -lt 20 -and !$control;$i++){
+              $raw=& powershell.exe -NoProfile -File $driver -TargetPid $p.Id -Operation snapshot 2>&1
+              if($LASTEXITCODE -eq 0){
+                $ui=$raw|ConvertFrom-Json
+                $c=@($ui.controls|Where-Object {$_.Id -ceq 'nav-diagnostics' -and $_.Name -ceq 'Diagnostics' -and $_.Type -ceq 'Button' -and $_.Enabled})
+                if($c.Count -eq 1){$control=$c[0]}
+              }
+              if(!$control){Start-Sleep -Milliseconds 500}
+            }
+            if(!$control){throw 'Owned native WPF control not observed'}
+            $bounds=$control.Bounds -join ','
+            $common=@('-TargetPid',$p.Id,'-Operation','click','-Name','Diagnostics','-Type','Button','-AutomationId','nav-diagnostics')
+            $bad=& powershell.exe -NoProfile -File $original @common -ExactBounds $bounds 2>&1
+            $badExit=$LASTEXITCODE
+            if(!$badExit -or (Test-Path -LiteralPath $receipt)){throw 'Original fixture failed to reproduce rejection'}
+            $static=$bad|Out-String
+            if($static -notmatch 'Exact owned navigation controls disagreed'){throw ('Original failed for an unexpected reason: '+$static)}
+            Write-Host ('PASS original native nav fixture rejects its actual owned exact control exit='+$badExit)
+            $wrongParts=@($control.Bounds);$wrongParts[0]=[int]$wrongParts[0]+1;$wrong=$wrongParts -join ','
+            $bad=& powershell.exe -NoProfile -File $driver @common -ExactBounds $wrong 2>&1
+            if(!$LASTEXITCODE -or (Test-Path -LiteralPath $receipt)){throw 'Fixed fixture accepted shifted rectangle'}
+            Write-Host 'PASS fixed native nav fixture still rejects stale rectangle'
+            $ok=& powershell.exe -NoProfile -File $driver @common -ExactBounds $bounds 2>&1
+            if($LASTEXITCODE){throw ('Fixed exact native nav failed: '+($ok|Out-String))}
+            $a=$ok|ConvertFrom-Json
+            if(!$a.ok -or $a.method -cne 'HitTestedNavClick' -or $a.id -cne 'nav-diagnostics' -or ($a.bounds -join ',') -cne $bounds -or $a.duplicateCount -ne 1){throw 'Fixed native nav receipt mismatch'}
+            for($i=0;$i -lt 20 -and !(Test-Path -LiteralPath $receipt);$i++){Start-Sleep -Milliseconds 100}
+            if(!(Test-Path -LiteralPath $receipt) -or [IO.File]::ReadAllText($receipt) -cne '1'){throw 'Actual owned WPF button did not receive exactly one click'}
+            Write-Host ('PASS fixed native nav real owned WPF click and event count=1 exact bounds='+$bounds)
+          }finally{
+            if(!$p.HasExited){$p.CloseMainWindow()|Out-Null;if(!$p.WaitForExit(3000)){Stop-Process -Id $p.Id -Force}}
+          }
