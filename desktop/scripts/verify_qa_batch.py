@@ -11,6 +11,7 @@ def run_batch(ctx):
     if not ids or len(ids)>80 or len(set(ids))!=len(ids) or any(not re.fullmatch(r'LLM-\d{3}',i) for i in ids):raise RuntimeError('A bounded explicit batch of up to 80 exact case IDs is required')
     model=os.environ['FREEFALL_VISION_MODEL'];route=os.environ.get('FREEFALL_QA_ROUTE','R1')
     alternate=model=='qwen3.5-2b'
+    alternate_cohort='qwen35-2b-nonthinking-one-off' if os.environ.get('FREEFALL_VISION_VARIANT')=='qwen35-2b-nonthinking' else 'qwen35-2b-one-off'
     assert (model in ('qwen3-vl-2b-instruct','qwen3-vl-4b-instruct') or (alternate and route=='R1' and ids==['LLM-021'])) and route==ctx['route'] and route in ('R1','R2','R3','R4','R5'),'Exact verified route context required'
     direct=ctx['direct'];legacy=ctx['legacy'];global_end=time.monotonic()+min(10800,max(300,int(os.environ.get('FREEFALL_QA_MAX_SECONDS','10800'))))
     case_marker=root/'qa-case-id.txt';receipts_path=root/'actual-model-receipts.jsonl';results_path=root/'qa-results.jsonl'
@@ -22,7 +23,7 @@ def run_batch(ctx):
         if not receipts_path.is_file():return []
         return [r for l in receipts_path.read_text().splitlines() if l.strip() and (r:=json.loads(l)).get('case')==case]
     def outcome(**result):
-        if alternate:result.update(cohort='qwen35-2b-one-off',unique_original_increment=0,original_qwen3vl_result='FAIL_ACTUAL_LLM_ORACLE')
+        if alternate:result.update(cohort=alternate_cohort,unique_original_increment=0,original_qwen3vl_result='FAIL_ACTUAL_LLM_ORACLE')
         line=json.dumps(result,ensure_ascii=True,separators=(',',':'))
         with results_path.open('a') as f:f.write(line+'\n')
         print('QA_CASE '+line,flush=True)
@@ -140,6 +141,6 @@ def run_batch(ctx):
     actual=sum(int(x.get('real_image_receipts',0)>0) for x in totals)
     passed=sum(x.get('status')=='PASS' for x in totals)
     summary={'route':route,'planned':len(ids),'attempted':len(totals),'actual_llm_cases':actual,'passed':passed,'failed_or_blocked':len(totals)-passed,'actual_image_requests':sum(x.get('real_image_receipts',0) for x in totals),'non_model_checks_not_counted':True}
-    if alternate:summary.update(cohort='qwen35-2b-one-off',unique_original_increment=0,original_qwen3vl_result='FAIL_ACTUAL_LLM_ORACLE')
+    if alternate:summary.update(cohort=alternate_cohort,unique_original_increment=0,original_qwen3vl_result='FAIL_ACTUAL_LLM_ORACLE')
     print('QA_BATCH '+json.dumps(summary,separators=(',',':')),flush=True)
     if actual!=len(ids) or passed!=len(ids):raise RuntimeError('Actual LLM route batch had failed or blocked exact cases; inspect per-case verdicts')

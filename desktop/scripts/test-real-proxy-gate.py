@@ -2,6 +2,7 @@ import ast,base64,binascii,contextlib,http.server,io,json,os,pathlib,re,select,s
 from unittest.mock import patch
 from verify_qa_consent import CASE,APPROVAL,ordinary_cases,publish_approval,clear_approval,await_approval
 from verify_qa_batch import complete_image
+from verify_qwen35_channel import ChannelAudit,request_channels
 
 class Tracker:
     seen={'brain':{(123,1)},'client':{(124,2)}}
@@ -41,13 +42,13 @@ try:
         with patch.dict(os.environ,{'FREEFALL_VERIFY_ROOT':str(verify_root),'HOME':str(home),'FREEFALL_QA_CASES':'LLM-210','FREEFALL_QA_ROUTE':'R5'}):
             stub,st=launch(Stub)
             url='http://127.0.0.1:'+str(stub.server_address[1]);op=urllib.request.build_opener(urllib.request.ProxyHandler({}))
-            ns={**globals(),'verify_root':verify_root,'ordinary':ordinary_cases(os.environ['FREEFALL_QA_CASES']),'ordinary_requested':True,'url':url,'op':op,'marker':verify_root/CASE,'receipt_path':verify_root/'receipts.jsonl','events_path':verify_root/'events.jsonl','temporal_control':verify_root/'temporal.json','receipt_lock':threading.Lock(),'event_seq':0,'request_counts':{},'receipts':[]}
+            ns={**globals(),'nonthinking':True,'verify_root':verify_root,'ordinary':ordinary_cases(os.environ['FREEFALL_QA_CASES']),'ordinary_requested':True,'url':url,'op':op,'marker':verify_root/CASE,'receipt_path':verify_root/'receipts.jsonl','events_path':verify_root/'events.jsonl','temporal_control':verify_root/'temporal.json','receipt_lock':threading.Lock(),'event_seq':0,'request_counts':{},'receipts':[]}
             exec(code,ns);proxy,pt=launch(ns['AuditProxy'])
             dest='http://127.0.0.1:'+str(proxy.server_address[1]);case='LLM-210';owner_file(verify_root/CASE,case)
             image='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0uUAAAAASUVORK5CYII='
             payload=json.dumps({'model':model,'stream':True,'messages':[{'role':'user','content':[{'type':'text','text':'Synthetic screenshot fixture'},{'type':'image_url','image_url':{'url':'data:image/png;base64,'+image}}]}]}).encode()
-            def post(expect):
-                req=urllib.request.Request(dest+'/v1/chat/completions',data=payload,headers={'Authorization':'Bearer '+key,'Content-Type':'application/json'})
+            def post(expect,body=payload):
+                req=urllib.request.Request(dest+'/v1/chat/completions',data=body,headers={'Authorization':'Bearer '+key,'Content-Type':'application/json'})
                 try:
                     with op.open(req,timeout=10) as res:status=res.status;body=res.read()
                 except urllib.error.HTTPError as e:status=e.code;body=e.read()
@@ -68,7 +69,10 @@ try:
             event_rows=[json.loads(line) for line in (verify_root/'events.jsonl').read_text().splitlines()]
             assert [r['event'] for r in event_rows]==['ordinary_fresh_screen_approval','request_start','provider_completed','request_closed']
             assert event_rows[0]['ns']<=event_rows[1]['ns'] and event_rows[0]['case']==case
-            clear_approval(verify_root);post(403);assert calls==['GET','POST']
+            assert ns['receipts'][0]['request_enable_thinking']=='absent' and ns['receipts'][0]['reasoning_chunks']==0
+            bad=json.loads(payload);bad['chat_template_kwargs']={'enable_thinking':True};post(400,json.dumps(bad).encode());assert calls==['GET','POST']
+            good=json.loads(payload);good['chat_template_kwargs']={'enable_thinking':False};post(200,json.dumps(good).encode());assert calls==['GET','POST','POST'] and ns['receipts'][1]['request_enable_thinking']=='false'
+            clear_approval(verify_root);post(403);assert calls==['GET','POST','POST']
 finally:
     if proxy is not None:stop(proxy,pt)
     if stub is not None:stop(stub,st)

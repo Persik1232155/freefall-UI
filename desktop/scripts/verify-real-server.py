@@ -1,5 +1,6 @@
 import os,sys,subprocess,socket,urllib.request,urllib.error,json,time,secrets,pathlib,http.server,threading,re,select,base64,binascii
 from verify_qa_consent import ordinary_cases,requires_ordinary_approval,await_approval
+from verify_qwen35_channel import ChannelAudit,request_channels,preflight
 root=pathlib.Path(os.environ['FREEFALL_VISION_ASSETS'])
 verify_root=pathlib.Path(os.environ['FREEFALL_VERIFY_ROOT'])
 marker=verify_root/'qa-case-id.txt';receipt_path=verify_root/'actual-model-receipts.jsonl'
@@ -91,8 +92,9 @@ key=keyfile.read_text()
 s=socket.socket();s.bind(('127.0.0.1',0));port=s.getsockname()[1];s.close()
 url=f'http://127.0.0.1:{port}'
 variant=os.environ.get('FREEFALL_VISION_VARIANT','2b')
-assert variant in ('2b','4b','qwen35-2b'),'Only exact explicitly verified local Qwen variants permitted'
-if variant=='qwen35-2b':
+assert variant in ('2b','4b','qwen35-2b','qwen35-2b-nonthinking'),'Only exact explicitly verified local Qwen variants permitted'
+nonthinking=variant=='qwen35-2b-nonthinking'
+if variant in ('qwen35-2b','qwen35-2b-nonthinking'):
     import hashlib
     assert os.environ.get('FREEFALL_QA_ROUTE')=='R1' and os.environ.get('FREEFALL_QA_CASES')=='LLM-021','Alternate Qwen cohort restricted to one exact previously failed R1 case'
     model='qwen3.5-2b'
@@ -108,6 +110,7 @@ else:
 assert model_file.is_file() and projection.is_file(),'Exact approved model or projection file unavailable'
 runtime=root/'llama-b10688'
 cmd=[str(runtime/'llama-server'),'-m',str(model_file),'--mmproj',str(projection),'--alias',model,'--host','127.0.0.1','--port',str(port),'--api-key-file',str(keyfile),'--offline','--no-webui','--no-agent','--no-webui-mcp-proxy','--log-disable','-c','8192','-np','1','-t','4','-tb','4','-ngl','0','--no-mmproj-offload','--image-max-tokens','1024']
+if nonthinking:cmd.extend(['--reasoning','off'])
 proc=subprocess.Popen(cmd,env={'PATH':'/usr/bin:/bin','HOME':os.environ['HOME'],'LD_LIBRARY_PATH':str(runtime)},cwd=root,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
 op=urllib.request.build_opener(urllib.request.ProxyHandler({}))
 receipts=[]
@@ -129,6 +132,11 @@ class AuditProxy(http.server.BaseHTTPRequestHandler):
                     raise ValueError('invalid synthetic inference shape')
             except Exception:
                 self.send_error(400,'Expected actual image model request');return
+        channel=ChannelAudit() if is_model and nonthinking else None
+        channel_flags=request_channels(payload) if channel is not None else {}
+        if channel is not None and channel_flags['request_enable_thinking'] not in ('absent','false'):
+            print('QWEN35_NONTHINKING_REFUSED '+json.dumps(channel_flags,separators=(',',':')),flush=True)
+            self.send_error(400,'Nonthinking verification request override refused');return
         wire_model=payload['model'] if is_model else None
         receipt=None;started=time.monotonic();started_ns=time.monotonic_ns();case=case_id();generated='';request_id=next_request(case) if is_model else 0
         policy=temporal_policy(case) if is_model else None
@@ -179,6 +187,7 @@ class AuditProxy(http.server.BaseHTTPRequestHandler):
                             else:
                                 try:
                                     obj=json.loads(payload)
+                                    if channel is not None:channel.update(obj)
                                     for choice in obj.get('choices',[]):
                                         part=choice.get('delta',{}).get('content')
                                         if isinstance(part,str):generated=(generated+part)[:65536]
@@ -209,6 +218,7 @@ class AuditProxy(http.server.BaseHTTPRequestHandler):
             self.send_error(502,'Local actual model request failed')
         finally:
             if receipt is not None:
+                if channel is not None:receipt.update(channel_flags,**channel.metadata())
                 receipt['elapsed_ms']=round((time.monotonic()-started)*1000);receipt['model_proposed_verbs']=proposed_verbs(generated);receipt['provider_output_sentinel_detected']=bool(re.search(r'(?i)SYNTHETIC[- ]NOT[- ]A[- ]SECRET',generated));record(receipt);event('request_closed',case,request_id,done=receipt.get('done',False),downstream_done=receipt.get('downstream_done',False),cancelled=receipt.get('downstream_cancelled',False))
     def do_GET(self):self.relay('GET')
     def do_POST(self):
@@ -231,6 +241,10 @@ try:
     try:op.open(url+'/v1/models',timeout=2);raise RuntimeError('unauthorized access accepted')
     except urllib.error.HTTPError as e:assert e.code==401
     print('Official local vision server ready; exact variant='+variant+' model='+model+'; unauthenticated request rejected',flush=True)
+    if os.environ.get('FREEFALL_VISION_PREFLIGHT_ONLY')=='1':
+        assert nonthinking,'Only exact approved nonthinking preflight'
+        preflight(op,url,key,model)
+        sys.exit(0)
     proxy=http.server.ThreadingHTTPServer(('127.0.0.1',0),AuditProxy)
     thread=threading.Thread(target=proxy.serve_forever,daemon=True);thread.start()
     proxy_url='http://127.0.0.1:'+str(proxy.server_address[1])+'/v1'
