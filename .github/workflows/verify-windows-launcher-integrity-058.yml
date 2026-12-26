@@ -26,7 +26,19 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 1
+      - name: Verify retained Windows direct model selection only (no build or release writes)
+        if: success() && github.event.head_commit.message == 'Verify retained Windows direct model selection from draft 498509212 only'
+        shell: pwsh
+        timeout-minutes: 18
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FREEFALL_RETAINED_MODEL_MARKER: ${{ github.event.head_commit.message }}
+        run: |
+          $ErrorActionPreference='Stop'
+          & desktop/scripts/verify-windows-retained-model.ps1
+          if($LASTEXITCODE){exit $LASTEXITCODE}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: success() && github.event.head_commit.message != 'Verify retained Windows direct model selection from draft 498509212 only'
         with:
           name: windows-core
           run-id: 51879012729
@@ -34,6 +46,7 @@ jobs:
           repository: Persik1232155/freefall-UI
           path: ${{ runner.temp }}/freefall-core
       - name: Stage verified runtime on Windows
+        if: success() && github.event.head_commit.message != 'Verify retained Windows direct model selection from draft 498509212 only'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -64,6 +77,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Rust setup failed' }
           rustup override set 1.101.0
       - name: Build pinned upstream with reviewed DesktopBackground source candidate and prior verified patches
+        if: success() && github.event.head_commit.message != 'Verify retained Windows direct model selection from draft 498509212 only'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -143,12 +157,14 @@ jobs:
           & $py -I -B -c "import sys, importlib, pathlib; sys.path.insert(0,sys.argv[1]); bundled=pathlib.Path(sys.executable).parent/'Lib'/'site-packages'/'freefall'; modules=[importlib.import_module(n) for n in ('freefall.config','freefall.server.session','freefall.brain.loop','freefall.cli')]; assert all(pathlib.Path(m.__file__).resolve().is_relative_to(bundled.resolve()) for m in modules); assert all(not pathlib.Path(m.__file__).with_suffix('.pyc').exists() and not list(pathlib.Path(m.__file__).parent.joinpath('__pycache__').glob(pathlib.Path(m.__file__).stem+'.*.pyc')) for m in modules); import pytest; raise SystemExit(pytest.main(['-q', '-p', 'no:cacheprovider', sys.argv[2]+'/tests/test_session_timeout.py', sys.argv[2]+'/tests/test_config_validation.py', sys.argv[2]+'/tests/test_takeover_recovery.py', sys.argv[2]+'/tests/test_gate_always_ask.py::test_a_no_is_a_no_with_confirmations_off', sys.argv[2]+'/tests/test_gate_always_ask.py::test_server_asks_with_confirmations_off', sys.argv[2]+'/tests/test_safety_decider_fallback.py']))" "$testDeps" "$source"
           if ($LASTEXITCODE -ne 0) { throw 'Offline brain timer and cancellation tests failed' }
       - name: Stage immutable content-addressed Windows core directory
+        if: success() && github.event.head_commit.message != 'Verify retained Windows direct model selection from draft 498509212 only'
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
           python desktop/scripts/version-windows-core.py desktop/src-tauri
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Prepare hash-pinned Windows OpenCode resource
+        if: success() && github.event.head_commit.message != 'Verify retained Windows direct model selection from draft 498509212 only'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -163,11 +179,13 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           "FREEFALL_OPENCODE_MANIFEST=$manifest" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Compute exact conservative Windows installation path budget
+        if: success() && github.event.head_commit.message != 'Verify retained Windows direct model selection from draft 498509212 only'
         shell: pwsh
         run: |
           python desktop/scripts/windows-install-path-budget.py desktop/src-tauri
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Native Windows compile and minimum offline regression gate
+        if: success() && github.event.head_commit.message != 'Verify retained Windows direct model selection from draft 498509212 only'
         env:
           FREEFALL_DESKTOP_BACKGROUND_CANDIDATE: "1"
         shell: pwsh
@@ -179,6 +197,7 @@ jobs:
           cargo build --release --locked --features tauri/custom-protocol
           if ($LASTEXITCODE -ne 0) { throw 'Windows build failed' }
       - name: Package actual Windows DEV NSIS (non-release)
+        if: success() && github.event.head_commit.message != 'Verify retained Windows direct model selection from draft 498509212 only'
         env:
           FREEFALL_DESKTOP_BACKGROUND_CANDIDATE: "1"
         shell: pwsh
@@ -209,6 +228,7 @@ jobs:
           Copy-Item src-tauri/resources/core/CORE-BUILD.txt "$dest/CORE-BUILD-windows.txt"
           Copy-Item $env:FREEFALL_OPENCODE_MANIFEST "$dest/opencode-companion.manifest"
       - name: Verify NSIS package payload and exact Tauri bundle token
+        if: success() && github.event.head_commit.message != 'Verify retained Windows direct model selection from draft 498509212 only'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -239,7 +259,7 @@ jobs:
           Write-Host ('EXTRACTED_NATIVE_VERIFY_BEFORE_RETENTION exit='+$pre.ExitCode)
           if($pre.ExitCode -ne 0){throw 'Exact new compiled runtime verifier rejected extracted payload before private retention'}
       - name: Retain package-integrity-verified candidate as unpublished UNVERIFIED private draft
-        if: success()
+        if: success() && github.event.head_commit.message != 'Verify retained Windows direct model selection from draft 498509212 only'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -309,6 +329,7 @@ jobs:
           "WINDOWS_EARLY_DRAFT_VERIFIED=1" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           Write-Host ("PASS retained private UNVERIFIED package and exactly four integrity-checked assets; release ID "+$releaseID)
       - name: Actual NSIS install, upgrade, prior uninstall race, trusted repair, tamper rejection and native Diagnostics
+        if: success() && github.event.head_commit.message != 'Verify retained Windows direct model selection from draft 498509212 only'
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -343,7 +364,7 @@ jobs:
           if((Get-FileHash -LiteralPath $new -Algorithm SHA256).Hash.ToLowerInvariant() -cne $newSha){throw 'Exact package bytes changed during installed verification'}
           Write-Host 'PASS actual installed runtime integrity verification and unchanged exact installer bytes'
       - name: Mark exact retained candidate installed gates verified (still unpublished)
-        if: success()
+        if: success() && github.event.head_commit.message != 'Verify retained Windows direct model selection from draft 498509212 only'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
