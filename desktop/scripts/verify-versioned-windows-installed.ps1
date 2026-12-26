@@ -129,6 +129,7 @@ function Click([int]$TargetPid,[string]$Name,[string]$Id='') {
   while((Get-Date) -lt $deadline){
     $ui=Snapshot $TargetPid
     if(!$ui){Start-Sleep -Milliseconds 400;continue}
+    $allExact=@($ui.controls|Where-Object {$_.Name -ceq $Name -or ($Id -and $_.Id -ceq $Id)})
     $matches=@($ui.controls|Where-Object {$_.Enabled -and $_.Name -ceq $Name -and (!$Id -or $_.Id -ceq $Id) -and $_.Type -in @('Button','Hyperlink','ListItem') -and $_.Bounds[2] -ge 2 -and $_.Bounds[3] -ge 2})
     $bounds=''
     if($Name -cin @('Diagnostics','Models & providers','Assistant') -and !$Id -and $matches.Count -gt 1){
@@ -137,18 +138,31 @@ function Click([int]$TargetPid,[string]$Name,[string]$Id='') {
       $matches=@($ordered[0])
       $bounds=$matches[0].Bounds -join ','
     }
-    if($matches.Count -ne 1){Start-Sleep -Milliseconds 400;continue}
+    if($matches.Count -ne 1){
+      $safe=@($allExact|ForEach-Object {[pscustomobject]@{role=$_.Type;enabled=$_.Enabled;hasId=[bool]$_.Id;bounds=$_.Bounds}})
+      Write-Host ('OWNED_UI_CANDIDATES '+$Name+' '+($safe|ConvertTo-Json -Compress -Depth 3))
+      Start-Sleep -Milliseconds 400;continue
+    }
     $target=$matches[0]
+    if($Name -cin @('Diagnostics','Models & providers','Assistant') -and !$Id){$bounds=$target.Bounds -join ','}
     $args=@('-NoProfile','-File',$tool,'-TargetPid',$TargetPid,'-Operation','click','-Name',$target.Name,'-Type',$target.Type)
     if($Id){$args+=@('-AutomationId',$Id)}
     if($bounds){$args+=@('-ExactBounds',$bounds)}
-    $reply=& powershell.exe @args 2>$null
+    $reply=& powershell.exe @args 2>&1
     if($LASTEXITCODE -eq 0){
       $receipt=$reply|ConvertFrom-Json
       if(!$receipt.ok -or $receipt.name -cne $Name -or $receipt.type -cne $target.Type -or ($Id -and $receipt.id -cne $Id)){throw ('Native action receipt mismatch '+$Name)}
       Write-Host ('OWNED_UI_ACTION '+$Name+' role='+$receipt.type+' method='+$receipt.method+' bounds='+($receipt.bounds -join ','))
       return
     }
+    $static=($reply|Out-String)
+    $category='other'
+    if($static -match 'Expected unique enabled visible'){$category='element_not_unique'}
+    elseif($static -match 'Expected one visible Freefall main native window'){$category='window_not_unique'}
+    elseif($static -match 'No supported native action pattern'){$category='action_pattern_unavailable'}
+    elseif($static -match 'Only exact observed owned navigation control bounds'){$category='bounds_unverified'}
+    elseif($static -match 'Physical fallback'){$category='physical_hit_unverified'}
+    Write-Host ('OWNED_UI_CLICK_REJECTED '+$Name+' role='+$target.Type+' bounds='+($target.Bounds -join ',')+' category='+$category)
     Start-Sleep -Milliseconds 400
   }
   throw ('Actual UI click failed: '+$Name)
@@ -221,6 +235,14 @@ function ActualUI([string]$label,[string]$expectedReason='',[bool]$model=$false)
     }
   }finally{Stop-OwnedApp}
 }
+$script:UiFailures=0
+function RecordUI([string]$label,[string]$reason='',[bool]$model=$false){
+  try{ActualUI $label $reason $model}
+  catch{
+    $script:UiFailures++
+    Write-Host ('ACTUAL_UI_GATE_FAILED '+$label+' category=owned_ui_verification')
+  }
+}
 try{
   $overlong=Join-Path $rootPath ('overlong-'+('x'*($budget+10-$rootPath.Length)))
   if($overlong.Length -le $budget){throw 'Overlong fixture not grounded in exact budget'}
@@ -231,7 +253,7 @@ try{
   Install $NewInstaller 'clean'
   Inspect 'clean-before' $NewExpected
   NativeVerify 'clean' $true
-  ActualUI 'clean'
+  RecordUI 'clean'
   Inspect 'clean-after' $NewExpected
   Uninstall
   Install $OldInstaller 'prior-before-uninstall-race'
@@ -260,7 +282,7 @@ try{
   $backup=Join-Path $rootPath 'held-pywintypes.dll'
   Move-Item -LiteralPath $dll -Destination $backup
   NativeVerify 'missing-dll' $false 13
-  ActualUI 'missing-dll' 'runtime_file_count'
+  RecordUI 'missing-dll' 'runtime_file_count'
   Install $NewInstaller 'repair-missing-dll'
   if((Get-FileHash -LiteralPath $dll -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $backup -Algorithm SHA256).Hash){throw 'Trusted installer did not restore exact missing DLL'}
   NativeVerify 'repair-missing-dll' $true
@@ -268,7 +290,7 @@ try{
   $extra=Join-Path $core 'freefall-synthetic-extra.fixture'
   [IO.File]::WriteAllText($extra,'owned synthetic unexpected file')
   NativeVerify 'unexpected-file' $false 12
-  ActualUI 'unexpected-file' 'runtime_unexpected_files'
+  RecordUI 'unexpected-file' 'runtime_unexpected_files'
   Install $NewInstaller 'reject-existing-extra' $true
   if(!(Test-Path -LiteralPath $extra -PathType Leaf)){throw 'Installer deleted an unowned unexpected file'}
   Remove-Item -LiteralPath $extra -Force
@@ -279,7 +301,7 @@ try{
   try {
     [IO.File]::AppendAllText($module,"`n# synthetic byte mismatch`n")
     NativeVerify 'hash-mismatch' $false 14
-    ActualUI 'hash-mismatch' 'runtime_hash_mismatch'
+    RecordUI 'hash-mismatch' 'runtime_hash_mismatch'
   }finally{[IO.File]::WriteAllBytes($module,$original)}
   NativeVerify 'restored-exact-module' $true
   $target=Join-Path $rootPath 'junction-target';New-Item -ItemType Directory -Path $target|Out-Null
@@ -287,7 +309,7 @@ try{
   New-Item -ItemType Junction -Path $junction -Target $target|Out-Null
   try {
     NativeVerify 'reparse-point' $false 11
-    ActualUI 'reparse-point' 'runtime_reparse'
+    RecordUI 'reparse-point' 'runtime_reparse'
   }finally{
     & cmd.exe /d /c rmdir "$junction"
     if($LASTEXITCODE){throw 'Exact fixture junction cleanup failed'}
@@ -303,9 +325,11 @@ try{
   NativeVerify 'upgraded-versioned-runtime' $true
   Inspect 'upgraded-versioned-runtime' $NewExpected
   if(!(Test-Path -LiteralPath $legacyExtra -PathType Leaf) -or [IO.File]::ReadAllText($legacyExtra) -cne 'synthetic old runtime unrelated file'){throw 'Unrelated legacy runtime file was not preserved'}
-  ActualUI 'upgraded-versioned-runtime' '' $true
+  RecordUI 'upgraded-versioned-runtime' '' $true
   Inspect 'upgrade-after-actual-ui' $NewExpected
-  Write-Host 'PASS actual clean install, versioned upgrade, trusted missing-DLL repair, unexpected-file installer refusal, exact hash and reparse tamper refusal, native Diagnostics, model selection and supported readiness gate'
+  Write-Host 'PASS actual clean install, versioned upgrade, trusted missing-DLL repair, unexpected-file installer refusal, exact hash and reparse tamper refusal'
+  if($script:UiFailures -ne 0){throw ('Actual native Diagnostics/model UI tests failed count='+$script:UiFailures)}
+  Write-Host 'PASS actual native Diagnostics, model selection and supported readiness gate'
 }finally{
   Stop-OwnedApp
   if(Test-Path -LiteralPath (Join-Path $actual 'uninstall.exe') -PathType Leaf){Uninstall}

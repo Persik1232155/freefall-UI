@@ -53,10 +53,6 @@ public static class NativeFixtureFocus {
 '@
 $window=[Diagnostics.Process]::GetProcessById($TargetPid)
 $matches=@([NativeFixtureFocus]::MainWindows($TargetPid))
-if($ExactBounds){
-  if($Operation -cne 'click' -or $Name -cnotin @('Diagnostics','Models & providers','Assistant') -or $ExactBounds -cnotmatch '^-?\d+,-?\d+,\d+,\d+$'){throw 'Only exact observed owned navigation control bounds are permitted'}
-  $matches=@($matches|Where-Object {($_.Bounds -join ',') -ceq $ExactBounds})
-}
 if ($matches.Count -ne 1) { throw "Expected one visible Freefall main native window, found $($matches.Count) (process $TargetPid)" }
 $hwnd=[IntPtr]$matches[0]
 if ($hwnd -eq [IntPtr]::Zero -or ![NativeFixtureFocus]::IsWindowVisible($hwnd)) { throw 'Freefall native window is not visible' }
@@ -216,6 +212,10 @@ if($Operation -eq 'focus-evidence'){
   exit 0
 }
 $matches=@($elements | Where-Object { $_.Enabled -and (!$Type -or $_.Type -eq $Type) -and (!$AutomationId -or $_.Id -ceq $AutomationId) -and $(if ($Match -eq 'contains') { $_.Name -like "*$Name*" } else { $_.Name -eq $Name }) })
+if($ExactBounds){
+  if($Operation -cne 'click' -or $Name -cnotin @('Diagnostics','Models & providers','Assistant') -or $ExactBounds -cnotmatch '^-?\d+,-?\d+,\d+,\d+$'){throw 'Only exact observed owned navigation control bounds are permitted'}
+  $matches=@($matches|Where-Object {($_.Bounds -join ',') -ceq $ExactBounds})
+}
 if ($matches.Count -ne 1) { throw "Expected unique enabled visible $Type control '$Name', found $($matches.Count)" }
 $target=$matches[0]
 $element=$target.Element

@@ -1,0 +1,85 @@
+name: Verify exact retained Windows integrity repair installer (no build or release)
+on:
+  push:
+    branches:
+      - verify-windows-integrity-retained-058
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'Persik1232155/freefall-UI' && github.ref == 'refs/heads/verify-windows-integrity-retained-058'
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Native fixture syntax and exact unpublished asset verification
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference='Stop'
+          foreach($script in @('desktop/windows-service-probe/uia-driver.ps1','desktop/scripts/verify-versioned-windows-installed.ps1')){
+            $tokens=$null;$errors=$null
+            [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script).Path,[ref]$tokens,[ref]$errors)|Out-Null
+            if($errors.Count){$errors|ForEach-Object{Write-Host ('PARSER_ERROR '+$_.ErrorId+' line '+$_.Extent.StartLineNumber)};throw 'Exact PowerShell parser rejected fixture'}
+          }
+          Write-Host 'PASS actual PowerShell fixture parser'
+          $api='https://api.github.com/repos/Persik1232155/freefall-UI'
+          $headers=@{Authorization=('Bearer '+$env:GH_TOKEN);Accept='application/vnd.github+json';'X-GitHub-Api-Version'='2022-11-28'}
+          $release=Invoke-RestMethod -Uri "$api/releases/498331317" -Headers $headers
+          if($release.id -ne 498331317 -or !$release.draft -or $release.published_at -or $release.tag_name -cne 'desktop-v0.5.8-windows-integrity-repair-dev-51938356911' -or $release.target_commitish -cne '94cf3696e799189c84ba2f3a4f332a0b22f8a28e'){throw 'Exact unpublished candidate draft mismatch'}
+          $assets=@(
+            @{id=946036053;name='Freefall-Desktop-0.5.8-integrity-repair-DEV-windows-x86_64-setup.exe';size=168289117;sha='dce1a6b6dae2ceb7e504cada382835ea2abf803fcb5973ee077096907553cac1'},
+            @{id=946037508;name='SHA256SUMS-windows-0.5.8.txt';size=136;sha='626b53037630d8f0523617ad607bb4f9fc51f0dbe20000798ca1c1548d8be42c'},
+            @{id=946037557;name='CORE-BUILD-windows.txt';size=1061;sha='294fb0c55320aca16044fd2a708750fe9fd8992a45cd43b4811ed6d8f97a2be6'},
+            @{id=946037595;name='opencode-companion.manifest';size=983317;sha='9c3696009e2ad1eb991a0cd449d09ae6cb55d7941c957cf3c5b75a06b9f546d2'}
+          )
+          $candidate=Join-Path $env:RUNNER_TEMP 'freefall-retained-candidate'
+          New-Item -ItemType Directory -Path $candidate|Out-Null
+          foreach($expected in $assets){
+            $matches=@($release.assets|Where-Object {$_.id -eq $expected.id})
+            if($matches.Count -ne 1 -or $matches[0].name -cne $expected.name -or $matches[0].size -ne $expected.size -or $matches[0].digest -cne ('sha256:'+$expected.sha)){throw 'Exact draft asset identity mismatch'}
+            $file=Join-Path $candidate $expected.name
+            curl.exe --fail --silent --show-error --location --proto '=https' --tlsv1.2 -H "Authorization: Bearer $env:GH_TOKEN" -H 'Accept: application/octet-stream' -H 'X-GitHub-Api-Version: 2022-11-28' -o $file "$api/releases/assets/$($expected.id)"
+            if($LASTEXITCODE -ne 0 -or (Get-Item -LiteralPath $file).Length -ne $expected.size -or (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -cne $expected.sha){throw 'Exact retained asset download mismatch'}
+            Write-Host ('PASS retained exact private asset '+$expected.id+' '+$expected.sha)
+          }
+          $extract=Join-Path $env:RUNNER_TEMP 'freefall-retained-extract'
+          $nsis=Join-Path $extract 'nsis'
+          New-Item -ItemType Directory -Path $nsis|Out-Null
+          $seven=(Get-Command 7z.exe -ErrorAction SilentlyContinue).Source
+          if(!$seven){$seven=Join-Path $env:ProgramFiles '7-Zip/7z.exe'}
+          $setup=Join-Path $candidate $assets[0].name
+          & $seven x -y "-o$nsis" $setup|Out-Null
+          if($LASTEXITCODE){throw 'Exact retained extraction failed'}
+          python desktop/scripts/verify-windows-candidate.py $extract $candidate (Join-Path $candidate 'opencode-companion.manifest') nsis
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+          "FREEFALL_NSIS_EXTRACT=$extract"|Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Actual retained installer clean, race, upgrade, tamper, Diagnostics and model readiness
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $root=Join-Path $env:RUNNER_TEMP ('ff-repair-'+[guid]::NewGuid().ToString('N').Substring(0,8))
+          New-Item -ItemType Directory -Path $root|Out-Null
+          $old=Join-Path $root 'prior-corrected.exe'
+          curl.exe --fail --location --proto '=https' --tlsv1.2 --retry 2 -o $old 'https://github.com/Persik1232155/freefall-UI/releases/download/desktop-v0.5.8-windows-desktop-background-dev-51925579237/Freefall-Desktop-0.5.8-desktop-background-DEV-windows-x86_64-setup.exe'
+          if($LASTEXITCODE -ne 0 -or (Get-Item -LiteralPath $old).Length -ne 168270966 -or (Get-FileHash -LiteralPath $old -Algorithm SHA256).Hash.ToLowerInvariant() -cne 'a1a6bb796ac5ab66252e161c7b8562753b975b0d90f6a22bb31a551f97b12e02'){throw 'Exact prior installed fixture identity mismatch'}
+          $oldExtract=Join-Path $root 'old-extract'
+          New-Item -ItemType Directory -Path $oldExtract|Out-Null
+          $seven=(Get-Command 7z.exe -ErrorAction SilentlyContinue).Source
+          if(!$seven){$seven=Join-Path $env:ProgramFiles '7-Zip/7z.exe'}
+          & $seven x -y "-o$oldExtract" $old|Out-Null
+          if($LASTEXITCODE){throw 'Prior fixture extraction failed'}
+          $oldApps=@(Get-ChildItem -LiteralPath $oldExtract -Recurse -File -Filter 'freefall-desktop.exe')
+          $newApps=@(Get-ChildItem -LiteralPath (Join-Path $env:FREEFALL_NSIS_EXTRACT 'nsis') -Recurse -File -Filter 'freefall-desktop.exe')
+          if($oldApps.Count -ne 1 -or $newApps.Count -ne 1){throw 'Exact prior/new extracted shell missing'}
+          $new=(Resolve-Path -LiteralPath (Join-Path $env:RUNNER_TEMP 'freefall-retained-candidate/Freefall-Desktop-0.5.8-integrity-repair-DEV-windows-x86_64-setup.exe')).Path
+          $newSha=(Get-FileHash -LiteralPath $new -Algorithm SHA256).Hash.ToLowerInvariant()
+          if($newSha -cne 'dce1a6b6dae2ceb7e504cada382835ea2abf803fcb5973ee077096907553cac1'){throw 'Exact retained installer changed'}
+          & desktop/scripts/verify-versioned-windows-installed.ps1 -Root $root -OldInstaller $old -NewInstaller $new -OldExpected $oldApps[0].Directory.FullName -NewExpected $newApps[0].Directory.FullName
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+          if((Get-FileHash -LiteralPath $new -Algorithm SHA256).Hash.ToLowerInvariant() -cne $newSha){throw 'Exact retained package bytes changed'}
+          Write-Host 'PASS exact retained private Windows repair package and actual installed verification; no release mutation'
