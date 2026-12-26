@@ -11,7 +11,7 @@ fresh_patch="$desktop/core-patches/upstream-fresh-consent.patch"
 scope_patch="$desktop/core-patches/upstream-desktop-background-server.patch"
 scope_sha=8d4b00c810cff7f7771f58a5531f6ecd690dc393448143b09c824d57174bbc36
 scope_manifest="$desktop/desktop-background-linux-candidate-upstream/manifest.json"
-scope_manifest_sha=8a4028774ed1ba881592789b2ba3cbceed5e18ad96aca7ef9f45cffd1a4c61af
+scope_manifest_sha=e6cd5377a55f0f1f139293e5e74f22c3ef0cdee7d65d716375bbf209acb3a2d2
 fresh_sha=b7e869a41530ac922804fed31ccd2cc0cdeedf76fac2e88301fe204f8ec5c1c8
 ghost_sha=2603c509aa9976cc85dbe51ad4b0a7d631ebd11d6ac6a43132012ba0bb05f597
 upstream=88520b21c6afdb85ad616d3486ca6cf988a40eeb
@@ -59,6 +59,7 @@ assert changed==allowed, (changed,allowed)
 PY2
 cargo test --manifest-path "$source/clients/Cargo.toml" --locked -p freefall-client-core --lib runner::tests
 cargo test --manifest-path "$source/clients/Cargo.toml" --locked -p freefall-client-core --lib ghost::tests
+cargo test --manifest-path "$source/clients/Cargo.toml" --locked -p freefall-client-core --lib desktop_observation::coordinate_tests
 cargo test --manifest-path "$source/clients/Cargo.toml" --locked -p freefall-client-core --lib consent::tests
 if [[ "${FREEFALL_NATIVE_X11_FIXTURE:-}" == 1 ]]; then
   set +e

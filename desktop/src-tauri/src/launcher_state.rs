@@ -26,12 +26,17 @@ impl LauncherState {
     }
     pub fn accepts(&self, generation: u64) -> bool { self.current() == Some(generation) && !self.closing }
     pub fn can_submit(&self,generation:u64)->bool{self.accepts(generation)&&self.pending.is_none()&&self.active_id.is_none()}
+    pub fn commit_start(&mut self,generation:Option<u64>,id:u64)->bool{
+        if match generation{Some(g)=>!self.can_submit(g),None=>self.current().is_some()}{return false}
+        self.state(id,"starting")
+    }
     pub fn question(&mut self, generation: u64, id: u64) -> bool {
         if !self.accepts(generation) || id == 0 || self.pending.is_some() { return false; }
         self.pending = Some(id);
         true
     }
     pub fn pending(&self) -> bool { self.pending.is_some() }
+    pub fn active_run(&self)->Option<u64>{self.active_id}
     pub fn answer(&mut self, generation: u64, id: u64) -> bool {
         if !self.accepts(generation) || self.pending != Some(id) { return false; }
         self.pending = None;
@@ -74,4 +79,14 @@ mod tests{
         s.stop_and_close();assert!(!s.answer(gen,1));assert!(!s.accepts(gen));assert!(!s.state(3,"error"));assert!(s.state(4,"stopped"));assert!(s.closing());assert_eq!(s.close(),Some(gen));assert!(!s.state(4,"starting"));
         let next=s.open();assert!(s.can_submit(next));assert!(s.state(5,"starting"));assert!(!s.state(4,"exited"));assert!(s.state(5,"error"));assert!(!s.state(5,"starting"));assert!(s.can_submit(next));
     }
+    #[test]fn closed_generation_cannot_commit_after_delayed_readiness_and_commit_then_stop_is_serialized(){
+        use std::sync::{Arc,Mutex,Barrier};
+        let launcher=Arc::new(Mutex::new(LauncherState::default()));let active=Arc::new(Mutex::new(None::<(u64,bool)>));let old=launcher.lock().unwrap().open();let gate=Arc::new(Barrier::new(2));
+        let l=launcher.clone();let a=active.clone();let b=gate.clone();let late=std::thread::spawn(move||{b.wait();let mut l=l.lock().unwrap();let mut a=a.lock().unwrap();if a.is_none()&&l.commit_start(Some(old),1){*a=Some((1,false));}});
+        let fresh={let mut l=launcher.lock().unwrap();assert_eq!(l.close(),Some(old));l.open()};gate.wait();late.join().unwrap();assert!(active.lock().unwrap().is_none());
+        {let mut l=launcher.lock().unwrap();let mut a=active.lock().unwrap();assert!(!l.commit_start(None,1));assert!(!l.commit_start(Some(old),1));assert!(l.commit_start(Some(fresh),1));*a=Some((1,false));}
+        {let mut l=launcher.lock().unwrap();let mut a=active.lock().unwrap();let run=a.as_mut().unwrap();run.1=true;l.stop_and_close();assert_eq!(*run,(1,true));assert!(!l.can_submit(fresh));}
+        let mut l=launcher.lock().unwrap();assert!(l.state(1,"stopped"));assert_eq!(l.close(),Some(fresh));assert!(l.commit_start(None,2));
+    }
+
 }

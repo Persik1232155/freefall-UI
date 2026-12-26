@@ -706,20 +706,29 @@ impl<T: Transport> Client<T> {
         let (seq,observation)=self.desktop.as_ref().and_then(DesktopSession::observation).ok_or("stale_target")?;
         if seq!=sequence{return Err("stale_target".into())}
         let mapping=observation.mapping;let display=observation.display;let expected=observation.after.clone();
-        if line.is_element(){
-            let reference=c.element.as_ref().ok_or("stale_target")?;
-            if self.desktop_table.as_deref()!=Some(reference.table.as_str()){return Err("stale_target".into())}
-            let n=match line{Line::PressElement{n}|Line::TypeElement{n,..}=>*n,_=>return Err("desktop_action_unsupported".into())};
-            if n!=reference.n{return Err("stale_target".into())}
-            let entry=observation.elements.iter().find(|e|e.wire.n==Some(n)).cloned().ok_or("stale_target")?;
+        let linux_click=self.cfg.platform.as_deref()==Some("linux")&&matches!(line,Line::Click{button:lines::Button::Left,count:1,..});
+        if self.cfg.platform.as_deref()==Some("linux")&&matches!(line,Line::Click{..})&&!linux_click{return Err("desktop_action_unsupported".into())}
+        if line.is_element()||linux_click{
+            let entry=if linux_click{
+                let (x,y)=line.point().ok_or("desktop_coordinate_button_unverified")?;
+                if c.element.is_some()||!c.target.as_ref().is_some_and(|p|p.display==Some(display)&&p.x==x as f64&&p.y==y as f64){return Err("desktop_coordinate_button_unverified".into())}
+                desktop_observation::coordinate_button(observation,x,y,self.b.probe.as_ref())?
+            }else{
+                let reference=c.element.as_ref().ok_or("stale_target")?;
+                if self.desktop_table.as_deref()!=Some(reference.table.as_str()){return Err("stale_target".into())}
+                let n=match line{Line::PressElement{n}|Line::TypeElement{n,..}=>*n,_=>return Err("desktop_action_unsupported".into())};
+                if n!=reference.n{return Err("stale_target".into())}
+                observation.elements.iter().find(|e|e.wire.n==Some(n)).cloned().ok_or("stale_target")?
+            };
             if entry.native.role==privacy::SECURE_ROLE||entry.native.enabled==Some(false){return Err("desktop_target_not_allowed".into())}
             let action=match line{
+                Line::Click{..} if linux_click=>AxAction::Press,
                 Line::PressElement{..} if !matches!(entry.native.role.as_str(),"field"|"combobox"|"document")=>AxAction::Press,
                 Line::TypeElement{text,..} if matches!(entry.native.role.as_str(),"field"|"document")&&!text.is_empty()&&text.chars().count()<=128&&!text.chars().any(|c|c.is_control())=>AxAction::Insert(text.clone()),
                 _=>return Err("desktop_action_unsupported".into())
             };
             let tree=self.b.ax.tree_desktop(entry.target,mapping.region,mapping.frame)?;
-            let current=privacy::element_table(&tree,entry.target.binding,mapping.frame).0.into_iter().find(|e|e==&entry.native).ok_or("stale_target")?;
+            let current=if linux_click{let(x,y)=line.point().ok_or("desktop_coordinate_button_unverified")?;desktop_observation::revalidate_coordinate_button(&tree,entry.target.binding,mapping.frame,&entry.native,x,y)?}else{privacy::element_table(&tree,entry.target.binding,mapping.frame).0.into_iter().find(|e|e==&entry.native).ok_or("stale_target")?};
             let live=self.b.capture.desktop_snapshot(display,mapping.region)?;
             if desktop_observation::exact_element_target(&current,mapping,&live,entry.target.binding,self.b.probe.as_ref())?!=entry.target{return Err("stale_target".into())}
             let center=mapping.to_global(current.x+current.w/2,current.y+current.h/2)?;

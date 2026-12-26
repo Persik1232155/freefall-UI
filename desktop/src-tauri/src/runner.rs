@@ -73,6 +73,8 @@ pub struct TaskRequest {
     use_open_code_key: bool,
     #[serde(default)]
     open_code_service_selection_id: Option<String>,
+    #[serde(default)]
+    launcher_generation: Option<u64>,
 }
 
 #[derive(Serialize)]
@@ -517,7 +519,8 @@ fn await_remote_consent(app:&AppHandle,state:&RunnerState,id:u64,challenge:&'sta
 }
 
 #[tauri::command]
-pub async fn start_task(app: AppHandle, state: State<'_, RunnerState>, request: TaskRequest) -> Result<StartResult, String> {
+pub async fn start_task(app: AppHandle, window:tauri::WebviewWindow, state: State<'_, RunnerState>, request: TaskRequest) -> Result<StartResult, String> {
+    if window.label()!="main"{return Err("Unsupported task window.".into())}
     valid_request(&request)?;
     let path = engine_path(&app)?;
     if request.desktop_background&&!desktop_background_status(&app,true){return Err("Desktop Background requires a supported local X11 session; Wayland and Hyprland are unavailable.".into());}
@@ -531,16 +534,19 @@ pub async fn start_task(app: AppHandle, state: State<'_, RunnerState>, request: 
             (Some(BackendPlan::SavedKey(bridge_plan(&app,&settings).await?)),Vec::new())
         }else{(None,crate::providers::provider_launch_env(&settings,request.api_key.as_deref())?)}
     };
+    let mut launcher=crate::desktop_shell::launcher_guard(&app);
     let mut guard = state.0.lock().unwrap_or_else(|e| e.into_inner());
     if guard.active.is_some() {
         return Err("A Freefall task is already running; stop it before starting another.".into());
     }
-    guard.next = guard.next.checked_add(1).ok_or("Session counter exhausted; restart Freefall.")?;
-    let id = guard.next;
+    let id=guard.next.checked_add(1).ok_or("Session counter exhausted; restart Freefall.")?;
+    if !launcher.commit_start(request.launcher_generation,id){return Err("The command strip closed or the previous task is still finishing.".into())}
+    guard.next=id;
     guard.last_diagnostic = None;
     guard.last_terminal = None;
     guard.active = Some(Active { id, phase: "starting", stop: false, awaiting_consent: false, fresh_core_approved: false, desktop_requested:request.desktop_background, desktop_scope_seen:false, desktop_scope_approved:false, desktop_scope_approved_at:None, desktop_ack_verified:false, pending_native:None, remote_challenge:bridge.as_ref().map(BackendPlan::challenge), remote_consent:RemoteConsent::default(), writer: None, brain_port: None, brain_connection: "starting" });
     drop(guard);
+    drop(launcher);
     let shared = state.inner().clone();
     emit_state(&app, id, "starting", Some(if bridge.is_some(){"Preparing the OpenCode recipient disclosure."}else{"Starting the bundled local engine."}.into()), None);
     thread::spawn(move || {
@@ -588,7 +594,7 @@ fn record_core_response(active:&mut Active,accepted:bool){
     if !accepted{active.stop=true;}
 }
 
-fn set_stop(state: &RunnerState, id: Option<u64>) -> Result<u64, String> {
+pub(crate) fn set_stop(state: &RunnerState, id: Option<u64>) -> Result<u64, String> {
     let mut guard = state.0.lock().unwrap_or_else(|e| e.into_inner());
     let active = guard.active.as_mut().filter(|a| id.is_none_or(|n| n == a.id))
         .ok_or("No matching running Freefall session.")?;
@@ -606,9 +612,11 @@ fn set_stop(state: &RunnerState, id: Option<u64>) -> Result<u64, String> {
 #[tauri::command]
 pub fn stop_task(app: AppHandle, state: State<'_, RunnerState>, run_id: u64) -> Result<(), String> {
     let id = set_stop(state.inner(), Some(run_id))?;
-    emit_state(&app, id, "stopping", Some("Stopping Freefall…".into()), None);
+    emit_stopping(&app,id);
     Ok(())
 }
+
+pub(crate) fn emit_stopping(app:&AppHandle,id:u64){emit_state(app,id,"stopping",Some("Stopping Freefall…".into()),None);}
 
 pub(crate) fn ghost_permitted(state:&RunnerState,id:u64)->bool{state.0.lock().unwrap_or_else(|e|e.into_inner()).active.as_ref().is_some_and(|a|a.id==id&&a.phase=="running"&&!a.stop&&!a.awaiting_consent&&(!a.desktop_requested||a.desktop_scope_approved&&a.fresh_core_approved&&a.desktop_ack_verified))}
 
@@ -618,7 +626,7 @@ pub fn is_running(state: &RunnerState) -> bool {
 
 pub fn stop_active(app: &AppHandle, state: &RunnerState) -> Result<(), String> {
     let id = set_stop(state, None)?;
-    emit_state(app, id, "stopping", Some("Stopping Freefall…".into()), None);
+    emit_stopping(app,id);
     Ok(())
 }
 
@@ -885,6 +893,7 @@ fn run(
         ("FREEFALL_OWNER_BRAIN".into(), brain_url.clone()),
         ("FREEFALL_DESKTOP_FRESH_CONSENT".into(), "1".into()),
     ]);
+    if stopped(state,id){return Ok(130)}
     let _ghost=crate::ghost_cursor::GhostRun::start(app,state,id,(request.desktop_background||request.private_target.as_deref().is_some_and(|s|!s.trim().is_empty()))).map(|(guard,env)|{client_env.extend(env);guard});
     let brain_env = owned_brain_env(&request, provider_env, token);
     let mut brain = start_brain(path, addr, &config.0, &brain_env)?;
@@ -912,6 +921,7 @@ fn run(
         }
         thread::sleep(Duration::from_millis(100));
     }
+    if stopped(state,id){return Ok(130)}
     update_connection(state, id, None, "reachable");
     let pair = native_pty_system().openpty(PtySize { rows: 28, cols: 160, pixel_width: 0, pixel_height: 0 })
         .map_err(|_| "Could not create the GUI's private Freefall session.")?;
@@ -921,6 +931,7 @@ fn run(
     command.env_clear();
     for (k, v) in client_env { command.env(k, v); }
     let mut args=client_args(&request,&brain_url);if request.desktop_background{args.extend(["--desktop-background".into(),id.to_string()]);}command.args(args);
+    if stopped(state,id){return Ok(130)}
     let mut child = pair.slave.spawn_command(command).map_err(|_| "Could not start the bundled Freefall client.")?;
     drop(pair.slave);
     {
@@ -1006,7 +1017,7 @@ fn run(
 mod tests {
     use super::*;
     fn request(mode: &str) -> TaskRequest {
-        TaskRequest { text: "--yes; bad".into(), mode: mode.into(), desktop_background:false, private_target: None, seconds: None, max_width: None, api_key: None, use_open_code_key:false,open_code_service_selection_id:None }
+        TaskRequest { text: "--yes; bad".into(), mode: mode.into(), desktop_background:false, private_target: None, seconds: None, max_width: None, api_key: None, use_open_code_key:false,open_code_service_selection_id:None,launcher_generation:None }
     }
     #[test]
     fn bundled_engine_passes_integrity_without_launch() {

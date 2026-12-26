@@ -23,7 +23,7 @@ fn main() {
             providers::codex_status, providers::codex_login, providers::cancel_codex_login,
             runner::engine_status, runner::verify_engine_integrity, runner::opencode_bridge_status, runner::start_task, runner::stop_task, runner::answer_consent,
             local_export::export_local_file,
-            desktop_shell::reveal_main, desktop_shell::hide_overlay, desktop_shell::stop_active, desktop_shell::configure_shortcut,
+            desktop_shell::reveal_main, desktop_shell::hide_overlay, desktop_shell::configure_shortcut,
             desktop_shell::launcher_sync, desktop_shell::launcher_publish, desktop_shell::launcher_submit, desktop_shell::launcher_question, desktop_shell::launcher_answer, desktop_shell::launcher_clear_question, desktop_shell::launcher_resize
         ])
         .setup(|app| {
@@ -60,7 +60,7 @@ fn main() {
                 if window.label()=="main" {
                     if runner::is_running(&app.state::<runner::RunnerState>()) { let _=window.set_focus(); }
                     else if desktop_shell::has_global_shortcut(app) { let _=window.hide(); } else { app.exit(0); }
-                } else if window.label()=="overlay" { desktop_shell::hide_overlay(app.clone()); }
+                } else if window.label()=="overlay" { desktop_shell::request_hide_overlay(app); }
             }
         })
         .build(tauri::generate_context!())
