@@ -28,7 +28,13 @@ function AssertDraft {
 }
 AssertDraft
 $rootPath=Join-Path $env:RUNNER_TEMP ('ff-model-'+[guid]::NewGuid().ToString('N').Substring(0,8))
+$extract=$null
+$rootCreated=$false
+$extractCreated=$false
+$downloadComplete=$false
+try{
 New-Item -ItemType Directory -Path $rootPath|Out-Null
+$rootCreated=$true
 $candidate=Join-Path $rootPath 'candidate'
 New-Item -ItemType Directory -Path $candidate|Out-Null
 foreach($asset in $assets){
@@ -37,11 +43,13 @@ foreach($asset in $assets){
   if($LASTEXITCODE -ne 0 -or (Get-Item -LiteralPath $file).Length -ne $asset.size -or (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -cne $asset.sha){throw 'Exact retained asset download mismatch'}
   Write-Host ('PASS retained exact private asset '+$asset.id+' '+$asset.sha)
 }
+$downloadComplete=$true
 Remove-Item Env:GH_TOKEN -ErrorAction Stop
 Remove-Item Env:GITHUB_TOKEN -ErrorAction SilentlyContinue
 $NewInstaller=Join-Path $candidate $assets[0].name
 $extract=Join-Path $env:LOCALAPPDATA ("Temp/FreefallRetainedModel-"+[guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $extract|Out-Null
+$extractCreated=$true
 $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 icacls.exe $extract /inheritance:r /grant:r "*${sid}:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F"
 if($LASTEXITCODE){throw 'Exact retained extraction ACL failed'}
@@ -73,120 +81,11 @@ foreach($dir in $appEnv.Values){New-Item -ItemType Directory -Force $dir|Out-Nul
 $baseDriver='desktop/windows-service-probe/uia-driver.ps1'
 $installedFixture='desktop/scripts/verify-versioned-windows-installed.ps1'
 if((git rev-parse "HEAD:$baseDriver") -cne 'e61277a266ee77ac74ae6e3e99a0cc24dfde1b65' -or (git rev-parse "HEAD:$installedFixture") -cne 'dfb186999879453c1464b4d834f6016845b54473'){throw 'Exact previously proven native fixture blobs changed'}
-function ReplaceExact([string]$text,[string]$old,[string]$new){
-  $i=$text.IndexOf($old,[StringComparison]::Ordinal)
-  if($i -lt 0 -or $text.IndexOf($old,$i+$old.Length,[StringComparison]::Ordinal) -ge 0){throw 'Exact synthetic fixture transform failed'}
-  return $text.Substring(0,$i)+$new+$text.Substring($i+$old.Length)
-}
-$driver=[IO.File]::ReadAllText((Resolve-Path $baseDriver).Path).Replace("`r`n","`n")
-$driver=ReplaceExact $driver "'snapshot','click','type'" "'snapshot','click','model-save-evidence','model-tile-evidence','type'"
-$oldMap=@'
-@{'Diagnostics'='nav-diagnostics';'Models & providers'='nav-models';'Assistant'='nav-assistant';'Verify'='check-integrity';'Copy report'='copy-diagnostics'}
-'@
-$newMap=@'
-@{'Diagnostics'='nav-diagnostics';'Models & providers'='nav-models';'Assistant'='nav-assistant';'Verify'='check-integrity';'Copy report'='copy-diagnostics';'OpenAI compatible'='';'Save & select'='save-provider';'Task settings'=''}
-'@
-$driver=ReplaceExact $driver $oldMap $newMap
-$oldGate=@'
-  $bounds=$controlCandidates[0].Bounds
-  if($bounds[2] -lt 2 -or $bounds[3] -lt 2){throw 'Exact navigation rectangle is not visible'}
-'@
-$newGate=@'
-  if(($Name -cin @('OpenAI compatible','Save & select','Task settings')) -and $controlCandidates.Count -ne 1){throw 'Exact synthetic model control not unique'}
-  $bounds=$controlCandidates[0].Bounds
-  if($bounds[2] -lt 2 -or $bounds[3] -lt 2){throw 'Exact navigation rectangle is not visible'}
-'@
-$driver=ReplaceExact $driver $oldGate $newGate
-$oldPoint=@'
-  $y=[int][Math]::Floor($bounds[1]+$bounds[3]/2)
-  $hit=[System.Windows.Automation.AutomationElement]::FromPoint
-'@
-$newPoint=@'
-  $y=[int][Math]::Floor($bounds[1]+$bounds[3]/2)
-  if($AutomationId -ceq 'save-provider'){
-    $physicalPoint=[System.Windows.Point]::new(0,0)
-    if(!$controlCandidates[0].Element.TryGetClickablePoint([ref]$physicalPoint)){throw 'Exact Save physical clickable point unavailable'}
-    $x=[int][Math]::Floor($physicalPoint.X);$y=[int][Math]::Floor($physicalPoint.Y)
-    if($x -lt $bounds[0] -or $x -ge ($bounds[0]+$bounds[2]) -or $y -lt $bounds[1] -or $y -ge ($bounds[1]+$bounds[3])){throw 'Exact Save physical clickable point outside observed bounds'}
-  }
-  $hit=[System.Windows.Automation.AutomationElement]::FromPoint
-'@
-$driver=ReplaceExact $driver $oldPoint $newPoint
-$evidence=@'
-if($Operation -ceq 'model-save-evidence'){
-  if($Name -or $Type -or $AutomationId -or $Value -or $ExactBounds){throw 'Synthetic model save evidence does not accept a target'}
-  $notice='Selected. The engine will use this configuration on the next task.'
-  $known=[ordered]@{
-    missing_model='Enter the model ID before saving.'
-    missing_endpoint='Enter a model API endpoint.'
-    invalid_model='Enter a valid model ID; choose a model that supports images.'
-    invalid_url='Enter a valid base URL.'
-    invalid_url_credentials='Enter a valid base URL without spaces or credentials.'
-    url_host='The base URL must have a host.'
-    url_secret='Base URLs cannot include credentials, queries or fragments.'
-    url_https='Use HTTPS for remote providers; HTTP is allowed only on this computer.'
-    wrong_provider='Unknown provider. Choose a provider from the catalog.'
-    missing_base_url='Enter a base URL.'
-    config_folder='Could not find the app configuration folder.'
-    config_create='Could not create the app configuration folder.'
-    encode_settings='Could not encode settings.'
-    save_failed='Could not save provider settings. Existing settings were not replaced.'
-  }
-  $notices=0;$visibleNotices=0;$offscreenNotices=0;$insideNotices=0;$toast=$false;$errors=@()
-  $rb=$root.Current.BoundingRectangle;$work=[Windows.Forms.Screen]::FromHandle($hwnd).WorkingArea
-  $all=$root.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
-  foreach($e in $all){
-    try{
-      $label=$e.Current.Name
-      if(!$label){continue}
-      if($label.Contains($notice)){
-        $notices++;$b=$e.Current.BoundingRectangle
-        if($e.Current.IsOffscreen -or $b.Width -le 0 -or $b.Height -le 0){$offscreenNotices++}
-        else{
-          $visibleNotices++
-          $x=[int][Math]::Floor($b.X+$b.Width/2);$y=[int][Math]::Floor($b.Y+$b.Height/2)
-          if($rb.Contains([System.Windows.Point]::new($x,$y)) -and $work.Contains($x,$y)){$insideNotices++}
-        }
-      }
-      if($label.Contains('Model settings saved') -and !$e.Current.IsOffscreen){$toast=$true}
-      foreach($category in $known.Keys){if($label.Contains($known[$category])){$errors+=$category}}
-    }catch{}
-  }
-  [pscustomobject]@{noticeCount=$notices;visibleCount=$visibleNotices;offscreenCount=$offscreenNotices;centerInsideRootWorkCount=$insideNotices;toast=$toast;knownErrors=@($errors|Sort-Object -Unique)}|ConvertTo-Json -Depth 3 -Compress
-  exit 0
-}
-if($Operation -ceq 'model-tile-evidence'){
-  if($Name -or $Type -or $AutomationId -or $Value -or $ExactBounds){throw 'Synthetic model tile evidence does not accept a target'}
-  $count=0
-  $all=$root.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
-  foreach($button in $all){
-    try{
-      if($button.Current.ControlType -ne [System.Windows.Automation.ControlType]::Button -or $button.Current.IsOffscreen -or !$button.Current.IsEnabled){continue}
-      $b=$button.Current.BoundingRectangle
-      if($b.Width -le 0 -or $b.Height -le 0){continue}
-      $label=[string]$button.Current.Name
-      $provider=$label.Contains('OpenAI compatible');$model=$label.Contains('fixture-integrity-only')
-      $children=$button.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
-      foreach($child in $children){
-        if($child.Current.IsOffscreen){continue}
-        $label=[string]$child.Current.Name
-        if($label -ceq 'OpenAI compatible'){$provider=$true}
-        if($label -ceq 'fixture-integrity-only'){$model=$true}
-      }
-      if($provider -and $model){$count++}
-    }catch{}
-  }
-  [pscustomobject]@{visibleExactModelTileCount=$count}|ConvertTo-Json -Compress
-  exit 0
-}
-'@
-$before=@'
-$elements=Elements
-if ($Operation -eq 'snapshot')
-'@
-$driver=ReplaceExact $driver $before ($evidence+"`n"+$before)
+$trackedModelDriver='desktop/windows-service-probe/retained-model-uia-driver.ps1'
+if((git rev-parse "HEAD:$trackedModelDriver") -cne '44276fc0a9438b94c8063d1378ead52ea4bbdacf'){throw 'Exact tracked synthetic model driver identity mismatch'}
 $tool=Join-Path $rootPath 'owned-retained-model-driver.ps1'
-[IO.File]::WriteAllText($tool,$driver,[Text.UTF8Encoding]::new($false))
+python -c "import pathlib,subprocess,sys; pathlib.Path(sys.argv[2]).write_bytes(subprocess.check_output(['git','show','HEAD:'+sys.argv[1]]))" $trackedModelDriver $tool
+if($LASTEXITCODE){throw 'Exact tracked synthetic model driver extraction failed'}
 if((Get-FileHash -LiteralPath $tool -Algorithm SHA256).Hash.ToLowerInvariant() -cne 'a7de956da843534df8ba5f97dc21a8ef20829d1f4eaf83e917a722ab6575297a'){throw 'Exact test-only physical model driver hash mismatch'}
 foreach($path in @($tool,(Resolve-Path $installedFixture).Path)){
   $tokens=$null;$errors=$null
@@ -375,13 +274,24 @@ try{
     Stop-OwnedApp
     if(Test-Path -LiteralPath (Join-Path $actual 'uninstall.exe') -PathType Leaf){Uninstall}
   }finally{
-    try{Set-Clipboard -Value ([string]$priorClipboard) -ErrorAction Stop}
-    finally{
+    Set-Clipboard -Value ([string]$priorClipboard) -ErrorAction Stop
+  }
+}
+}finally{
+  Remove-Item Env:GH_TOKEN -ErrorAction SilentlyContinue
+  Remove-Item Env:GITHUB_TOKEN -ErrorAction SilentlyContinue
+  try{
+    if($downloadComplete){
       foreach($asset in $assets){
         $file=Get-Item -LiteralPath (Join-Path $candidate $asset.name)
         if($file.Length -ne $asset.size -or (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant() -cne $asset.sha){throw 'Exact retained asset bytes changed during model fixture'}
       }
-      AssertDraft
+    }
+  }finally{
+    try{AssertDraft}
+    finally{
+      try{if($extractCreated -and (Test-Path -LiteralPath $extract)){Remove-Item -LiteralPath $extract -Recurse -Force}}
+      finally{if($rootCreated -and (Test-Path -LiteralPath $rootPath)){Remove-Item -LiteralPath $rootPath -Recurse -Force}}
     }
   }
 }
