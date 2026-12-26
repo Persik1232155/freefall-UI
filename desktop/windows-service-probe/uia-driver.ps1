@@ -213,8 +213,8 @@ if($Operation -eq 'focus-evidence'){
 }
 $controlCandidates=@($elements | Where-Object { $_.Enabled -and (!$Type -or $_.Type -eq $Type) -and (!$AutomationId -or $_.Id -ceq $AutomationId) -and $(if ($Match -eq 'contains') { $_.Name -like "*$Name*" } else { $_.Name -eq $Name }) })
 if($ExactBounds){
-  $navIds=@{'Diagnostics'='nav-diagnostics';'Models & providers'='nav-models';'Assistant'='nav-assistant'}
-  if($Operation -cne 'click' -or !$navIds.ContainsKey($Name) -or $AutomationId -cne $navIds[$Name] -or $ExactBounds -cnotmatch '^-?\d+,-?\d+,\d+,\d+$'){throw 'Only exact observed owned navigation control bounds are permitted'}
+  $navIds=@{'Diagnostics'='nav-diagnostics';'Models & providers'='nav-models';'Assistant'='nav-assistant';'Verify'='check-integrity';'Copy report'='copy-diagnostics'}
+  if($Operation -cne 'click' -or $Type -cne 'Button' -or !$navIds.ContainsKey($Name) -or $AutomationId -cne $navIds[$Name] -or $ExactBounds -cnotmatch '^-?\d+,-?\d+,\d+,\d+$'){throw 'Only exact observed owned navigation control bounds are permitted'}
   $rectangles=@($controlCandidates|ForEach-Object {$_.Bounds -join ','}|Sort-Object -Unique)
   if($controlCandidates.Count -lt 1 -or $rectangles.Count -ne 1 -or $rectangles[0] -cne $ExactBounds){throw "Exact owned navigation controls disagreed: count $($controlCandidates.Count), distinct bounds $($rectangles.Count)"}
   $bounds=$controlCandidates[0].Bounds
