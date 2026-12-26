@@ -381,7 +381,36 @@ fn update_connection(state: &RunnerState, id: u64, port: Option<u16>, connection
     }
 }
 
-fn drain_brain(mut reader: impl Read, app: AppHandle, state: RunnerState, id: u64) {
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ExpenseSnapshot {
+    seq: u64,
+    reported: u64,
+    estimated: u64,
+    unknown: u64,
+    pending: u64,
+    reported_nano: u64,
+    estimated_nano: u64,
+}
+
+fn parse_expense(line: &str, nonce: &str) -> Option<ExpenseSnapshot> {
+    let json = line.strip_prefix("FREEFALL_COST_V1 ")?.strip_prefix(nonce)?.strip_prefix(' ')?;
+    if nonce.len() != 64 || json.len() > 512 { return None; }
+    let value: ExpenseSnapshot = serde_json::from_str(json.trim_end()).ok()?;
+    if value.seq == 0 || value.seq > 2_000_000 || [value.reported,value.estimated,value.unknown,value.pending].iter().any(|n|*n>1_000_000)
+        || value.reported_nano > 100_000_000_000_000 || value.estimated_nano > 100_000_000_000_000
+        || value.reported==0&&value.reported_nano!=0 || value.estimated==0&&value.estimated_nano!=0
+        || value.seq != 2*(value.reported+value.estimated+value.unknown)+value.pending {
+        return None;
+    }
+    Some(value)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ExpenseEvent { run_id: u64, snapshot: ExpenseSnapshot }
+
+fn drain_brain(mut reader: impl Read, app: AppHandle, state: RunnerState, id: u64, expense_nonce: Option<String>) {
     let mut line = Vec::new();
     let mut overflow = false;
     let mut buf = [0u8; 4096];
@@ -392,7 +421,12 @@ fn drain_brain(mut reader: impl Read, app: AppHandle, state: RunnerState, id: u6
             if byte == b'\n' {
                 if !overflow {
                     let text = String::from_utf8_lossy(&line);
-                    if let Some(d) = classify_failure(&text) { note_diagnostic(&app, &state, id, d); }
+                    if text.starts_with("FREEFALL_COST_V1 ") {
+                        if let Some(snapshot) = expense_nonce.as_deref().and_then(|nonce|parse_expense(&text,nonce)) {
+                            let eligible=state.0.lock().unwrap_or_else(|e|e.into_inner()).active.as_ref().is_some_and(|a|a.id==id&&a.fresh_core_approved&&(!a.desktop_requested||a.desktop_scope_approved));
+                            if eligible { let _=app.emit("freefall:cost",ExpenseEvent{run_id:id,snapshot}); }
+                        }
+                    } else if let Some(d) = classify_failure(&text) { note_diagnostic(&app, &state, id, d); }
                 }
                 line.clear();
                 overflow = false;
@@ -1055,16 +1089,19 @@ fn run(
         ("FREEFALL_DESKTOP_FRESH_CONSENT".into(), "1".into()),
     ]);
     let _ghost=crate::ghost_cursor::GhostRun::start(app,state,id,request.private_target.as_deref().is_some_and(|s|!s.trim().is_empty())).map(|(guard,env)|{client_env.extend(env);guard});
-    let brain_env = owned_brain_env(&request, provider_env, token);
+    let expense_nonce=owner_token().ok();
+    let mut brain_env = owned_brain_env(&request, provider_env, token);
+    if let Some(nonce)=expense_nonce.as_ref(){brain_env.push(("FREEFALL_COST_NONCE".into(),nonce.clone()));}
+    if matches!(companion.as_ref(),Some(OwnedCompanion::Service(_))){if let Some((_,url))=brain_env.iter().find(|(name,_)|name=="FREEFALL_OPENAI_COMPATIBLE_BASE_URL").cloned(){brain_env.push(("FREEFALL_COST_OPENCODE_SERVICE_URL".into(),url));}}
     let mut brain = start_brain(path, addr, config.path(), &brain_env)?;
     drop(brain_env);
     if let Some(reader) = brain.0.stdout.take() {
         let a = app.clone(); let s = state.clone();
-        thread::spawn(move || drain_brain(reader, a, s, id));
+        thread::spawn(move || drain_brain(reader, a, s, id, expense_nonce));
     }
     if let Some(reader) = brain.0.stderr.take() {
         let a = app.clone(); let s = state.clone();
-        thread::spawn(move || drain_brain(reader, a, s, id));
+        thread::spawn(move || drain_brain(reader, a, s, id, None));
     }
     let startup_seconds = if cfg!(windows) { 60 } else { 45 };
     let ready_by = Instant::now() + Duration::from_secs(startup_seconds);

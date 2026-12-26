@@ -9,6 +9,7 @@ import httpx
 
 from ._http import _safe_error_text
 from .base import Frame, Message, ProviderError, StreamTiming, parse_retry_after
+from .expense import begin, openai_estimate
 
 
 def image_part(frame: Frame):
@@ -38,6 +39,16 @@ class OpenAIResponses:
         self.base_url = base_url.rstrip("/")
 
     async def stream(self, messages: list[Message], *, images=(), tools=(), max_tokens=800):
+        ticket = begin()
+        self.expense_result = None
+        try:
+            async for delta in self._stream(messages, images=images, tools=tools, max_tokens=max_tokens):
+                yield delta
+        finally:
+            if ticket is not None:
+                ticket.end(self.expense_result)
+
+    async def _stream(self, messages: list[Message], *, images=(), tools=(), max_tokens=800):
         self.timing = StreamTiming()
         body = {
             "model": self.model,
@@ -88,6 +99,7 @@ class OpenAIResponses:
                         yield event["delta"]
                     elif kind == "response.completed":
                         self.timing.mark_done()
+                        self.expense_result = openai_estimate(f"{self.base_url}/responses", event["response"], body)
                         usage = event["response"].get("usage") or {}
                         self.timing.input_tokens = usage.get("input_tokens")
                         self.timing.output_tokens = usage.get("output_tokens")

@@ -1,0 +1,255 @@
+name: Windows expense next revision - compile and package verification only
+
+on:
+  push:
+    branches:
+      - verify-windows-expense-next
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: verify-windows-expense-next-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    if: github.repository == 'Persik1232155/freefall-UI' && github.ref == 'refs/heads/verify-windows-expense-next'
+    permissions:
+      contents: read
+      actions: read
+    runs-on: windows-2025
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: windows-core
+          run-id: 51879012729
+          github-token: ${{ github.token }}
+          repository: Persik1232155/freefall-UI
+          path: ${{ runner.temp }}/freefall-core
+      - name: Stage verified runtime on Windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($script in @('desktop/windows-service-probe/uia-driver.ps1','desktop/windows-service-probe/ghost-proof.ps1','desktop/windows-service-probe/fixture-editor.ps1')) {
+            $tokens=$null; $errors=$null
+            [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script).Path,[ref]$tokens,[ref]$errors) | Out-Null
+            if ($errors.Count -ne 0) { $errors | Format-List; throw "PowerShell syntax failed: $script" }
+            Write-Host "PASS native PowerShell parser: $script"
+          }
+          node --check desktop/windows-service-probe/gui-start.mjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node desktop/stop-terminal-test.cjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node desktop/expense-test.cjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $tar="$env:RUNNER_TEMP/freefall-core/windows-core.tar"
+          if((Get-FileHash -LiteralPath $tar -Algorithm SHA256).Hash.ToLowerInvariant() -ne '17bc81bdfd6919fa418d9b7795fcf807ebb168682b430b526344faefc5ca7e3a'){throw 'Exact previously validated upstream archive identity mismatch'}
+          New-Item -ItemType Directory -Force desktop/src-tauri/resources/core | Out-Null
+          tar -xf "$env:RUNNER_TEMP/freefall-core/windows-core.tar" -C desktop/src-tauri/resources/core
+          if ($LASTEXITCODE -ne 0) { throw 'Windows runtime unpack failed' }
+          node desktop/build-locales.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Localization validation failed' }
+          git diff --exit-code -- desktop/ui/locales
+          if ($LASTEXITCODE -ne 0) { throw 'Locale scripts are stale' }
+          python desktop/scripts/generate-windows-icon.py
+          if ($LASTEXITCODE -ne 0) { throw 'Windows icon generation failed' }
+          rustup toolchain install 1.101.0 --profile minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Rust setup failed' }
+          rustup override set 1.101.0
+      - name: Build pinned upstream with reviewed DesktopBackground source candidate and prior verified patches
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:RUSTUP_TOOLCHAIN = '1.101.0'
+          $source = Join-Path $env:RUNNER_TEMP 'core-src'
+          $patch = Join-Path $env:RUNNER_TEMP 'upstream-no-time-limit.patch'
+          python -c "import pathlib,subprocess,sys; pathlib.Path(sys.argv[1]).write_bytes(subprocess.check_output(['git','show','HEAD:desktop/core-patches/upstream-no-time-limit.patch']))" "$patch"
+          if ($LASTEXITCODE -ne 0) { throw 'Read reviewed timer patch failed' }
+          if ((Get-FileHash $patch -Algorithm SHA256).Hash.ToLowerInvariant() -ne '78e954c5a5ab084f900990597c459eeaf43274da5607acd8d3d4ad1dabe197d6') { throw 'Timer patch SHA mismatch' }
+          git -c advice.detachedHead=false -c core.autocrlf=false clone --depth=1 --branch v0.3.1 https://github.com/walidboulanouar/freefall.git "$source"
+          if ($LASTEXITCODE -ne 0) { throw 'Upstream checkout failed' }
+          if ((git -C "$source" rev-parse HEAD).Trim() -ne '88520b21c6afdb85ad616d3486ca6cf988a40eeb') { throw 'Upstream commit mismatch' }
+          git -C "$source" apply --check "$patch"
+          if ($LASTEXITCODE -ne 0) { throw 'Timer patch check failed' }
+          git -C "$source" apply "$patch"
+          if ($LASTEXITCODE -ne 0) { throw 'Timer patch failed' }
+          $observer = Join-Path $env:RUNNER_TEMP 'upstream-ghost-observer.patch'
+          python -c "import hashlib,pathlib,subprocess,sys; path='desktop/core-patches/upstream-ghost-client.patch'; content=subprocess.check_output(['git','show','HEAD:'+path]); assert hashlib.sha256(content).hexdigest()=='2603c509aa9976cc85dbe51ad4b0a7d631ebd11d6ac6a43132012ba0bb05f597'; pathlib.Path(sys.argv[1]).write_bytes(content); print('Reviewed observer source:',path)" "$observer"
+          if ($LASTEXITCODE -ne 0) { throw 'Read reviewed observer patch failed' }
+          if ((Get-FileHash $observer -Algorithm SHA256).Hash.ToLowerInvariant() -ne '2603c509aa9976cc85dbe51ad4b0a7d631ebd11d6ac6a43132012ba0bb05f597') { throw 'Observer patch SHA mismatch' }
+          git -C "$source" apply --check "$observer"
+          if ($LASTEXITCODE -ne 0) { throw 'Observer patch check failed' }
+          git -C "$source" apply "$observer"
+          if ($LASTEXITCODE -ne 0) { throw 'Observer patch failed' }
+          $fresh = Join-Path $env:RUNNER_TEMP 'upstream-fresh-consent.patch'
+          python -c "import hashlib,pathlib,subprocess,sys; content=subprocess.check_output(['git','show','HEAD:desktop/core-patches/upstream-fresh-consent.patch']); assert hashlib.sha256(content).hexdigest()=='b7e869a41530ac922804fed31ccd2cc0cdeedf76fac2e88301fe204f8ec5c1c8'; pathlib.Path(sys.argv[1]).write_bytes(content)" "$fresh"
+          if ($LASTEXITCODE -ne 0) { throw 'Read reviewed fresh consent patch failed' }
+          git -C "$source" apply --check "$fresh"
+          if ($LASTEXITCODE -ne 0) { throw 'Fresh consent patch check failed' }
+          git -C "$source" apply "$fresh"
+          if ($LASTEXITCODE -ne 0) { throw 'Fresh consent patch failed' }
+          $server = Join-Path $env:RUNNER_TEMP 'upstream-desktop-background-server.patch'
+          python -c "import hashlib,pathlib,subprocess,sys; b=subprocess.check_output(['git','show','HEAD:desktop/core-patches/upstream-desktop-background-server.patch']); assert hashlib.sha256(b).hexdigest()=='8d4b00c810cff7f7771f58a5531f6ecd690dc393448143b09c824d57174bbc36'; pathlib.Path(sys.argv[1]).write_bytes(b)" "$server"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git -C "$source" apply --check "$server"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git -C "$source" apply "$server"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $expense = Join-Path $env:RUNNER_TEMP 'upstream-desktop-expense.patch'
+          python -c "import hashlib,pathlib,subprocess,sys; b=subprocess.check_output(['git','show','HEAD:desktop/core-patches/upstream-desktop-expense.patch']); assert hashlib.sha256(b).hexdigest()=='e5073e30f099633b9250cfc8bca5e445daf487e91cd22725101d44d447098e31'; pathlib.Path(sys.argv[1]).write_bytes(b)" "$expense"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git -C "$source" apply --check "$expense"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git -C "$source" apply "$expense"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python desktop/scripts/apply-desktop-background-candidate.py "$source"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git -C "$source" diff --exit-code -- clients/Cargo.lock
+          if ($LASTEXITCODE -ne 0) { throw 'Unexpected upstream Cargo.lock change' }
+          python -c "import json,subprocess,sys; root,*patches=sys.argv[1:]; allowed={line.split(chr(9),2)[2] for p in patches for line in subprocess.check_output(['git','-C',root,'apply','--numstat',p],text=True).splitlines()}|set(json.load(open('desktop/desktop-background-candidate-upstream/manifest.json'))); changed=set(subprocess.check_output(['git','-C',root,'diff','--name-only','HEAD'],text=True).splitlines())|set(subprocess.check_output(['git','-C',root,'ls-files','--others','--exclude-standard'],text=True).splitlines()); assert changed==allowed and changed,(sorted(changed-allowed),sorted(allowed-changed)); print('Exact reviewed changed paths:',sorted(changed))" "$source" "$patch" "$observer" "$fresh" "$server" "$expense"
+          if ($LASTEXITCODE -ne 0) { throw 'Upstream reviewed patch path verification failed' }
+          git -C "$source" diff --check
+          if ($LASTEXITCODE -ne 0) { throw 'Reviewed patch diff failed' }
+          cargo test --manifest-path "$source/clients/Cargo.toml" --locked -p freefall-client-core --lib
+          if ($LASTEXITCODE -ne 0) { throw 'Core runner tests failed' }
+          $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $HOME '.cargo' }
+          $oldFlags = $env:RUSTFLAGS
+          $env:RUSTFLAGS = "-C target-feature=+crt-static --remap-path-prefix=$source=freefall --remap-path-prefix=$cargoHome=cargo"
+          cargo build --locked --release --manifest-path "$source/clients/Cargo.toml" -p freefall-windows --bin freefall-windows
+          if ($LASTEXITCODE -ne 0) { throw 'Patched Windows client build failed' }
+          $env:RUSTFLAGS = $oldFlags
+          $client = Join-Path $source 'clients/target/release/freefall-windows.exe'
+          $probeOut=@(& $client --desktop-status)
+          $probeCode=$LASTEXITCODE
+          if ($probeOut.Count -ne 1) { throw 'Unexpected desktop status protocol output' }
+          $probeLine=[string]$probeOut[0]
+          if ($probeCode -eq 0 -and $probeLine -ceq 'desktop-background-v1 available') {
+            Write-Host 'PASS actual candidate readiness probe: ordinary desktop available (no screen capture)'
+          } elseif ($probeCode -eq 2 -and $probeLine -cmatch '^desktop-background-v1 unavailable (windows_initialization_failed|desktop_station_unavailable|desktop_locked_or_secure|token_unverified|elevated_token|uiaccess_token|session_unavailable|integrity_unsupported|capture_initialization_failed|display_count_unsupported|capture_geometry_unavailable)$') {
+            Write-Host ('PASS actual candidate readiness probe: '+$Matches[1]+' (no screen capture)')
+          } else { throw 'Actual native readiness probe protocol failed' }
+          python -I "$source/scripts/ci/check_msi.py" imports "$client"
+          if ($LASTEXITCODE -ne 0) { throw 'Windows client DLL dependency check failed' }
+          python desktop/scripts/finish-windows-core.py "$source" desktop/src-tauri/resources/core/windows "$client" "$patch" "$observer" "$fresh" "$server" "$expense"
+          if ($LASTEXITCODE -ne 0) { throw 'Patched Windows runtime verification failed' }
+          if (!(Get-Content 'desktop/src-tauri/resources/core/CORE-BUILD.txt' | Where-Object { $_ -ceq 'Expense accounting patch SHA-256: e5073e30f099633b9250cfc8bca5e445daf487e91cd22725101d44d447098e31' })) { throw 'Expense patch provenance missing' }
+          $overlayHash=(Get-FileHash 'desktop/desktop-background-candidate-upstream/manifest.json' -Algorithm SHA256).Hash.ToLowerInvariant()
+          Add-Content -LiteralPath 'desktop/src-tauri/resources/core/CORE-BUILD.txt' -Value ('Desktop-background candidate overlay SHA-256: '+$overlayHash) -Encoding ascii
+          Write-Host ('DEV CANDIDATE SOURCE '+$env:GITHUB_SHA+' overlay '+$overlayHash)
+          $testDeps = Join-Path $env:RUNNER_TEMP 'core-test-deps'
+          python -m pip install --disable-pip-version-check --no-cache-dir --no-compile --only-binary=:all: --target "$testDeps" pytest==9.2.0 iniconfig==2.3.1 packaging==26.4 pluggy==1.7.0 pygments==2.21.0
+          if ($LASTEXITCODE -ne 0) { throw 'Offline test dependencies could not be staged' }
+          $py = (Resolve-Path 'desktop/src-tauri/resources/core/windows/runtime/brain/python/python.exe').Path
+          $env:PYTEST_DISABLE_PLUGIN_AUTOLOAD = '1'
+          & $py -I -B -c "import sys, importlib, pathlib; sys.path.insert(0,sys.argv[1]); bundled=pathlib.Path(sys.executable).parent/'Lib'/'site-packages'/'freefall'; modules=[importlib.import_module(n) for n in ('freefall.config','freefall.server.session','freefall.brain.loop','freefall.cli','freefall.providers.expense','freefall.providers._http','freefall.providers.openai_responses','freefall.decide')]; assert all(pathlib.Path(m.__file__).resolve().is_relative_to(bundled.resolve()) for m in modules); assert all(not pathlib.Path(m.__file__).with_suffix('.pyc').exists() and not list(pathlib.Path(m.__file__).parent.joinpath('__pycache__').glob(pathlib.Path(m.__file__).stem+'.*.pyc')) for m in modules); import pytest; raise SystemExit(pytest.main(['-q', '-p', 'no:cacheprovider', sys.argv[2]+'/tests/test_session_timeout.py', sys.argv[2]+'/tests/test_config_validation.py', sys.argv[2]+'/tests/test_takeover_recovery.py', sys.argv[2]+'/tests/test_gate_always_ask.py::test_a_no_is_a_no_with_confirmations_off', sys.argv[2]+'/tests/test_gate_always_ask.py::test_server_asks_with_confirmations_off', sys.argv[2]+'/tests/test_safety_decider_fallback.py',sys.argv[2]+'/tests/test_desktop_expense.py']))" "$testDeps" "$source"
+          if ($LASTEXITCODE -ne 0) { throw 'Offline brain timer and cancellation tests failed' }
+      - name: Prepare hash-pinned Windows OpenCode resource
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $manifest = "$env:RUNNER_TEMP/opencode-companion.manifest"
+          python desktop/scripts/prepare-opencode-companion-windows.py $manifest
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $resource = (Resolve-Path 'desktop/src-tauri/resources/opencode-companion').Path
+          python desktop/scripts/verify-opencode-companion-windows.py $resource $manifest
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:FREEFALL_SERVICE_COMPANION_TEST_PATH = "$resource/service-companion.mjs"
+          & "$resource/runtime/node.exe" desktop/opencode-companion-source/service-companion-test.mjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "FREEFALL_OPENCODE_MANIFEST=$manifest" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Native Windows compile and minimum offline regression gate
+        env:
+          FREEFALL_DESKTOP_BACKGROUND_CANDIDATE: "1"
+        shell: pwsh
+        working-directory: desktop/src-tauri
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cargo test --release --locked --features tauri/custom-protocol
+          if ($LASTEXITCODE -ne 0) { throw 'Native Windows tests failed' }
+          cargo build --release --locked --features tauri/custom-protocol
+          if ($LASTEXITCODE -ne 0) { throw 'Windows build failed' }
+      - name: Package actual Windows DEV NSIS (non-release)
+        env:
+          FREEFALL_DESKTOP_BACKGROUND_CANDIDATE: "1"
+        shell: pwsh
+        working-directory: desktop
+        run: |
+          $ErrorActionPreference = 'Stop'
+          npm install --prefix "$env:RUNNER_TEMP/freefall-tauri" --ignore-scripts --no-audit --no-fund --save-exact @tauri-apps/cli@2.13.1
+          if ($LASTEXITCODE -ne 0) { throw 'Tauri CLI install failed' }
+          & "$env:RUNNER_TEMP/freefall-tauri/node_modules/.bin/tauri.cmd" build --ci --bundles nsis -- --locked
+          if ($LASTEXITCODE -ne 0) { throw 'Windows packaging failed' }
+          $bootstrapperPaths = @(
+            'src-tauri/target/.tauri/MicrosoftEdgeWebview2Setup.exe'
+          )
+          foreach ($bootstrapper in $bootstrapperPaths) {
+            if (!(Test-Path -LiteralPath $bootstrapper -PathType Leaf)) { throw "Missing embedded WebView2 bootstrapper: $bootstrapper" }
+            $signature = Get-AuthenticodeSignature -LiteralPath $bootstrapper
+            if ($signature.Status -ne 'Valid' -or !$signature.SignerCertificate -or $signature.SignerCertificate.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false) -ne 'Microsoft Corporation') { throw "Microsoft WebView2 bootstrapper signature verification failed: $bootstrapper" }
+          }
+          $artifacts = @(Get-ChildItem src-tauri/target/release/bundle -Recurse -File | Where-Object { $_.Extension -in '.msi','.exe' })
+          if ($artifacts.Count -ne 1 -or $artifacts[0].Extension -ne '.exe') { throw 'Expected only one NSIS setup executable' }
+          $dest = "$env:RUNNER_TEMP/freefall-windows-candidate"
+          New-Item -ItemType Directory -Force $dest | Out-Null
+          foreach ($artifact in $artifacts) {
+            $name = 'Freefall-Desktop-0.5.8-expense-next-DEV-windows-x86_64-setup.exe'
+            Copy-Item $artifact.FullName (Join-Path $dest $name)
+            ((Get-FileHash $artifact.FullName -Algorithm SHA256).Hash.ToLowerInvariant() + "  " + $name) | Add-Content "$dest/SHA256SUMS-windows-0.5.8.txt"
+          }
+          Copy-Item src-tauri/resources/core/CORE-BUILD.txt "$dest/CORE-BUILD-windows.txt"
+          Copy-Item $env:FREEFALL_OPENCODE_MANIFEST "$dest/opencode-companion.manifest"
+      - name: Verify NSIS package payload and exact Tauri bundle token
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $candidate = "$env:RUNNER_TEMP/freefall-windows-candidate"
+          $extract = Join-Path $env:LOCALAPPDATA ("Temp/FreefallVerifiedCandidate-"+[guid]::NewGuid().ToString("N"))
+          New-Item -ItemType Directory -Path $extract | Out-Null
+          $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          icacls.exe $extract /inheritance:r /grant:r "*${sid}:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "FREEFALL_NSIS_EXTRACT=$extract" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          $setup = (Resolve-Path -LiteralPath (Join-Path $candidate 'Freefall-Desktop-0.5.8-expense-next-DEV-windows-x86_64-setup.exe')).Path
+          $setupDest = Join-Path $extract 'nsis'
+          New-Item -ItemType Directory -Path $setupDest | Out-Null
+          $seven = (Get-Command 7z.exe -ErrorAction SilentlyContinue).Source
+          if (!$seven) { $seven = Join-Path $env:ProgramFiles '7-Zip/7z.exe' }
+          & $seven x -y "-o$setupDest" $setup
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python desktop/scripts/verify-windows-candidate.py $extract $candidate $env:FREEFALL_OPENCODE_MANIFEST nsis
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Get-Content "$candidate/SHA256SUMS-windows-0.5.8.txt"
+          $apps=@(Get-ChildItem $setupDest -Recurse -File -Filter 'freefall-desktop.exe')
+          if($apps.Count -ne 1){throw 'Expected one NSIS app executable'}
+          $built=(Resolve-Path 'desktop/src-tauri/target/release/freefall-desktop.exe').Path
+          python -c "import hashlib,pathlib,sys; original=pathlib.Path(sys.argv[1]).read_bytes(); packaged=pathlib.Path(sys.argv[2]).read_bytes(); token=b'__TAURI_BUNDLE_TYPE_VAR_UNK'; replacement=b'__TAURI_BUNDLE_TYPE_VAR_NSS'; offset=original.find(token); assert offset>=0 and len(token)==len(replacement); expected=original[:offset]+replacement+original[offset+len(token):]; assert packaged==expected, 'NSIS app differs beyond the exact official Tauri bundle type token'; print('PASS exact compiled NSIS binary with sole official NSS token replacement, offset',offset,'packaged SHA256',hashlib.sha256(packaged).hexdigest())" "$built" "$($apps[0].FullName)"
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+      - name: Record verified expense-next package identity (no release publication)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $candidate = "$env:RUNNER_TEMP/freefall-windows-candidate"
+          $name='Freefall-Desktop-0.5.8-expense-next-DEV-windows-x86_64-setup.exe'
+          $file=Get-Item -LiteralPath (Join-Path $candidate $name)
+          $sha=(Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          Write-Host ('EXPENSE_NEXT_PACKAGE_VERIFIED source='+$env:GITHUB_SHA+' name='+$name+' bytes='+$file.Length+' sha256='+$sha)
+          Write-Host 'No release created, no paid inference executed. Verified artifact retained for authorized review.'
+      - name: Retain verified bytes as UNVERIFIED expense-next Actions artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: windows-expense-next-UNVERIFIED-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/freefall-windows-candidate/Freefall-Desktop-0.5.8-expense-next-DEV-windows-x86_64-setup.exe
+            ${{ runner.temp }}/freefall-windows-candidate/SHA256SUMS-windows-0.5.8.txt
+            ${{ runner.temp }}/freefall-windows-candidate/CORE-BUILD-windows.txt
+            ${{ runner.temp }}/freefall-windows-candidate/opencode-companion.manifest
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7

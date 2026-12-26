@@ -729,5 +729,14 @@
   "Whole-desktop background control requires exactly one active display. Set Windows to one display, then refresh.": "Kendali seluruh desktop di latar belakang memerlukan tepat satu layar aktif. Atur Windows ke satu layar lalu segarkan.",
   "Screen dimensions could not be verified. Check your Windows display settings, then refresh.": "Dimensi layar tidak dapat diverifikasi. Periksa pengaturan layar Windows lalu segarkan.",
   "No eligible ordinary app window is visible. Open the intended app on the active desktop and retry.": "Tidak ada jendela aplikasi biasa yang memenuhi syarat. Buka aplikasi yang dituju di desktop aktif lalu coba lagi.",
-  "Freefall could not verify a stable desktop frame. Keep the intended windows visible and retry.": "Freefall tidak dapat memverifikasi bingkai desktop yang stabil. Pastikan jendela yang dituju terlihat lalu coba lagi."
+  "Freefall could not verify a stable desktop frame. Keep the intended windows visible and retry.": "Freefall tidak dapat memverifikasi bingkai desktop yang stabil. Pastikan jendela yang dituju terlihat lalu coba lagi.",
+  "Task cost (USD)": "Biaya tugas (USD)",
+  "Session cost (USD)": "Biaya sesi (USD)",
+  "Awaiting cost data": "Menunggu data biaya",
+  "Cost unavailable": "Biaya tidak tersedia",
+  "Incomplete cost": "Biaya tidak lengkap",
+  "Provider-reported": "Dilaporkan penyedia",
+  "Estimated": "Perkiraan",
+  "Some requests have no reported cost.": "Sebagian permintaan tidak memiliki biaya yang dilaporkan.",
+  "API cost only; taxes, subscriptions and external charges are excluded.": "Hanya biaya API; pajak, langganan, dan biaya eksternal tidak termasuk."
 }

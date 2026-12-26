@@ -729,5 +729,14 @@
   "Whole-desktop background control requires exactly one active display. Set Windows to one display, then refresh.": "Для фонового управления всем рабочим столом нужен ровно один активный дисплей. Выберите один дисплей в Windows и обновите проверку.",
   "Screen dimensions could not be verified. Check your Windows display settings, then refresh.": "Не удалось проверить размеры экрана. Проверьте параметры дисплея Windows и обновите проверку.",
   "No eligible ordinary app window is visible. Open the intended app on the active desktop and retry.": "Не видно подходящих обычных окон приложений. Откройте нужное приложение на активном рабочем столе и повторите попытку.",
-  "Freefall could not verify a stable desktop frame. Keep the intended windows visible and retry.": "Freefall не удалось проверить стабильность кадра рабочего стола. Оставьте нужные окна видимыми и повторите попытку."
+  "Freefall could not verify a stable desktop frame. Keep the intended windows visible and retry.": "Freefall не удалось проверить стабильность кадра рабочего стола. Оставьте нужные окна видимыми и повторите попытку.",
+  "Task cost (USD)": "Расходы задачи (USD)",
+  "Session cost (USD)": "Расходы сеанса (USD)",
+  "Awaiting cost data": "Ожидание данных о стоимости",
+  "Cost unavailable": "Стоимость недоступна",
+  "Incomplete cost": "Неполная стоимость",
+  "Provider-reported": "По данным провайдера",
+  "Estimated": "Оценка",
+  "Some requests have no reported cost.": "Для некоторых запросов стоимость не сообщена.",
+  "API cost only; taxes, subscriptions and external charges are excluded.": "Только расходы на API; налоги, подписки и внешние расходы не включены."
 }

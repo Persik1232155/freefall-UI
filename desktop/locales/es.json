@@ -729,5 +729,14 @@
   "Whole-desktop background control requires exactly one active display. Set Windows to one display, then refresh.": "El control de todo el escritorio en segundo plano requiere exactamente una pantalla activa. Configura Windows con una pantalla y actualiza.",
   "Screen dimensions could not be verified. Check your Windows display settings, then refresh.": "No se pudieron verificar las dimensiones de pantalla. Revisa la configuración de pantalla de Windows y actualiza.",
   "No eligible ordinary app window is visible. Open the intended app on the active desktop and retry.": "No hay ninguna ventana de aplicación normal disponible. Abre la aplicación deseada en el escritorio activo y vuelve a intentarlo.",
-  "Freefall could not verify a stable desktop frame. Keep the intended windows visible and retry.": "Freefall no pudo verificar una imagen estable del escritorio. Mantén visibles las ventanas deseadas y vuelve a intentarlo."
+  "Freefall could not verify a stable desktop frame. Keep the intended windows visible and retry.": "Freefall no pudo verificar una imagen estable del escritorio. Mantén visibles las ventanas deseadas y vuelve a intentarlo.",
+  "Task cost (USD)": "Coste de la tarea (USD)",
+  "Session cost (USD)": "Coste de la sesión (USD)",
+  "Awaiting cost data": "Esperando datos de coste",
+  "Cost unavailable": "Coste no disponible",
+  "Incomplete cost": "Coste incompleto",
+  "Provider-reported": "Declarado por el proveedor",
+  "Estimated": "Estimado",
+  "Some requests have no reported cost.": "Algunas solicitudes no tienen coste declarado.",
+  "API cost only; taxes, subscriptions and external charges are excluded.": "Solo costes de API; no incluye impuestos, suscripciones ni cargos externos."
 }

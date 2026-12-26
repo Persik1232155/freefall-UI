@@ -729,5 +729,14 @@
   "Whole-desktop background control requires exactly one active display. Set Windows to one display, then refresh.": "Whole-desktop background control requires exactly one active display. Set Windows to one display, then refresh.",
   "Screen dimensions could not be verified. Check your Windows display settings, then refresh.": "Screen dimensions could not be verified. Check your Windows display settings, then refresh.",
   "No eligible ordinary app window is visible. Open the intended app on the active desktop and retry.": "No eligible ordinary app window is visible. Open the intended app on the active desktop and retry.",
-  "Freefall could not verify a stable desktop frame. Keep the intended windows visible and retry.": "Freefall could not verify a stable desktop frame. Keep the intended windows visible and retry."
+  "Freefall could not verify a stable desktop frame. Keep the intended windows visible and retry.": "Freefall could not verify a stable desktop frame. Keep the intended windows visible and retry.",
+  "Task cost (USD)": "Task cost (USD)",
+  "Session cost (USD)": "Session cost (USD)",
+  "Awaiting cost data": "Awaiting cost data",
+  "Cost unavailable": "Cost unavailable",
+  "Incomplete cost": "Incomplete cost",
+  "Provider-reported": "Provider-reported",
+  "Estimated": "Estimated",
+  "Some requests have no reported cost.": "Some requests have no reported cost.",
+  "API cost only; taxes, subscriptions and external charges are excluded.": "API cost only; taxes, subscriptions and external charges are excluded."
 }

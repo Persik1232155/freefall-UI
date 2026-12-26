@@ -21,7 +21,7 @@ function cleanTask(raw){
  return {id:raw.id,text:raw.text,config,created:typeof raw.created==='string'?raw.created.slice(0,40):'',name:typeof raw.name==='string'?raw.name.trim().slice(0,100):'',tag:typeof raw.tag==='string'?raw.tag.trim().slice(0,40):'',pinned:raw.pinned===true};
 }
 function cleanProfile(raw){if(!raw||typeof raw.id!=='string'||raw.id.length>120)return null;const model=cleanModel(raw.model);return model?{id:raw.id,model}:null}
-function cleanHistory(raw){const task=cleanTask(raw);return task?{...task,status:typeof raw.status==='string'?raw.status.slice(0,40):'finished',active:false,output:'',stored:true,ended:validDate(raw.ended),exitCode:validExit(raw.exitCode),durationMs:validDuration(raw.durationMs)}:null}
+function cleanHistory(raw){const task=cleanTask(raw);return task?{...task,status:typeof raw.status==='string'?raw.status.slice(0,40):'finished',active:false,output:'',stored:true,ended:validDate(raw.ended),exitCode:validExit(raw.exitCode),durationMs:validDuration(raw.durationMs),...(typeof Expense!=="undefined"&&Expense.clean(raw.cost)?{cost:Expense.clean(raw.cost)}:{})}:null}
 function listLocal(key,clean,max){return readLocal(key).map(clean).filter(Boolean).slice(-max)}
 function taskTitle(text){return text.trim().split(/\r?\n/)[0].slice(0,100)}
 function formatWhen(value){const time=new Date(value);return Number.isNaN(time.getTime())?L.t("Previous session"):time.toLocaleString(L.language(), {month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'})}

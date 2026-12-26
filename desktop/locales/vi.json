@@ -729,5 +729,14 @@
   "Whole-desktop background control requires exactly one active display. Set Windows to one display, then refresh.": "Điều khiển toàn bộ màn hình nền trong nền cần đúng một màn hình đang hoạt động. Chọn một màn hình trong Windows rồi làm mới.",
   "Screen dimensions could not be verified. Check your Windows display settings, then refresh.": "Không xác minh được kích thước màn hình. Hãy kiểm tra cài đặt màn hình Windows rồi làm mới.",
   "No eligible ordinary app window is visible. Open the intended app on the active desktop and retry.": "Không thấy cửa sổ ứng dụng thông thường phù hợp. Hãy mở ứng dụng cần dùng trên màn hình nền đang hoạt động rồi thử lại.",
-  "Freefall could not verify a stable desktop frame. Keep the intended windows visible and retry.": "Freefall không xác minh được khung hình màn hình nền ổn định. Hãy giữ các cửa sổ cần dùng hiển thị rồi thử lại."
+  "Freefall could not verify a stable desktop frame. Keep the intended windows visible and retry.": "Freefall không xác minh được khung hình màn hình nền ổn định. Hãy giữ các cửa sổ cần dùng hiển thị rồi thử lại.",
+  "Task cost (USD)": "Chi phí tác vụ (USD)",
+  "Session cost (USD)": "Chi phí phiên (USD)",
+  "Awaiting cost data": "Đang chờ dữ liệu chi phí",
+  "Cost unavailable": "Không có dữ liệu chi phí",
+  "Incomplete cost": "Chi phí chưa đầy đủ",
+  "Provider-reported": "Do nhà cung cấp báo cáo",
+  "Estimated": "Ước tính",
+  "Some requests have no reported cost.": "Một số yêu cầu không có chi phí được báo cáo.",
+  "API cost only; taxes, subscriptions and external charges are excluded.": "Chỉ tính chi phí API; không bao gồm thuế, đăng ký và phí bên ngoài."
 }

@@ -729,5 +729,14 @@
   "Whole-desktop background control requires exactly one active display. Set Windows to one display, then refresh.": "Tüm masaüstünü arka planda denetlemek için tam bir etkin ekran gerekir. Windows’u tek ekrana ayarlayıp yenileyin.",
   "Screen dimensions could not be verified. Check your Windows display settings, then refresh.": "Ekran boyutları doğrulanamadı. Windows ekran ayarlarını kontrol edip yenileyin.",
   "No eligible ordinary app window is visible. Open the intended app on the active desktop and retry.": "Uygun bir normal uygulama penceresi görünmüyor. İstenen uygulamayı etkin masaüstünde açıp yeniden deneyin.",
-  "Freefall could not verify a stable desktop frame. Keep the intended windows visible and retry.": "Freefall sabit bir masaüstü görüntüsünü doğrulayamadı. İstenen pencereleri görünür tutup tekrar deneyin."
+  "Freefall could not verify a stable desktop frame. Keep the intended windows visible and retry.": "Freefall sabit bir masaüstü görüntüsünü doğrulayamadı. İstenen pencereleri görünür tutup tekrar deneyin.",
+  "Task cost (USD)": "Görev maliyeti (USD)",
+  "Session cost (USD)": "Oturum maliyeti (USD)",
+  "Awaiting cost data": "Maliyet verileri bekleniyor",
+  "Cost unavailable": "Maliyet kullanılamıyor",
+  "Incomplete cost": "Eksik maliyet",
+  "Provider-reported": "Sağlayıcının bildirdiği",
+  "Estimated": "Tahmini",
+  "Some requests have no reported cost.": "Bazı isteklerin maliyeti bildirilmedi.",
+  "API cost only; taxes, subscriptions and external charges are excluded.": "Yalnızca API maliyeti; vergiler, abonelikler ve harici ücretler dahil değildir."
 }
