@@ -93,18 +93,103 @@ function NextIdleEvidence([IntPtr]$Handle){
   }
   Write-Host ('LAUNCHER_NEXT_IDLE_AX total='+$total+' offscreen='+$offscreen+' not_offscreen='+$visibleFlag+' positive='+$positive+' intersects_owned='+$intersects+' enabled_edit='+$enabledEdit+' owned_center_hit='+$ownedCenterHit+' unavailable='+$unavailable+' prompt_id='+$promptIds+' section_id='+$sectionIds+' clear_id='+$clearIds+' exact_label='+$labels)
 }
+function LauncherReadyClick([int]$TargetPid,[string]$Name,[string]$Id,[DateTime]$Deadline){
+  $allowed=@{'Diagnostics'='nav-diagnostics';'Copy report'='copy-diagnostics'}
+  if(!$allowed.ContainsKey($Name) -or $Id -cne $allowed[$Name]){throw 'Startup receipt action not allowlisted'}
+  while([DateTime]::UtcNow -lt $Deadline){
+    $snap=& powershell.exe -NoProfile -File $script:ReadyDriver -TargetPid $TargetPid -Operation snapshot 2>$null
+    if($LASTEXITCODE -ne 0){Start-Sleep -Milliseconds 400;continue}
+    try{$ui=$snap|ConvertFrom-Json}catch{Start-Sleep -Milliseconds 400;continue}
+    $c=@($ui.controls|Where-Object {$_.Enabled -and $_.Id -ceq $Id -and $_.Name -ceq $Name -and $_.Type -ceq 'Button' -and $_.Bounds[2] -ge 2 -and $_.Bounds[3] -ge 2})
+    $r=@($c|ForEach-Object {$_.Bounds -join ','}|Sort-Object -Unique)
+    if($c.Count -lt 1 -or $r.Count -ne 1){Start-Sleep -Milliseconds 400;continue}
+    $reply=& powershell.exe -NoProfile -File $script:ReadyDriver -TargetPid $TargetPid -Operation click -Name $Name -Type Button -AutomationId $Id -ExactBounds $r[0] 2>&1
+    if($LASTEXITCODE -ne 0){Start-Sleep -Milliseconds 400;continue}
+    try{$receipt=$reply|ConvertFrom-Json}catch{throw 'Startup physical action receipt invalid'}
+    if(!$receipt.ok -or $receipt.operation -cne 'click' -or $receipt.name -cne $Name -or $receipt.id -cne $Id -or $receipt.type -cne 'Button' -or $receipt.method -cne 'HitTestedNavClick' -or ($receipt.bounds -join ',') -cne $r[0]){throw 'Startup physical action receipt invalid'}
+    Write-Host ('LAUNCHER_READY_PHYSICAL_ACTION id='+$Id+' candidates='+$c.Count)
+    return
+  }
+  throw 'Startup physical action not verified'
+}
+function LauncherReadyReceipt([int]$TargetPid,[DateTime]$Deadline){
+  $sentinel='FREEFALL_NATIVE_LAUNCHER_READY_'+[guid]::NewGuid().ToString('N')
+  Set-Clipboard -Value $sentinel -ErrorAction Stop
+  if((Get-Clipboard -Raw -ErrorAction Stop) -cne $sentinel){throw 'Startup clipboard sentinel not established'}
+  LauncherReadyClick $TargetPid 'Copy report' 'copy-diagnostics' $Deadline
+  $copyDeadline=[DateTime]::UtcNow.AddSeconds(15)
+  if($copyDeadline -gt $Deadline){$copyDeadline=$Deadline}
+  while([DateTime]::UtcNow -lt $copyDeadline){
+    try{$raw=Get-Clipboard -Raw -ErrorAction Stop}catch{Start-Sleep -Milliseconds 250;continue}
+    if($null -eq $raw -or $raw -isnot [string] -or $raw -ceq $sentinel){Start-Sleep -Milliseconds 250;continue}
+    if($raw.Length -gt 16384){throw 'Startup report invalid'}
+    $lines=@($raw -split '\r?\n')
+    if($lines.Count -lt 3 -or $lines[0] -cne 'Freefall Desktop 0.5.8'){Start-Sleep -Milliseconds 250;continue}
+    $hotkeys=@($lines|Where-Object {$_.StartsWith('Global shortcut registered: ',[StringComparison]::Ordinal)})
+    $background=@($lines|Where-Object {$_.StartsWith('Desktop background: ',[StringComparison]::Ordinal)})
+    $active=@($lines|Where-Object {$_.StartsWith('Task active: ',[StringComparison]::Ordinal)})
+    if($hotkeys.Count -gt 1 -or $background.Count -gt 1 -or $active.Count -gt 1){throw 'Startup report ambiguous'}
+    if($hotkeys.Count -ne 1 -or $background.Count -ne 1 -or $active.Count -ne 1){Start-Sleep -Milliseconds 250;continue}
+    if($hotkeys[0] -cnotin @('Global shortcut registered: yes','Global shortcut registered: no') -or $background[0] -cnotmatch '^Desktop background: [a-z0-9_]{1,64}$' -or $active[0] -cnotin @('Task active: yes','Task active: no','Task active: unknown')){throw 'Startup report invalid'}
+    $registered=$hotkeys[0] -ceq 'Global shortcut registered: yes'
+    $elevated=$background[0] -ceq 'Desktop background: elevated_token'
+    $inactive=$active[0] -ceq 'Task active: no'
+    Write-Host ('LAUNCHER_READY_RECEIPT registered='+$registered+' elevated_token='+$elevated+' inactive='+$inactive)
+    if($active[0] -ceq 'Task active: yes' -or $background[0] -ceq 'Desktop background: ready'){throw 'Startup report unsafe readiness'}
+    return ($registered -and $elevated -and $inactive)
+  }
+  throw 'Startup fresh clipboard report not observed'
+}
+function WaitLauncherReady([int]$TargetPid){
+  $prior=Get-Clipboard -Raw -ErrorAction Stop
+  try{
+    $deadline=[DateTime]::UtcNow.AddSeconds(90)
+    LauncherPhase 'startup_diagnostics_open'
+    LauncherReadyClick $TargetPid 'Diagnostics' 'nav-diagnostics' $deadline
+    LauncherPhase 'startup_readiness_receipts'
+    for($attempt=0;$attempt -lt 8 -and [DateTime]::UtcNow -lt $deadline;$attempt++){
+      if(LauncherReadyReceipt $TargetPid $deadline){Write-Host 'PASS actual owned Diagnostics+Copy report confirms registered shortcut, elevated_token and inactive task before normal close';return}
+      Start-Sleep -Milliseconds 1000
+    }
+    throw 'Startup registered shortcut and exact unavailable readiness not observed'
+  }finally{Set-Clipboard -Value ([string]$prior) -ErrorAction Stop}
+}
+function OwnedVisibilityEvidence([System.Diagnostics.Process]$Process){
+  $alive=$false;$mainVisible=0;$mainHidden=0;$overlayVisible=0;$overlayHidden=0
+  if($Process){
+    $Process.Refresh();$alive=!$Process.HasExited
+    if($alive){
+      foreach($h in [FreefallLauncherFixture]::Owned([uint32]$Process.Id,'Freefall')){if([FreefallLauncherFixture]::IsWindowVisible($h)){$mainVisible++}else{$mainHidden++}}
+      foreach($h in [FreefallLauncherFixture]::Owned([uint32]$Process.Id,'Freefall command strip')){if([FreefallLauncherFixture]::IsWindowVisible($h)){$overlayVisible++}else{$overlayHidden++}}
+    }
+  }
+  Write-Host ('LAUNCHER_OWNED_VISIBILITY alive='+$alive+' main_visible='+$mainVisible+' main_hidden='+$mainHidden+' overlay_visible='+$overlayVisible+' overlay_hidden='+$overlayHidden)
+}
 function LauncherPhase([string]$Phase){$script:LauncherPhase=$Phase;Write-Host ('LAUNCHER_PHASE '+$Phase)}
 $editor=$null;$appProcess=$null
 $editState=Join-Path $FixtureRoot 'launcher-editor-state.txt'
 try{
+  $driverPath='desktop/windows-service-probe/uia-driver.ps1'
+  if((git rev-parse "HEAD:$driverPath") -cne 'e61277a266ee77ac74ae6e3e99a0cc24dfde1b65'){throw 'Startup exact native driver identity mismatch'}
+  git diff --exit-code -- $driverPath 2>$null|Out-Null
+  if($LASTEXITCODE){throw 'Startup exact native driver worktree mismatch'}
+  $script:ReadyDriver=(Resolve-Path -LiteralPath $driverPath).Path
   LauncherPhase 'app_start'
   $appProcess=Start-Process -FilePath $App -WorkingDirectory (Split-Path -Parent $App) -PassThru
   $main=FindOwned $appProcess.Id 'Freefall' $true 60
   LauncherPhase 'main_visible'
-  Start-Sleep -Seconds 2
+  WaitLauncherReady $appProcess.Id
+  LauncherPhase 'startup_ready_before_close'
+  $main=FindOwned $appProcess.Id 'Freefall' $true 10
+  $appProcess.Refresh();if($appProcess.HasExited){throw 'Owned shell exited before normal close'}
   if(![FreefallLauncherFixture]::PostMessage($main,0x10,[IntPtr]::Zero,[IntPtr]::Zero)){throw 'Normal owned main-window close was not delivered'}
+  LauncherPhase 'normal_close_delivered'
   $null=FindOwned $appProcess.Id 'Freefall' $false 20
+  LauncherPhase 'main_hidden'
   $null=FindOwned $appProcess.Id 'Freefall command strip' $false 20
+  LauncherPhase 'overlay_hidden'
+  $appProcess.Refresh();if($appProcess.HasExited){throw 'Owned shell exited after normal close'}
+  OwnedVisibilityEvidence $appProcess
   LauncherPhase 'main_and_overlay_hidden'
   $editorScript=(Resolve-Path 'desktop/windows-service-probe/fixture-editor.ps1').Path
   $editor=Start-Process -FilePath 'powershell.exe' -ArgumentList ('-NoProfile -File "'+$editorScript+'" -OutputPath "'+$editState+'"') -PassThru
@@ -158,6 +243,19 @@ try{
   Write-Host 'PASS second actual global shortcut closed command strip without opening main or changing fixture editor'
 }catch{
   $known=[ordered]@{
+    driver_identity='Startup exact native driver identity mismatch'
+    driver_worktree='Startup exact native driver worktree mismatch'
+    startup_allowlist='Startup receipt action not allowlisted'
+    startup_action_receipt='Startup physical action receipt invalid'
+    startup_action='Startup physical action not verified'
+    startup_sentinel='Startup clipboard sentinel not established'
+    startup_report_invalid='Startup report invalid'
+    startup_report_ambiguous='Startup report ambiguous'
+    startup_report_unsafe='Startup report unsafe readiness'
+    startup_report_copy='Startup fresh clipboard report not observed'
+    startup_not_ready='Startup registered shortcut and exact unavailable readiness not observed'
+    exit_before_close='Owned shell exited before normal close'
+    exit_after_close='Owned shell exited after normal close'
     ambiguous_window='Ambiguous owned native window'
     foreground='Exact synthetic fixture foreground could not be verified'
     ax_root='Owned command strip accessibility root missing'
@@ -177,6 +275,7 @@ try{
   if($_.Exception.Message.StartsWith('Expected owned native window visibility not observed:',[StringComparison]::Ordinal)){$category='window_visibility_timeout'}
   $phase=if($script:LauncherPhase){$script:LauncherPhase}else{'before_app'}
   Write-Host ('ACTUAL_LAUNCHER_DIAGNOSTIC category='+$category+' phase='+$phase+' exception_type='+$_.Exception.GetType().Name+' source_line='+[int]$_.InvocationInfo.ScriptLineNumber)
+  try{OwnedVisibilityEvidence $appProcess}catch{Write-Host 'LAUNCHER_OWNED_VISIBILITY unavailable=true'}
   throw 'Actual owned launcher diagnostic failed'
 }finally{
   if($editor -and !$editor.HasExited){Stop-Process -Id $editor.Id -Force;[void]$editor.WaitForExit(10000)}
