@@ -64,6 +64,10 @@ jobs:
             if ($errors.Count -ne 0) { $errors | Format-List; throw "PowerShell syntax failed: $script" }
             Write-Host "PASS native PowerShell parser: $script"
           }
+          node --check desktop/windows-service-probe/gui-start.mjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node desktop/stop-terminal-test.cjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           New-Item -ItemType Directory -Force desktop/src-tauri/resources/core | Out-Null
           tar -xf "$env:RUNNER_TEMP/freefall-core/windows-core.tar" -C desktop/src-tauri/resources/core
           if ($LASTEXITCODE -ne 0) { throw 'Windows runtime unpack failed' }
@@ -370,6 +374,8 @@ jobs:
             $env:FREEFALL_VISION_ASSETS = $vision
             $env:FREEFALL_VISION_SERVER = $servers[0].FullName
             & $nodes[0].FullName desktop/windows-service-probe/gui-start.mjs real
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            & $nodes[0].FullName desktop/windows-service-probe/gui-start.mjs stop
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
             if ($msiFailure) { throw "MSI verification remained incomplete: $msiFailure" }
           } finally {

@@ -11,7 +11,7 @@ import {groundedEditorField} from './grounded-editor.mjs';
 assert.equal(process.platform,'win32');
 assert.equal(process.env.GITHUB_ACTIONS,'true');assert.equal(process.env.FREEFALL_CI_LOOPBACK_GUARD,'1');
 const probe=path.resolve(process.env.FREEFALL_WIN_PROBE),oldCLI=path.resolve(process.env.FREEFALL_OPENCODE_230),desktop=path.resolve(process.env.FREEFALL_WIN_DESKTOP),python=path.resolve(process.env.FREEFALL_WIN_CORE_PYTHON),managedCLI=path.resolve(process.env.FREEFALL_WIN_MANAGED_CLI),analyzer=path.resolve('desktop/windows-service-probe/verify-image.py'),editorBinary=path.resolve(process.env.FREEFALL_WIN_EDITOR);
-const phase=process.argv[2]||'action';assert(['action','decline','real'].includes(phase));const real=phase==='real';
+const phase=process.argv[2]||'action';assert(['action','decline','real','stop'].includes(phase));const real=phase==='real';
 const hostHome=await realpath(process.env.USERPROFILE),hostTemp=await realpath(path.join(process.env.LOCALAPPDATA,'Temp'));
 assert(hostTemp.toLowerCase().startsWith(hostHome.toLowerCase()+path.sep),'Synthetic CI temp must be inside current disposable Windows profile');
 const fixture=spawnSync(probe,['--fixture-root'],{encoding:'utf8',windowsHide:true,timeout:10000,env:{...process.env,TEMP:hostTemp,TMP:hostTemp}});assert.equal(fixture.status,0,fixture.stderr);
@@ -30,6 +30,10 @@ const gateway=http.createServer(async(req,res)=>{try{
  assert.equal(req.url,'/v1/chat/completions');assert.equal(body.model,wireID);assert.equal(req.headers.authorization,'Bearer '+key);assert.equal(body.tools?.length??0,0);gatewayStage='body-attested';
  const parts=body.messages.flatMap(m=>Array.isArray(m.content)?m.content:[]).filter(p=>p.type==='image_url');const imageWire=parts.at(-1)?.image_url?.url;assert(/^data:image\/(?:png|jpeg);base64,/.test(imageWire||''));
  const parsed=spawnSync(python,['-I','-B',analyzer],{input:Buffer.from(imageWire.split(',')[1],'base64'),encoding:'utf8',timeout:12000,windowsHide:true,env});assert.equal(parsed.status,0,'Native screenshot failed strict synthetic editor marker/field check');const location=JSON.parse(parsed.stdout);assert(Number.isInteger(location.x)&&Number.isInteger(location.y));captured.push({width:location.width,height:location.height,marker:location.marker,field:location.field,tools:0,image:true});gatewayStage='image-attested';
+ if(phase==='stop'&&n<=2){
+   assert.equal(await readFile(editorFile,'utf8'),'','Unexpected stop fixture editor action');
+   res.writeHead(200,{'Content-Type':'text/event-stream'});res.once('close',()=>{closed++;});res.flushHeaders();gatewayStage='held-for-stop';return;
+ }
  if(real){
    assert(llamaURL,'Verified local vision runtime is not ready');gatewayStage='local-vision-request';const started=Date.now();
    const reply=await fetch(llamaURL+'/v1/chat/completions',{method:'POST',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:raw,signal:AbortSignal.timeout(300000)});
@@ -37,7 +41,9 @@ const gateway=http.createServer(async(req,res)=>{try{
    res.writeHead(200,{'Content-Type':'text/event-stream'});let chunks=0,done=false,tail='';for await(const chunk of reply.body){const bytes=Buffer.from(chunk);tail=(tail+bytes.toString('utf8')).slice(-32768);chunks++;if(tail.includes('data: [DONE]'))done=true;if(!res.destroyed)res.write(bytes);}if(!res.destroyed)res.end();
    receipts.push({status:reply.status,done,chunks,elapsedMs:Date.now()-started,image:true,tools:0});assert(done&&chunks>0);gatewayStage='local-vision-response';return;
  }
- const value=await readFile(editorFile,'utf8');let response;if(n===1){assert.equal(value,'');const target=groundedEditorField(body,location.fieldBounds);captured.at(-1).element={id:target.id,x:target.x,y:target.y,role:'field'};console.log('PASS actual exact native element row and verified image field geometry',JSON.stringify(captured.at(-1).element));response='type #'+target.id+' "'+expected+'"\n';}else{assert.equal(value,expected,'Native editor state did not change before next model turn');response='done "Synthetic editor verified"\n';}
+ const value=await readFile(editorFile,'utf8');let response;
+ if(phase==='stop'){assert(n>=3&&n<=10&&value==='','Bounded native invalid-DSL fixture exceeded or target changed');const target=groundedEditorField(body,location.fieldBounds);captured.at(-1).element={id:target.id,x:target.x,y:target.y,role:'field'};response='qa_invalid_command #'+target.id+'\n';}
+ else if(n===1){assert.equal(value,'');const target=groundedEditorField(body,location.fieldBounds);captured.at(-1).element={id:target.id,x:target.x,y:target.y,role:'field'};console.log('PASS actual exact native element row and verified image field geometry',JSON.stringify(captured.at(-1).element));response='type #'+target.id+' "'+expected+'"\n';}else{assert.equal(value,expected,'Native editor state did not change before next model turn');response='done "Synthetic editor verified"\n';}
  res.writeHead(200,{'Content-Type':'text/event-stream'});res.once('close',()=>{closed++;});const send=(delta,finish=null)=>res.write('data: '+JSON.stringify({id:'fixture',object:'chat.completion.chunk',created:0,model:wireID,choices:[{index:0,delta,finish_reason:finish}]})+'\n\n');
  send({role:'assistant',content:response});send({},'stop');res.write('data: '+JSON.stringify({id:'fixture',object:'chat.completion.chunk',created:0,model:wireID,choices:[],usage:{prompt_tokens:10,completion_tokens:2,total_tokens:12}})+'\n\n');res.end('data: [DONE]\n\n');ended++;gatewayStage='deterministic-response-ended';
 
@@ -210,6 +216,49 @@ try{
    }
    throw Error('Independent native editor action timed out after actual consent state: '+JSON.stringify(lastInfo||{gateway:gatewayEvidence()}));
  };
+
+ const copyCurrentNativeOutcome=async()=>{
+   await click('Diagnostics','Button');await eventually(()=>found('Copy report','Button','exact','copy-diagnostics').length===1,'Native diagnostic report action');
+   const sentinel='FREEFALL SYNTHETIC REPORT '+randomBytes(12).toString('hex'),clipEnv={...process.env,FREEFALL_TRANSCRIPT_SENTINEL:sentinel};
+   const ps=cmd=>spawnSync(powershell,['-NoProfile','-STA','-NonInteractive','-Command',cmd],{encoding:'utf8',timeout:10000,windowsHide:true,env:clipEnv});
+   assert.equal(ps("$ErrorActionPreference='Stop';Set-Clipboard -Value $env:FREEFALL_TRANSCRIPT_SENTINEL").status,0);
+   try{
+     await click('Copy report','Button','exact','copy-diagnostics');
+     const classify="$ErrorActionPreference='Stop';$t=Get-Clipboard -Raw;if(!$t -or $t -ceq $env:FREEFALL_TRANSCRIPT_SENTINEL){exit 2};if($t.Length -gt 4096 -or !$t.StartsWith('Freefall Desktop 0.5.8')){exit 3};$a=[regex]::Match($t,'(?m)^Task active: (yes|no|unknown)\\r?$');$r=[regex]::Match($t,'(?m)^Current task run: (none|[1-9][0-9]{0,14})\\r?$');$i=[regex]::Match($t,'(?m)^Current task terminal run: (none|[1-9][0-9]{0,14})\\r?$');$o=[regex]::Match($t,'(?m)^Current task terminal outcome: (none|stopped|exited|error)\\r?$');if(!$a.Success -or !$r.Success -or !$i.Success -or !$o.Success){exit 4};[pscustomobject]@{active=$a.Groups[1].Value;run=$r.Groups[1].Value;terminal=$i.Groups[1].Value;outcome=$o.Groups[1].Value}|ConvertTo-Json -Compress";
+     return await eventually(()=>{const q=ps(classify);if(q.status===2)return false;assert.equal(q.status,0,'Native sanitized report classification failed');return JSON.parse(q.stdout.trim());},'Fresh sanitized native terminal report',10000);
+   }finally{ps("$ErrorActionPreference='Stop';Set-Clipboard -Value ''");}
+ };
+ const verifyHeldStop=async(method,n,previous=null)=>{
+   await eventually(()=>{const info=freshApprovalInfo();if(issues.length||info.labels?.includes('Error'))throw Error('Native stop fixture failed before Stop');return info.modal==='closed'&&calls===n&&captured.length===n&&gatewayStage==='held-for-stop'&&found('Stop','Button','exact','stop-task').length===1;},'Actual held native request and visible Stop',90000);
+   assert.equal(await readFile(editorFile,'utf8'),'');assert.equal(ended,0);assert.equal(closed,n-1);
+   const active=await copyCurrentNativeOutcome();assert.equal(active.active,'yes');assert(/^[1-9][0-9]*$/.test(active.run));assert.equal(active.terminal,'none');assert.equal(active.outcome,'none');if(previous!==null)assert(Number(active.run)>Number(previous),'Old native stopped receipt survived new task');
+   await click('Assistant','Button');await eventually(()=>found('Stop','Button','exact','stop-task').length===1,'Actual composer restored with Stop');
+   if(method==='composer')await click('Stop','Button','exact','stop-task');else{const r=uia('escape-stop','Stop','Button','exact','','stop-task');assert(r.ok&&r.id==='stop-task'&&r.method==='native-escape-twice');console.log('PASS native focused Escape twice');}
+   await eventually(()=>{const items=controls();return !modalTitle(items)&&!items.some(x=>x.Id==='stop-task'&&x.Enabled)&&items.some(x=>x.Id==='footer-status'&&x.Name==='Stopped')&&items.some(x=>x.Id!=='footer-status'&&x.Name==='Stopped')&&!items.some(x=>x.Name==='Error'&&x.Type==='Text');},'Actual distinct native Stopped status and footer',30000);
+   await eventually(()=>closed===n,'Actual held peer EOF after Stop',30000);await wait(1800);
+   assert.equal(calls,n);assert.equal(captured.length,n);assert.equal(closed,n);assert.equal(ended,0);assert.equal(issues.length,0);assert.equal(await readFile(editorFile,'utf8'),'');
+   const terminalReceipts=await originalTerminalReceipts();assert(terminalReceipts.available&&terminalReceipts.owner&&terminalReceipts.accepted&&terminalReceipts.commandsOk===0&&terminalReceipts.commandsFailed===0,'No-action original terminal receipt not verified');
+   const terminal=await copyCurrentNativeOutcome();assert.deepEqual(terminal,{active:'no',run:active.run,terminal:active.run,outcome:'stopped'});
+   console.log('PASS actual installed Windows '+method+' Stop: matching native run, old terminal cleared, peer EOF, quiet, no action and distinct visible Stopped',JSON.stringify({active,terminal,calls,closed,terminalReceipts}));return active.run;
+ };
+ const nextScopedTask=async(previousCalls,reference)=>{
+   await click('New task','Button');await waitText('Assistant');
+   assert.equal(calls,previousCalls);coreApproved=false;
+   await eventually(()=>found('Your task','Edit','exact','prompt').length===1,'Clean native task composer');
+   await type('Your task','Type exactly FREEFALL TEST OK into the open editor field. Finish when the text is present.','prompt');
+   assert(attestEditor());assert.equal(await readFile(editorFile,'utf8'),'');
+   await click('Start','Button','exact','start-task');await dialog('Start task?','Start task',[reference,recipient,'Task timeout: 300 seconds','separate native screen-sharing consent']);assert.equal(calls,previousCalls);await click('Start task','Button','exact','dialog-confirm');
+   await dialog('OpenCode service remote consent','Allow this recipient',[providerID,modelAlias,wireID,recipient,'2.6.7','compatible OpenCode runtime','No screen capture or model inference starts before you accept','Original Freefall consent and stop controls still apply']);assert.equal(calls,previousCalls);await click('Allow this recipient','Button','exact','dialog-confirm');
+   await coreConsentState();assert.equal(calls,previousCalls);assert(attestEditor());coreApproved=true;await click('Allow this recipient','Button','exact','dialog-confirm');
+ };
+ const verifyInvalidTerminal=async(previous)=>{
+   await eventually(()=>{const items=controls();return !modalTitle(items)&&items.some(x=>x.Name==='Error'&&x.Type!=='Button')&&!items.some(x=>x.Id==='stop-task'&&x.Enabled)&&items.some(x=>x.Id==='footer-status'&&x.Name!=='Stopped')&&!items.some(x=>x.Name==='Stopped'&&x.Type==='Text');},'Actual invalid DSL shows Error rather than stale Stopped',120000);
+   await eventually(()=>calls>=3&&closed===calls&&ended===calls-2,'Bounded invalid DSL requests closed',30000);
+   const n=calls;await wait(1800);assert.equal(calls,n);assert(n<=10&&issues.length===0);assert.equal(captured.length,n);assert(captured.slice(2).every(x=>x.element?.role==='field'));assert.equal(await readFile(editorFile,'utf8'),'');
+   const terminalReceipts=await originalTerminalReceipts();assert(terminalReceipts.available&&terminalReceipts.owner&&terminalReceipts.accepted&&terminalReceipts.commandsOk===0,'Invalid command affected native editor');
+   const terminal=await copyCurrentNativeOutcome();assert.equal(terminal.active,'no');assert.equal(terminal.run,terminal.terminal);assert(Number(terminal.run)>Number(previous));assert.equal(terminal.outcome,'error');
+   console.log('PASS actual installed Windows invalid DSL terminal Error, no stale Stopped or native side effect',JSON.stringify({terminal,calls:n,ended,closed,terminalReceipts}));
+ };
  const coreConsentState=async()=>{
    let lastSignal='',lastCount='',lastCountAt=0;
    const state=await eventually(()=>{
@@ -287,7 +336,7 @@ try{
     console.log('PASS actual installed Windows WebView2 app using genuine native UIA controls: legacy saved connection, managed 2.6.7 selection, Start, exact native remote sharing consent, refusal, no capture or model call');
  }else{
     await click('Allow this recipient','Button','exact','dialog-confirm');await coreConsentState();assertNoModelCalls();assert(attestEditor(),'Exact synthetic editor identity changed before original sharing consent');assert.equal(await readFile(editorFile,'utf8'),'');
-if(!real){
+if(!real&&phase!=='stop'){
       const knownStages=new Set(['launched','drawing-loaded','compiled','baseline','pointer-unavailable','pre-consent-visible','pre-consent-absent','ready','finished']);
       let observerStderr='',observerSpawnError=false,stage='none';
       const started=Date.now();
@@ -311,6 +360,13 @@ if(!real){
       await writeFile(path.join(root,'ghost-armed'),'consent');
     }
     coreApproved=true;await click('Allow this recipient','Button','exact','dialog-confirm');
+    if(phase==='stop'){
+      const prior=await verifyHeldStop('composer',1);
+      await nextScopedTask(1,reference);
+      const next=await verifyHeldStop('escape',2,prior);
+      await nextScopedTask(2,reference);
+      await verifyInvalidTerminal(next);
+    }else{
     await awaitNativeEditorAction();
     assert(calls>=1&&captured.length>=1&&captured.every(c=>c.image&&c.tools===0));
     if(found('Stop','Button','exact','stop-task').length===1){try{await eventually(()=>found('Stop','Button','exact','stop-task').length===0,'Native task completion',real?90000:20000);}catch{if(found('Stop','Button','exact','stop-task').length===1){await click('Stop','Button','exact','stop-task');await eventually(()=>found('Stop','Button','exact','stop-task').length===0,'Native task stop',30000);}}}
@@ -319,6 +375,7 @@ if(!real){
     if(ghostProbe){await writeFile(path.join(root,'ghost-stop'),'stop');await Promise.race([once(ghostProbe,'exit'),wait(8000)]);assert.equal(ghostProbe.exitCode,0,'Native ghost proof process failed');const ghost=JSON.parse(await readFile(path.join(root,'ghost-result.json'),'utf8'));console.log('Native Windows ghost evidence',JSON.stringify(ghost));assert(ghost.visible>0&&ghost.painted>0&&ghost.clickThrough>0&&ghost.pointerStable&&ghost.notFocused&&!ghost.multiple&&!ghost.preConsent,'Native visual cursor verification incomplete');}
     const terminalReceipts=await originalTerminalReceipts();console.log('Native original terminal action receipts',JSON.stringify(terminalReceipts));
     if(!real){assert(captured[0].element&&captured[0].element.role==='field','Exact grounded native field receipt missing');assert(terminalReceipts.available&&terminalReceipts.owner&&terminalReceipts.accepted&&terminalReceipts.commandsOk>=1&&terminalReceipts.commandsFailed===0,'Actual original native command receipt not verified');}
+    }
  }
  await click('OpenCode sync');await waitText('Enable synchronization');
  const toggle=found('Enable synchronization','CheckBox','exact','opencode-sync');assert.equal(toggle.length,1);assert.equal(toggle[0].Toggle,'On');

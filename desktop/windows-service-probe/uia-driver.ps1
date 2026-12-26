@@ -1,6 +1,6 @@
 param(
   [Parameter(Mandatory=$true)][int]$TargetPid,
-  [Parameter(Mandatory=$true)][ValidateSet('snapshot','click','type','select','selected','core-diagnostic')][string]$Operation,
+  [Parameter(Mandatory=$true)][ValidateSet('snapshot','click','type','select','selected','core-diagnostic','escape-stop')][string]$Operation,
   [string]$Name='',
   [ValidateSet('','Button','Edit','ComboBox','Text','CheckBox','Hyperlink','ListItem')][string]$Type='',
   [ValidateSet('exact','contains')][string]$Match='exact',
@@ -29,9 +29,9 @@ public static class NativeFixtureFocus {
  [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr h,StringBuilder text,int n);
  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h,out Bounds rect); 
  [StructLayout(LayoutKind.Sequential)] public struct Point {public int X,Y;}
- [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+ [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
  [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point p);
- [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h,uint flags);
+ [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr h,uint flags);
  [DllImport("user32.dll")] static extern bool GetCursorPos(out Point p);
  [DllImport("user32.dll")] static extern bool SetCursorPos(int x,int y);
  [DllImport("user32.dll")] static extern void mouse_event(uint flags,uint dx,uint dy,uint data,UIntPtr extra);
@@ -283,6 +283,17 @@ switch ($Operation) {
     [System.Windows.Forms.SendKeys]::SendWait('{HOME}{DOWN}{DOWN}{DOWN}{ENTER}')
     Start-Sleep -Milliseconds 150
     $selectedValue=VerifyTimeoutChoice
+  }
+  'escape-stop' {
+    if($Name -cne 'Stop' -or $Type -cne 'Button' -or $AutomationId -cne 'stop-task'){throw 'Only exact synthetic composer Stop Escape is permitted'}
+    [void][NativeFixtureFocus]::SetForegroundWindow($hwnd)
+    $element.SetFocus()
+    if([NativeFixtureFocus]::GetAncestor([NativeFixtureFocus]::GetForegroundWindow(),2) -ne $hwnd){throw 'Synthetic Freefall focus was not established'}
+    [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+    Start-Sleep -Milliseconds 120
+    if([NativeFixtureFocus]::GetAncestor([NativeFixtureFocus]::GetForegroundWindow(),2) -ne $hwnd){throw 'Synthetic Freefall focus changed before second Escape'}
+    [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+    $method='native-escape-twice'
   }
   'selected' {$selectedValue=VerifyTimeoutChoice}
 }
