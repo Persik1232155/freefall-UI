@@ -319,10 +319,15 @@ try{
    console.log('PASS unsupported Windows PID rejected before consent or model access');
    await type('Application name','FreefallCoreFixtureEditor.exe','private-target');
    await eventually(()=>found('Task timeout','ComboBox','exact','timeout').length===1,'Native task timeout selector');
-   const selected=uia('select','Task timeout','ComboBox','exact','300 seconds','timeout');
-   assert(selected.ok&&selected.id==='timeout'&&selected.selectedValue==='300 seconds','Native selected timeout attestation');
-   await eventually(()=>uia('selected','Task timeout','ComboBox','exact','300 seconds','timeout').selectedValue==='300 seconds','Collapsed native selected timeout');
-   console.log('PASS native selected timeout 300 seconds');
+   try{
+     const timeout=op=>uia(op,'Task timeout','ComboBox','exact','300 seconds','timeout');
+     const selected=timeout('select');
+     const exact=r=>r.ok&&r.id==='timeout'&&r.selectedValue==='300 seconds'&&r.timeoutDetails?.found===true&&r.timeoutDetails.expanded==='Collapsed'&&r.timeoutDetails.foreground===true&&r.timeoutDetails.focused===true&&(r.timeoutDetails.valueLabel==='300 seconds'||r.timeoutDetails.selectionLabel==='300 seconds');
+     assert(exact(selected)&&['ExactNativeSelectionItem','ExactNativeOptionInvoke','FocusCheckedObservedOptionOrder','AlreadyExactNativeSelection'].includes(selected.method),'Native exact timeout selection attestation');
+     const fresh=timeout('selected');assert(exact(fresh)&&fresh.method==='FreshNativeActualSelection','Fresh native collapsed timeout exact readback');
+     console.log('PASS native selected timeout 300 seconds',JSON.stringify({method:selected.method,observed:fresh.timeoutDetails}));
+   }catch(err){let evidence=null;try{evidence=uia('timeout-evidence','Task timeout','ComboBox','exact','300 seconds','timeout')}catch{}console.log('Native timeout selection mismatch evidence',JSON.stringify(evidence));throw err}
+
  }
  await type('Your task',phase!=='decline'?'Type exactly FREEFALL TEST OK into the open editor field. Finish when the text is present.':'Synthetic task; no capture allowed','prompt');
  if(phase!=='decline')assert(attestEditor(),'Exact synthetic editor identity changed before Start');

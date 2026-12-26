@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 3
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: windows-core
@@ -38,7 +38,7 @@ jobs:
           node desktop/stop-terminal-test.cjs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $changed=@(git diff --name-only b436a07d08e73db680137f530ec70a33b373ebc9 HEAD)
-          $expected=@('.github/workflows/windows-service-candidate.yml','.github/workflows/windows-stop-focused-verify.yml')
+          $expected=@('.github/workflows/windows-service-candidate.yml','.github/workflows/windows-stop-focused-verify.yml','desktop/windows-service-probe/gui-start.mjs','desktop/windows-service-probe/uia-driver.ps1')
           if(Compare-Object ($changed|Sort-Object) ($expected|Sort-Object)){throw 'Focused verification product source differs from b436'}
           $tar="$env:RUNNER_TEMP/freefall-core/windows-core.tar"
           if((Get-FileHash -LiteralPath $tar -Algorithm SHA256).Hash.ToLowerInvariant() -ne '17bc81bdfd6919fa418d9b7795fcf807ebb168682b430b526344faefc5ca7e3a'){throw 'Exact previously validated upstream archive identity mismatch'}
