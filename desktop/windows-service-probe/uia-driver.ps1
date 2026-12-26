@@ -211,13 +211,13 @@ if($Operation -eq 'focus-evidence'){
   [pscustomobject]@{found=$true;foreground=([NativeFixtureFocus]::GetAncestor([NativeFixtureFocus]::GetForegroundWindow(),2) -eq $hwnd);focused=$same;valueSupported=$supported;valueLength=$len;valueMatches=$exact}|ConvertTo-Json -Compress
   exit 0
 }
-$matches=@($elements | Where-Object { $_.Enabled -and (!$Type -or $_.Type -eq $Type) -and (!$AutomationId -or $_.Id -ceq $AutomationId) -and $(if ($Match -eq 'contains') { $_.Name -like "*$Name*" } else { $_.Name -eq $Name }) })
+$controlCandidates=@($elements | Where-Object { $_.Enabled -and (!$Type -or $_.Type -eq $Type) -and (!$AutomationId -or $_.Id -ceq $AutomationId) -and $(if ($Match -eq 'contains') { $_.Name -like "*$Name*" } else { $_.Name -eq $Name }) })
 if($ExactBounds){
   $navIds=@{'Diagnostics'='nav-diagnostics';'Models & providers'='nav-models';'Assistant'='nav-assistant'}
   if($Operation -cne 'click' -or !$navIds.ContainsKey($Name) -or $AutomationId -cne $navIds[$Name] -or $ExactBounds -cnotmatch '^-?\d+,-?\d+,\d+,\d+$'){throw 'Only exact observed owned navigation control bounds are permitted'}
-  $rectangles=@($matches|ForEach-Object {$_.Bounds -join ','}|Sort-Object -Unique)
-  if($matches.Count -lt 1 -or $rectangles.Count -ne 1 -or $rectangles[0] -cne $ExactBounds){throw "Exact owned navigation controls disagreed: count $($matches.Count), distinct bounds $($rectangles.Count)"}
-  $bounds=$matches[0].Bounds
+  $rectangles=@($controlCandidates|ForEach-Object {$_.Bounds -join ','}|Sort-Object -Unique)
+  if($controlCandidates.Count -lt 1 -or $rectangles.Count -ne 1 -or $rectangles[0] -cne $ExactBounds){throw "Exact owned navigation controls disagreed: count $($controlCandidates.Count), distinct bounds $($rectangles.Count)"}
+  $bounds=$controlCandidates[0].Bounds
   if($bounds[2] -lt 2 -or $bounds[3] -lt 2){throw 'Exact navigation rectangle is not visible'}
   [void][NativeFixtureFocus]::SetForegroundWindow($hwnd)
   Start-Sleep -Milliseconds 100
@@ -225,18 +225,18 @@ if($ExactBounds){
   $y=[int][Math]::Floor($bounds[1]+$bounds[3]/2)
   $hit=[System.Windows.Automation.AutomationElement]::FromPoint([System.Windows.Point]::new($x,$y))
   $walk=[System.Windows.Automation.TreeWalker]::RawViewWalker
-  $candidateIds=@($matches|ForEach-Object {$_.Element.GetRuntimeId() -join ','})
+  $candidateIds=@($controlCandidates|ForEach-Object {$_.Element.GetRuntimeId() -join ','})
   $same=$false
   for($i=0;$i -lt 32 -and $hit;$i++){
     if(($hit.GetRuntimeId() -join ',') -cin $candidateIds -and $hit.Current.AutomationId -ceq $AutomationId -and $hit.Current.Name -ceq $Name -and $hit.Current.IsEnabled -and !$hit.Current.IsOffscreen){$same=$true;break}
     $hit=$walk.GetParent($hit)
   }
   if(!$same -or ![NativeFixtureFocus]::ClickVisiblePoint($hwnd,$x,$y)){throw 'Exact owned navigation center hit could not be verified'}
-  [pscustomobject]@{ok=$true;operation=$Operation;name=$Name;id=$AutomationId;type=$Type;method='HitTestedNavClick';bounds=$bounds;duplicateCount=$matches.Count} | ConvertTo-Json -Compress
+  [pscustomobject]@{ok=$true;operation=$Operation;name=$Name;id=$AutomationId;type=$Type;method='HitTestedNavClick';bounds=$bounds;duplicateCount=$controlCandidates.Count} | ConvertTo-Json -Compress
   exit 0
 }
-if ($matches.Count -ne 1) { throw "Expected unique enabled visible $Type control '$Name', found $($matches.Count)" }
-$target=$matches[0]
+if ($controlCandidates.Count -ne 1) { throw "Expected unique enabled visible $Type control '$Name', found $($controlCandidates.Count)" }
+$target=$controlCandidates[0]
 $element=$target.Element
 $method=$null
 $selectedValue=$null;$timeoutDetails=$null
