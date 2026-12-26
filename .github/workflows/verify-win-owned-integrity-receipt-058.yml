@@ -113,7 +113,20 @@ jobs:
               }
               if([IO.File]::ReadAllText($events) -cne '0,0,0,0'){throw 'Stale rectangle caused a synthetic action'}
               Click $targetPid 'Diagnostics' 'nav-diagnostics'
-              try{. $receiptGate}catch{$failed=$_.Exception.Message}
+              try{. $receiptGate}catch{
+                $failed=$_.Exception.Message
+                $known=@('Could not establish exact synthetic clipboard sentinel','Fresh sanitized diagnostics report invalid','Fresh sanitized diagnostics report identity mismatch','Fresh diagnostics integrity receipt ambiguous','Fresh diagnostics integrity receipt invalid','Fresh sanitized diagnostics report was not copied','Actual integrity check was not initially unchecked','Actual diagnostics integrity result mismatch','Actual pending diagnostics integrity receipt invalid','Actual integrity check did not reach a verified terminal receipt','Actual UI click failed: Copy report','Actual UI click failed: Verify')
+                $category=if($failed -cin $known){$failed}else{$_.Exception.GetType().Name}
+                Write-Host ('SYNTHETIC_RECEIPT_REJECTION '+$mode+' category='+$category)
+                $raw=Get-Clipboard -Raw -ErrorAction SilentlyContinue
+                if($raw -is [string]){
+                  $lines=@($raw -split '\r?\n')
+                  $headers=@($lines|Where-Object {$_ -ceq 'Freefall Desktop 0.5.8'})
+                  $states=@($lines|Where-Object {$_.StartsWith('Integrity: ',[StringComparison]::Ordinal)})
+                  $reasons=@($lines|Where-Object {$_.StartsWith('Integrity reason: ',[StringComparison]::Ordinal)})
+                  Write-Host ('SYNTHETIC_CLIPBOARD_SHAPE string=true length='+$raw.Length+' lines='+$lines.Count+' identity='+($headers.Count -eq 1)+' state_fields='+$states.Count+' reason_fields='+$reasons.Count+' unchecked='+($states.Count -eq 1 -and $states[0] -ceq 'Integrity: not checked')+' unknown='+($reasons.Count -eq 1 -and $reasons[0] -ceq 'Integrity reason: unknown'))
+                }else{Write-Host 'SYNTHETIC_CLIPBOARD_SHAPE string=false'}
+              }
               if($expectedFailure){if($failed -cne $expectedFailure){throw 'Wrong or missing expected synthetic receipt rejection'}}
               elseif($failed){throw 'Synthetic terminal receipt failed unexpectedly'}
               $counts=[IO.File]::ReadAllText($events).Split(',')
