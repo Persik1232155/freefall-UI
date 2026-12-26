@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-if [[ "$FREEFALL_VERIFY_PHASE" = candidate || "$FREEFALL_VERIFY_PHASE" = real ]]; then
+if [[ "$FREEFALL_VERIFY_PHASE" = candidate || "$FREEFALL_VERIFY_PHASE" = launcher || "$FREEFALL_VERIFY_PHASE" = real ]]; then
  xcompmgr -n > "$TMPDIR/freefall-compositor.log" 2>&1 & compositor=$!
  trap 'kill "$compositor" 2>/dev/null || true; wait "$compositor" 2>/dev/null || true' EXIT
  sleep .4;kill -0 "$compositor"

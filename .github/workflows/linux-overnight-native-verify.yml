@@ -45,6 +45,57 @@ jobs:
           cp desktop/src-tauri/resources/core/CORE-BUILD.txt "$RUNNER_TEMP/freefall-linux-overnight/CORE-BUILD-linux.txt"
           cd "$RUNNER_TEMP/freefall-linux-overnight"
           sha256sum --strict -c SHA256SUMS-desktop-0.5.8-r3.txt
+      - name: Retain exact compiled packages in PRIVATE UNVERIFIED TEST draft (do not publish)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo=Persik1232155/freefall-UI
+          tag="desktop-v0.5.8-linux-overnight-private-test-$GITHUB_RUN_ID"
+          cd "$RUNNER_TEMP/freefall-linux-overnight"
+          files=(Freefall-Desktop-0.5.8-linux-x86_64-r3.AppImage freefall-desktop-bin-0.5.8-3-x86_64.pkg.tar.zst SHA256SUMS-desktop-0.5.8-r3.txt CORE-BUILD-linux.txt)
+          sha256sum --strict -c "${files[2]}"
+          existing="$(gh api --paginate "repos/$repo/releases?per_page=100" --jq ".[] | select(.tag_name==\"$tag\" or ((.body // \"\") | contains(\"$tag\"))) | .id")"
+          test -z "$existing"
+          test -z "$(git -c credential.helper= ls-remote --tags "https://github.com/$repo.git" "refs/tags/$tag")"
+          python3 - "$RUNNER_TEMP/linux-dev-draft-request.json" "$tag" "$GITHUB_SHA" <<'PY'
+          import json,pathlib,sys
+          p,tag,target=sys.argv[1:];body='PRIVATE UNVERIFIED TEST. DO NOT PUBLISH. Native compile and extracted package integrity passed only. Actual GUI, ghost/ACK, command strip, model, and installed package verification are pending, not certified. Wayland/Hyprland unsupported. Intended tag: '+tag+'\nSource: '+target
+          pathlib.Path(p).write_text(json.dumps({'tag_name':tag,'target_commitish':target,'name':'[PRIVATE UNVERIFIED TEST] Freefall Desktop 0.5.8 Linux','body':body,'draft':True,'prerelease':True})+'\n')
+          PY
+          gh api --method POST "repos/$repo/releases" --input "$RUNNER_TEMP/linux-dev-draft-request.json" > "$RUNNER_TEMP/linux-dev-draft-created.json"
+          release="$(python3 - "$RUNNER_TEMP/linux-dev-draft-created.json" "$RUNNER_TEMP/linux-dev-draft-request.json" <<'PY'
+          import json,sys
+          d=json.load(open(sys.argv[1]));r=json.load(open(sys.argv[2]));assert type(d['id']) is int and d['id']>0 and d['draft'] is True and not d.get('published_at') and d['target_commitish']==r['target_commitish'] and d['name']==r['name'] and d['body']==r['body'] and d['assets']==[] and (d['tag_name']==r['tag_name'] or d['tag_name'].startswith('untagged-'))
+          print(d['id'])
+          PY
+          )"
+          gh api "repos/$repo/releases/$release" > "$RUNNER_TEMP/linux-dev-draft-before.json"
+          upload_url="$(python3 - "$RUNNER_TEMP/linux-dev-draft-before.json" "$RUNNER_TEMP/linux-dev-draft-request.json" "$repo" "$release" <<'PY'
+          import json,sys,urllib.parse
+          d=json.load(open(sys.argv[1]));r=json.load(open(sys.argv[2]));repo,rid=sys.argv[3:];assert str(d['id'])==rid and d['draft'] is True and not d.get('published_at') and d['target_commitish']==r['target_commitish'] and d['name']==r['name'] and d['body']==r['body'] and d['assets']==[]
+          url=d['upload_url'];assert url.endswith('{?name,label}');url=url[:-len('{?name,label}')];p=urllib.parse.urlsplit(url);assert p.scheme=='https' and p.netloc=='uploads.github.com' and p.path.casefold()==('/repos/'+repo+'/releases/'+rid+'/assets').casefold() and not p.query and not p.fragment
+          print(url)
+          PY
+          )"
+          for file in "${files[@]}"; do
+            name="$(python3 -c 'import sys,urllib.parse; print(urllib.parse.quote(sys.argv[1],safe=""))' "$file")"
+            gh api --method POST "$upload_url?name=$name" -H 'Content-Type: application/octet-stream' --input "$file" > "$RUNNER_TEMP/linux-dev-draft-asset.json"
+            python3 - "$RUNNER_TEMP/linux-dev-draft-asset.json" "$file" <<'PY'
+          import hashlib,json,pathlib,sys
+          a=json.load(open(sys.argv[1]));p=pathlib.Path(sys.argv[2]);expected='sha256:'+hashlib.file_digest(p.open('rb'),'sha256').hexdigest();assert a['name']==p.name and a['state']=='uploaded' and a['size']==p.stat().st_size and a.get('digest')==expected
+          print('LINUX_PRIVATE_DRAFT_ASSET '+json.dumps({k:a[k] for k in ('id','name','size','digest','state')},separators=(',',':')))
+          PY
+          done
+          gh api "repos/$repo/releases/$release" > "$RUNNER_TEMP/linux-dev-draft-final.json"
+          python3 - "$RUNNER_TEMP/linux-dev-draft-final.json" "$RUNNER_TEMP/linux-dev-draft-request.json" "${files[@]}" <<'PY'
+          import hashlib,json,pathlib,sys
+          d=json.load(open(sys.argv[1]));r=json.load(open(sys.argv[2]));assert d['draft'] is True and not d.get('published_at') and d['name']==r['name'] and d['body']==r['body'] and d['target_commitish']==r['target_commitish'];a={x['name']:x for x in d['assets']};assert set(a)==set(sys.argv[3:]);assert len(d['assets'])==len(a)
+          for name,x in a.items():
+              p=pathlib.Path(name);assert x['state']=='uploaded' and x['size']==p.stat().st_size and x.get('digest')=='sha256:'+hashlib.file_digest(p.open('rb'),'sha256').hexdigest()
+          print('LINUX_PRIVATE_TEST_BYTES_RETAINED '+json.dumps({'id':d['id'],'tag':d['tag_name'],'target':d['target_commitish'],'draft':d['draft'],'assets':{n:{'id':x['id'],'size':x['size'],'digest':x['digest']} for n,x in a.items()}},separators=(',',':')))
+          PY
       - name: Actual native X11 ghost WebView paint and authenticated server-hidden ACK
         id: nativeghost
         shell: bash
@@ -55,7 +106,7 @@ jobs:
           while IFS= read -r -d '' exe; do
             listed="$("$exe" --list 2>/dev/null || true)"
             if grep -q '^ghost_cursor::native_lifecycle_fixture::actual_authenticated_hidden_webview_geometry: test$' <<< "$listed"; then candidates+=("$exe"); fi
-          done < <(find desktop/src-tauri/target/release/deps -maxdepth 1 -type f -executable -name 'freefall_desktop-*' -print0)
+          done < <(find desktop/src-tauri/target/release -type f -executable -name 'freefall_desktop-*' -print0)
           test "${#candidates[@]}" = 1
           root="$(mktemp -d "$RUNNER_TEMP/ghost-native-ci.XXXXXXXX")";trap 'rm -rf "$root"' EXIT;chmod 700 "$root"
           timeout 120 sudo unshare --net --fork -- bash -c 'set -e; ip link set lo up; runuser -u "$1" -- bash "$2" "$3" "$4"' _ "$(id -un)" "$PWD/desktop/scripts/verify-native-ghost-lifecycle.sh" "$root" "$(realpath "${candidates[0]}")"
@@ -70,6 +121,15 @@ jobs:
           printf '%s  %s\n' fdde270813c51927d3b1344f91465c253b92141c476639b72048be7a4448a1ab "$RUNNER_TEMP/opencode-2.6.7.tgz" | sha256sum --strict -c -
           timeout 900 sudo unshare --net --fork -- bash -c 'set -e; ip link set lo up; runuser -u "$1" -- bash "$2" "$3" opencode "$4" "$5"' _ "$(id -un)" "$PWD/desktop/scripts/verify-published-x11.sh" "$RUNNER_TEMP/freefall-linux-overnight/Freefall-Desktop-0.5.8-linux-x86_64-r3.AppImage" "$root" "$RUNNER_TEMP/opencode-2.6.7.tgz"
           cp "$root/gui-result.json" "$RUNNER_TEMP/opencode-gui-result.json"
+      - name: Independent actual launcher, fresh scope and recipient refusal, held Stop and relaunch without visual action
+        id: launcher
+        if: always() && steps.package.conclusion == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$(mktemp -d "$RUNNER_TEMP/actual-launcher.XXXXXXXX")";trap 'rm -rf "$root"' EXIT;chmod 700 "$root"
+          timeout 900 sudo unshare --net --fork -- bash -c 'set -e; ip link set lo up; runuser -u "$1" -- bash "$2" "$3" launcher "$4" -' _ "$(id -un)" "$PWD/desktop/scripts/verify-published-x11.sh" "$RUNNER_TEMP/freefall-linux-overnight/Freefall-Desktop-0.5.8-linux-x86_64-r3.AppImage" "$root"
+          cp "$root/gui-result.json" "$RUNNER_TEMP/launcher-gui-result.json"
       - name: Actual AppImage fresh refusal, two independent native actions and ghost pixels, Stop, global strip and relaunch
         id: deterministic
         if: always() && steps.package.conclusion == 'success' && steps.nativeghost.conclusion == 'success'
@@ -123,7 +183,8 @@ jobs:
         run: |
           set -euo pipefail
           root="$(mktemp -d "$RUNNER_TEMP/actual-wayland.XXXXXXXX")";trap 'rm -rf "$root"' EXIT;chmod 700 "$root"
-          timeout 150 sudo unshare --net --fork -- bash -c 'set -e; ip link set lo up; runuser -u "$1" -- bash "$2" "$3" "$4"' _ "$(id -un)" "$PWD/desktop/scripts/verify-published-wayland.sh" "$RUNNER_TEMP/freefall-linux-overnight/Freefall-Desktop-0.5.8-linux-x86_64-r3.AppImage" "$root"
+          timeout 150 sudo unshare --net --fork -- bash -c 'set -e; ip link set lo up; runuser -u "$1" -- bash "$2" "$3" "$4" "$5"' _ "$(id -un)" "$PWD/desktop/scripts/verify-published-wayland.sh" "$RUNNER_TEMP/freefall-linux-overnight/Freefall-Desktop-0.5.8-linux-x86_64-r3.AppImage" "$root" "$PWD/desktop/src-tauri/resources/core/Freefall-linux-x86_64.AppImage"
+          cp "$root/wayland-result.json" "$RUNNER_TEMP/wayland-result.json"
       - name: Verify unsupported Wayland core preflight and exact final proof
         id: proof
         shell: bash
@@ -136,57 +197,27 @@ jobs:
           rm -rf "$temp";test "$rc" = 2 && test "$result" = 'desktop-background-v1 unavailable'
           python3 - "$RUNNER_TEMP" "$GITHUB_SHA" "$GITHUB_RUN_ID" <<'PY'
           import hashlib,json,pathlib,sys
-          t,source,run=sys.argv[1:];t=pathlib.Path(t);p=t/'freefall-linux-overnight';op=json.loads((t/'opencode-gui-result.json').read_text());native=json.loads((t/'direct-gui-result.json').read_text());model=json.loads((t/'actual-model-result.json').read_text());assert all(op.get(k) is True for k in ('launchIntegrity','openCodeModel','remoteRefusal'));assert all(native.get(k) is True for k in ('launchIntegrity','directConfigured','scopeRefusal','recipientRefusal','twoWindowAction','nativeGhost','stop','launcherGlobalStop','relaunch'));assert model['transportCompleted'] is True
-          files=['Freefall-Desktop-0.5.8-linux-x86_64-r3.AppImage','freefall-desktop-bin-0.5.8-3-x86_64.pkg.tar.zst','SHA256SUMS-desktop-0.5.8-r3.txt','CORE-BUILD-linux.txt'];assets={n:{'size':(p/n).stat().st_size,'sha256':hashlib.file_digest((p/n).open('rb'),'sha256').hexdigest()} for n in files};proof={'schema':1,'development':True,'source':source,'run':int(run),'packageIntegrity':True,'nativeX11FixturePassed':True,'originalFreshRecipientRefusal':True,'actualDesktopGhostAndLauncher':True,'nativeGhostHideAck':True,'archInstalledRelaunch':True,'waylandUnavailable':True,'waylandActualGuiFailClosed':True,'openCodeGui':op,'actualGui':native,'realModel':model,'realModelCertification':False,'scope':'Local single-display X11 compatible direct-root opaque 24-bit native AT-SPI application windows only. No Wayland or Hyprland; reparented, undecidable and protected surfaces refused. No physical pointer takeover.','assets':assets};(p/'FREEFALL-LINUX-DEVELOPMENT.json').write_text(json.dumps(proof,indent=2,sort_keys=True)+'\n');print('LINUX_OVERNIGHT_PROOF '+json.dumps(proof,separators=(',',':')))
+          t,source,run=sys.argv[1:];t=pathlib.Path(t);p=t/'freefall-linux-overnight';op=json.loads((t/'opencode-gui-result.json').read_text());launcher=json.loads((t/'launcher-gui-result.json').read_text());assert all(launcher.get(k) is True for k in ('launchIntegrity','directConfigured','scopeRefusal','recipientRefusal','stop','launcherGlobalStop','relaunch'));native=json.loads((t/'direct-gui-result.json').read_text());model=json.loads((t/'actual-model-result.json').read_text());wayland=json.loads((t/'wayland-result.json').read_text());assert wayland['nativeCoreFailClosed'] is True and type(wayland['guiVerified']) is bool;assert all(op.get(k) is True for k in ('launchIntegrity','openCodeModel','remoteRefusal'));assert all(native.get(k) is True for k in ('launchIntegrity','directConfigured','scopeRefusal','recipientRefusal','twoWindowAction','nativeGhost','stop','launcherGlobalStop','relaunch'));assert model['transportCompleted'] is True
+          files=['Freefall-Desktop-0.5.8-linux-x86_64-r3.AppImage','freefall-desktop-bin-0.5.8-3-x86_64.pkg.tar.zst','SHA256SUMS-desktop-0.5.8-r3.txt','CORE-BUILD-linux.txt'];assets={n:{'size':(p/n).stat().st_size,'sha256':hashlib.file_digest((p/n).open('rb'),'sha256').hexdigest()} for n in files};proof={'schema':1,'development':True,'source':source,'run':int(run),'packageIntegrity':True,'nativeX11FixturePassed':True,'originalFreshRecipientRefusal':True,'actualDesktopGhostAndLauncher':True,'nativeGhostHideAck':True,'archInstalledRelaunch':True,'waylandUnavailable':True,'waylandActualGuiFailClosed':wayland['guiVerified'],'waylandEvidence':wayland,'openCodeGui':op,'launcherGui':launcher,'actualGui':native,'realModel':model,'realModelCertification':False,'scope':'Local single-display X11 compatible direct-root opaque 24-bit native AT-SPI application windows only. No Wayland or Hyprland; reparented, undecidable and protected surfaces refused. No physical pointer takeover.','assets':assets};(p/'FREEFALL-LINUX-DEVELOPMENT.json').write_text(json.dumps(proof,indent=2,sort_keys=True)+'\n');print('LINUX_OVERNIGHT_PROOF '+json.dumps(proof,separators=(',',':')))
           PY
-      - name: Stage exact compiled Linux development assets in a private draft (do not publish)
+      - name: Attach final verification metadata to the same still-private draft only after hard gates
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
           repo=Persik1232155/freefall-UI
-          tag="desktop-v0.5.8-linux-overnight-verified-$GITHUB_RUN_ID"
           cd "$RUNNER_TEMP/freefall-linux-overnight"
-          files=(Freefall-Desktop-0.5.8-linux-x86_64-r3.AppImage freefall-desktop-bin-0.5.8-3-x86_64.pkg.tar.zst SHA256SUMS-desktop-0.5.8-r3.txt CORE-BUILD-linux.txt FREEFALL-LINUX-DEVELOPMENT.json)
-          sha256sum --strict -c "${files[2]}"
-          existing="$(gh api --paginate "repos/$repo/releases?per_page=100" --jq ".[] | select(.tag_name==\"$tag\" or ((.body // \"\") | contains(\"$tag\"))) | .id")"
-          test -z "$existing"
-          test -z "$(git -c credential.helper= ls-remote --tags "https://github.com/$repo.git" "refs/tags/$tag")"
-          python3 - "$RUNNER_TEMP/linux-dev-draft-request.json" "$tag" "$GITHUB_SHA" <<'PY'
-          import json,pathlib,sys
-          p,tag,target=sys.argv[1:];body='PRIVATE DEVELOPMENT CANDIDATE. DO NOT PUBLISH FROM THIS WORKFLOW. Actual native X11 GUI, fresh refusal, desktop ghost, command strip and Arch launch verified; exact local model test outcome in verification JSON (no broad model certification). Wayland/Hyprland unsupported. Intended tag: '+tag+'\nSource: '+target
-          pathlib.Path(p).write_text(json.dumps({'tag_name':tag,'target_commitish':target,'name':'Freefall Desktop 0.5.8 Linux overnight verified candidate (private)','body':body,'draft':True,'prerelease':True})+'\n')
-          PY
-          gh api --method POST "repos/$repo/releases" --input "$RUNNER_TEMP/linux-dev-draft-request.json" > "$RUNNER_TEMP/linux-dev-draft-created.json"
-          release="$(python3 - "$RUNNER_TEMP/linux-dev-draft-created.json" "$RUNNER_TEMP/linux-dev-draft-request.json" <<'PY'
-          import json,sys
-          d=json.load(open(sys.argv[1]));r=json.load(open(sys.argv[2]));assert type(d['id']) is int and d['id']>0 and d['draft'] is True and not d.get('published_at') and d['target_commitish']==r['target_commitish'] and d['name']==r['name'] and d['body']==r['body'] and d['assets']==[] and (d['tag_name']==r['tag_name'] or d['tag_name'].startswith('untagged-'))
-          print(d['id'])
-          PY
-          )"
-          gh api "repos/$repo/releases/$release" > "$RUNNER_TEMP/linux-dev-draft-before.json"
-          upload_url="$(python3 - "$RUNNER_TEMP/linux-dev-draft-before.json" "$RUNNER_TEMP/linux-dev-draft-request.json" "$repo" "$release" <<'PY'
+          release="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["id"])' "$RUNNER_TEMP/linux-dev-draft-final.json")"
+          gh api "repos/$repo/releases/$release" > "$RUNNER_TEMP/linux-final-draft-before.json"
+          url="$(python3 - "$RUNNER_TEMP/linux-final-draft-before.json" "$RUNNER_TEMP/linux-dev-draft-final.json" "$GITHUB_SHA" "$release" <<'PY2'
           import json,sys,urllib.parse
-          d=json.load(open(sys.argv[1]));r=json.load(open(sys.argv[2]));repo,rid=sys.argv[3:];assert str(d['id'])==rid and d['draft'] is True and not d.get('published_at') and d['target_commitish']==r['target_commitish'] and d['name']==r['name'] and d['body']==r['body'] and d['assets']==[]
-          url=d['upload_url'];assert url.endswith('{?name,label}');url=url[:-len('{?name,label}')];p=urllib.parse.urlsplit(url);assert p.scheme=='https' and p.netloc=='uploads.github.com' and p.path.casefold()==('/repos/'+repo+'/releases/'+rid+'/assets').casefold() and not p.query and not p.fragment
-          print(url)
-          PY
+          d=json.load(open(sys.argv[1]));old=json.load(open(sys.argv[2]));source,rid=sys.argv[3:];assert d['draft'] is True and not d.get('published_at') and str(d['id'])==rid and d['target_commitish']==source and d['name']==old['name'] and d['body']==old['body'] and d['tag_name']==old['tag_name'];keys=('id','name','size','digest','state');assert [{k:x[k] for k in keys} for x in d['assets']]==[{k:x[k] for k in keys} for x in old['assets']];url=d['upload_url'];assert url.endswith('{?name,label}');url=url[:-len('{?name,label}')];p=urllib.parse.urlsplit(url);assert p.scheme=='https' and p.netloc=='uploads.github.com' and p.path.casefold()==('/repos/Persik1232155/freefall-UI/releases/'+rid+'/assets').casefold() and not p.query and not p.fragment;print(url)
+          PY2
           )"
-          for file in "${files[@]}"; do
-            name="$(python3 -c 'import sys,urllib.parse; print(urllib.parse.quote(sys.argv[1],safe=""))' "$file")"
-            gh api --method POST "$upload_url?name=$name" -H 'Content-Type: application/octet-stream' --input "$file" > "$RUNNER_TEMP/linux-dev-draft-asset.json"
-            python3 - "$RUNNER_TEMP/linux-dev-draft-asset.json" "$file" <<'PY'
+          gh api --method POST "$url?name=FREEFALL-LINUX-DEVELOPMENT.json" -H 'Content-Type: application/octet-stream' --input FREEFALL-LINUX-DEVELOPMENT.json > "$RUNNER_TEMP/linux-final-proof-asset.json"
+          gh api "repos/$repo/releases/$release" > "$RUNNER_TEMP/linux-final-draft.json"
+          python3 - "$RUNNER_TEMP/linux-final-draft.json" "$RUNNER_TEMP/linux-final-draft-before.json" "$RUNNER_TEMP/linux-final-proof-asset.json" <<'PY2'
           import hashlib,json,pathlib,sys
-          a=json.load(open(sys.argv[1]));p=pathlib.Path(sys.argv[2]);expected='sha256:'+hashlib.file_digest(p.open('rb'),'sha256').hexdigest();assert a['name']==p.name and a['state']=='uploaded' and a['size']==p.stat().st_size and a.get('digest')==expected
-          print('LINUX_PRIVATE_DRAFT_ASSET '+json.dumps({k:a[k] for k in ('id','name','size','digest','state')},separators=(',',':')))
-          PY
-          done
-          gh api "repos/$repo/releases/$release" > "$RUNNER_TEMP/linux-dev-draft-final.json"
-          python3 - "$RUNNER_TEMP/linux-dev-draft-final.json" "$RUNNER_TEMP/linux-dev-draft-request.json" "${files[@]}" <<'PY'
-          import hashlib,json,pathlib,sys
-          d=json.load(open(sys.argv[1]));r=json.load(open(sys.argv[2]));assert d['draft'] is True and not d.get('published_at') and d['name']==r['name'] and d['body']==r['body'] and d['target_commitish']==r['target_commitish'];a={x['name']:x for x in d['assets']};assert set(a)==set(sys.argv[3:]);assert len(d['assets'])==len(a)
-          for name,x in a.items():
-              p=pathlib.Path(name);assert x['state']=='uploaded' and x['size']==p.stat().st_size and x.get('digest')=='sha256:'+hashlib.file_digest(p.open('rb'),'sha256').hexdigest()
-          print('LINUX_PRIVATE_DEV_DRAFT_VERIFIED '+json.dumps({'id':d['id'],'tag':d['tag_name'],'target':d['target_commitish'],'draft':d['draft'],'assets':{n:{'id':x['id'],'size':x['size'],'digest':x['digest']} for n,x in a.items()}},separators=(',',':')))
-          PY
+          d=json.load(open(sys.argv[1]));old=json.load(open(sys.argv[2]));new=json.load(open(sys.argv[3]));p=pathlib.Path('FREEFALL-LINUX-DEVELOPMENT.json');keys=('id','name','size','digest','state');assert d['draft'] is True and not d.get('published_at') and d['id']==old['id'] and d['tag_name']==old['tag_name'] and d['name']==old['name'] and d['body']==old['body'] and d['target_commitish']==old['target_commitish'];a={x['name']:{k:x[k] for k in keys} for x in d['assets']};b={x['name']:{k:x[k] for k in keys} for x in old['assets']};assert len(a)==len(d['assets'])==len(b)+1 and all(a[n]==v for n,v in b.items());proof=a[p.name];assert proof=={k:new[k] for k in keys} and proof['size']==p.stat().st_size and proof['digest']=='sha256:'+hashlib.file_digest(p.open('rb'),'sha256').hexdigest() and proof['state']=='uploaded';print('LINUX_PRIVATE_FINAL_PROOF_ATTACHED '+json.dumps({'id':d['id'],'tag':d['tag_name'],'target':d['target_commitish'],'draft':True,'assets':a},separators=(',',':')))
+          PY2
