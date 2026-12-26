@@ -702,5 +702,13 @@
   "Windows uses the topmost visible app with this executable name. Close other instances first.": "Windows usa la aplicación visible que está más al frente con este nombre de ejecutable. Cierra las demás instancias primero.",
   "Use the app executable name on Windows, not a PID (for example notepad.exe).": "En Windows, usa el nombre del ejecutable de la aplicación, no un PID (por ejemplo, notepad.exe).",
   "Screenshot width is managed by the original Windows engine.": "El motor original de Windows gestiona el ancho de las capturas.",
-  "Stopped": "Detenido"
+  "Stopped": "Detenido",
+  "Whole-desktop background control": "Control en segundo plano de todo el escritorio",
+  "Whole-desktop background control is not available on this system. No task can start.": "El control en segundo plano de todo el escritorio no está disponible en este sistema. No se puede iniciar ninguna tarea.",
+  "Screen and application contents may be shared with the selected model. Actions may affect any supported app on this desktop. Freefall uses a separate virtual cursor and does not move your physical pointer. Stop remains available.": "El contenido de la pantalla y las aplicaciones puede compartirse con el modelo seleccionado. Las acciones pueden afectar a cualquier aplicación compatible del escritorio. Freefall usa un cursor virtual independiente sin mover tu puntero físico. Puedes detenerlo en cualquier momento.",
+  "Describe a task for Freefall to carry out on your desktop.": "Describe una tarea que Freefall deba realizar en tu escritorio.",
+  "Load prompt": "Cargar solicitud",
+  "This saved task used a different interaction scope. Load its prompt into a whole-desktop task? Nothing starts until you approve the task and separate native consent.": "Esta tarea guardada usaba un ámbito de interacción distinto. ¿Cargar su solicitud como tarea de todo el escritorio? Nada se inicia sin confirmar la tarea y dar el consentimiento nativo por separado.",
+  "Desktop control consent": "Permiso de control del escritorio",
+  "Allow desktop control": "Permitir control del escritorio"
 }

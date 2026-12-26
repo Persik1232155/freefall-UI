@@ -702,5 +702,13 @@
   "Windows uses the topmost visible app with this executable name. Close other instances first.": "Windows verwendet die oberste sichtbare App mit diesem Namen der ausführbaren Datei. Schließen Sie zuerst andere Instanzen.",
   "Use the app executable name on Windows, not a PID (for example notepad.exe).": "Verwenden Sie unter Windows den Namen der ausführbaren App-Datei, nicht eine PID (z. B. notepad.exe).",
   "Screenshot width is managed by the original Windows engine.": "Die ursprüngliche Windows-Engine steuert die Screenshot-Breite.",
-  "Stopped": "Gestoppt"
+  "Stopped": "Gestoppt",
+  "Whole-desktop background control": "Hintergrundsteuerung des gesamten Desktops",
+  "Whole-desktop background control is not available on this system. No task can start.": "Die Hintergrundsteuerung des gesamten Desktops ist auf diesem System nicht verfügbar. Aufgaben können nicht gestartet werden.",
+  "Screen and application contents may be shared with the selected model. Actions may affect any supported app on this desktop. Freefall uses a separate virtual cursor and does not move your physical pointer. Stop remains available.": "Bildschirm- und App-Inhalte können an das ausgewählte Modell übermittelt werden. Aktionen können alle unterstützten Apps auf diesem Desktop betreffen. Freefall verwendet einen eigenen virtuellen Zeiger und bewegt Ihren physischen Mauszeiger nicht. Stoppen ist weiterhin möglich.",
+  "Describe a task for Freefall to carry out on your desktop.": "Beschreiben Sie eine Aufgabe, die Freefall auf Ihrem Desktop ausführen soll.",
+  "Load prompt": "Anfrage laden",
+  "This saved task used a different interaction scope. Load its prompt into a whole-desktop task? Nothing starts until you approve the task and separate native consent.": "Diese gespeicherte Aufgabe hatte einen anderen Interaktionsbereich. Anfrage als Aufgabe für den gesamten Desktop laden? Ohne Aufgabenbestätigung und separate native Zustimmung wird nichts gestartet.",
+  "Desktop control consent": "Zustimmung zur Desktopsteuerung",
+  "Allow desktop control": "Desktopsteuerung erlauben"
 }

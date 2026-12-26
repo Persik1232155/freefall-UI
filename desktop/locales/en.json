@@ -702,5 +702,13 @@
   "Windows uses the topmost visible app with this executable name. Close other instances first.": "Windows uses the topmost visible app with this executable name. Close other instances first.",
   "Use the app executable name on Windows, not a PID (for example notepad.exe).": "Use the app executable name on Windows, not a PID (for example notepad.exe).",
   "Screenshot width is managed by the original Windows engine.": "Screenshot width is managed by the original Windows engine.",
-  "Stopped": "Stopped"
+  "Stopped": "Stopped",
+  "Whole-desktop background control": "Whole-desktop background control",
+  "Whole-desktop background control is not available on this system. No task can start.": "Whole-desktop background control is not available on this system. No task can start.",
+  "Screen and application contents may be shared with the selected model. Actions may affect any supported app on this desktop. Freefall uses a separate virtual cursor and does not move your physical pointer. Stop remains available.": "Screen and application contents may be shared with the selected model. Actions may affect any supported app on this desktop. Freefall uses a separate virtual cursor and does not move your physical pointer. Stop remains available.",
+  "Describe a task for Freefall to carry out on your desktop.": "Describe a task for Freefall to carry out on your desktop.",
+  "Load prompt": "Load prompt",
+  "This saved task used a different interaction scope. Load its prompt into a whole-desktop task? Nothing starts until you approve the task and separate native consent.": "This saved task used a different interaction scope. Load its prompt into a whole-desktop task? Nothing starts until you approve the task and separate native consent.",
+  "Desktop control consent": "Desktop control consent",
+  "Allow desktop control": "Allow desktop control"
 }

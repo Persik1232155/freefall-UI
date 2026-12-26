@@ -702,5 +702,13 @@
   "Windows uses the topmost visible app with this executable name. Close other instances first.": "Windows memakai aplikasi terlihat teratas dengan nama berkas eksekusi ini. Tutup instans lain terlebih dahulu.",
   "Use the app executable name on Windows, not a PID (for example notepad.exe).": "Di Windows, gunakan nama berkas eksekusi aplikasi, bukan PID (misalnya notepad.exe).",
   "Screenshot width is managed by the original Windows engine.": "Lebar tangkapan layar diatur oleh mesin Windows asli.",
-  "Stopped": "Dihentikan"
+  "Stopped": "Dihentikan",
+  "Whole-desktop background control": "Kontrol latar belakang seluruh desktop",
+  "Whole-desktop background control is not available on this system. No task can start.": "Kontrol latar belakang seluruh desktop tidak tersedia pada sistem ini. Tugas tidak dapat dimulai.",
+  "Screen and application contents may be shared with the selected model. Actions may affect any supported app on this desktop. Freefall uses a separate virtual cursor and does not move your physical pointer. Stop remains available.": "Isi layar dan aplikasi dapat dibagikan dengan model yang dipilih. Tindakan dapat memengaruhi aplikasi apa pun yang didukung pada desktop ini. Freefall menggunakan kursor virtual terpisah tanpa menggerakkan penunjuk fisik Anda. Anda tetap dapat menghentikan tugas.",
+  "Describe a task for Freefall to carry out on your desktop.": "Jelaskan tugas yang harus dilakukan Freefall pada desktop Anda.",
+  "Load prompt": "Muat permintaan",
+  "This saved task used a different interaction scope. Load its prompt into a whole-desktop task? Nothing starts until you approve the task and separate native consent.": "Tugas tersimpan ini menggunakan cakupan interaksi yang berbeda. Muat permintaannya sebagai tugas seluruh desktop? Tidak ada yang dimulai sebelum Anda mengonfirmasi tugas dan memberikan persetujuan sistem secara terpisah.",
+  "Desktop control consent": "Persetujuan kontrol desktop",
+  "Allow desktop control": "Izinkan kontrol desktop"
 }
