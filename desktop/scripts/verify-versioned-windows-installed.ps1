@@ -395,27 +395,39 @@ function AssertModelDiagnostics([int]$TargetPid,[string]$ExpectedReason){
 function AssertIdleCost([int]$TargetPid){
   $null=WaitText $TargetPid 'Task cost (USD)'
   $ui=WaitText $TargetPid 'Session cost (USD)'
-  $task=@($ui.controls|Where-Object {$_.Name -ceq 'Task cost (USD)' -and $_.Bounds[2] -ge 2 -and $_.Bounds[3] -ge 2})
-  $session=@($ui.controls|Where-Object {$_.Name -ceq 'Session cost (USD)' -and $_.Bounds[2] -ge 2 -and $_.Bounds[3] -ge 2})
-  $unknown=@($ui.controls|Where-Object {$_.Name -ceq 'Cost unavailable' -and $_.Bounds[2] -ge 2 -and $_.Bounds[3] -ge 2})
-  if(!$task.Count -or !$session.Count){throw 'Actual idle owned cost labels unavailable'}
-  function CostRects($rows){@($rows|ForEach-Object {$_.Bounds -join ','}|Sort-Object -Unique)}
-  $a=@(CostRects @($unknown|Where-Object {$_.Id -ceq 'expense-task'}))
-  $b=@(CostRects @($unknown|Where-Object {$_.Id -ceq 'expense-session'}))
-  $method='exact_ids'
-  if($a.Count -ne 1 -or $b.Count -ne 1){
-    $method='paired_geometry'
-    function ValueAligned($labels){
-      @($unknown|Where-Object {
-        $v=$_.Bounds
-        @($labels|Where-Object {[Math]::Abs($_.Bounds[0]-$v[0]) -le 8 -and $v[1] -ge ($_.Bounds[1]+$_.Bounds[3]-2) -and $v[1] -le ($_.Bounds[1]+$_.Bounds[3]+45)}).Count -gt 0
-      })
-    }
-    $a=@(CostRects @(ValueAligned $task))
-    $b=@(CostRects @(ValueAligned $session))
+  $task=@($ui.controls|Where-Object {$_.Name -ceq 'Task cost (USD)' -and $_.Type -ceq 'Group' -and $_.Bounds[2] -ge 2 -and $_.Bounds[3] -ge 2})
+  $session=@($ui.controls|Where-Object {$_.Name -ceq 'Session cost (USD)' -and $_.Type -ceq 'Group' -and $_.Bounds[2] -ge 2 -and $_.Bounds[3] -ge 2})
+  $unknownAll=@($ui.controls|Where-Object {$_.Name -ceq 'Cost unavailable' -and $_.Bounds[2] -ge 2 -and $_.Bounds[3] -ge 2})
+  $unknown=@($unknownAll|Where-Object {$_.Type -cin @('Text','StatusBar','Group')})
+  $captionTask=@($ui.controls|Where-Object {$_.Name -ceq 'Task cost (USD)' -and $_.Type -ceq 'Text' -and $_.Bounds[2] -ge 2 -and $_.Bounds[3] -ge 2})
+  $captionSession=@($ui.controls|Where-Object {$_.Name -ceq 'Session cost (USD)' -and $_.Type -ceq 'Text' -and $_.Bounds[2] -ge 2 -and $_.Bounds[3] -ge 2})
+  function ValueAligned($labels){
+    @($unknown|Where-Object {
+      $v=$_.Bounds
+      @($labels|Where-Object {[Math]::Abs($_.Bounds[0]-$v[0]) -le 8 -and $v[1] -ge ($_.Bounds[1]+$_.Bounds[3]-2) -and $v[1] -le ($_.Bounds[1]+$_.Bounds[3]+45)}).Count -gt 0
+    })
   }
-  if($a.Count -ne 1 -or $b.Count -ne 1 -or $a[0] -ceq $b[0]){throw 'Actual idle owned task and session cost unavailable receipts ambiguous'}
-  Write-Host ('PASS actual native idle task and session cost unavailable method='+$method+'; no model request or billing')
+  function CostRects($rows){@($rows|ForEach-Object {$_.Bounds -join ','}|Sort-Object -Unique)}
+  $legacyTask=@(CostRects @(ValueAligned $captionTask));$legacySession=@(CostRects @(ValueAligned $captionSession))
+  Write-Host ('ACTUAL_IDLE_COST_LEGACY_CAPTION_DIAGNOSTIC task_caption_rects='+@(CostRects $captionTask).Count+' session_caption_rects='+@(CostRects $captionSession).Count+' task_value_rects='+$legacyTask.Count+' session_value_rects='+$legacySession.Count)
+  $tg=@(CostRects $task);$sg=@(CostRects $session)
+  if($tg.Count -ne 1 -or $sg.Count -ne 1 -or $tg[0] -ceq $sg[0]){
+    Write-Host ('ACTUAL_IDLE_COST_GROUPS task_rects='+$tg.Count+' session_rects='+$sg.Count)
+    throw 'Actual idle owned accessible cost groups unavailable or ambiguous'
+  }
+  $t=$task[0].Bounds;$g=$session[0].Bounds
+  if($t[0] -lt ($g[0]+$g[2]) -and $g[0] -lt ($t[0]+$t[2]) -and $t[1] -lt ($g[1]+$g[3]) -and $g[1] -lt ($t[1]+$t[3])){throw 'Actual idle owned accessible cost groups overlap'}
+  function WithinCostGroup($v,$group){
+    return ($v[0] -ge $group[0] -and $v[1] -ge $group[1] -and ($v[0]+$v[2]) -le ($group[0]+$group[2]) -and ($v[1]+$v[3]) -le ($group[1]+$group[3]) -and ($v -join ',') -cne ($group -join ','))
+  }
+  $a=@(CostRects @($unknown|Where-Object {(WithinCostGroup $_.Bounds $t) -and !(WithinCostGroup $_.Bounds $g)}))
+  $b=@(CostRects @($unknown|Where-Object {(WithinCostGroup $_.Bounds $g) -and !(WithinCostGroup $_.Bounds $t)}))
+  $taskIds=@(CostRects @($unknownAll|Where-Object {$_.Id -ceq 'expense-task'}))
+  $sessionIds=@(CostRects @($unknownAll|Where-Object {$_.Id -ceq 'expense-session'}))
+  Write-Host ('ACTUAL_IDLE_COST_GROUPS task_rects='+$tg.Count+' session_rects='+$sg.Count+' task_value_rects='+$a.Count+' session_value_rects='+$b.Count+' task_id_rects='+$taskIds.Count+' session_id_rects='+$sessionIds.Count)
+  $exposedIds=@($ui.controls|Where-Object {$_.Id -cin @('expense-task','expense-session') -and $_.Bounds[2] -ge 2 -and $_.Bounds[3] -ge 2})
+  if(@($exposedIds|Where-Object {$_.Name -cne 'Cost unavailable' -or $_.Type -cnotin @('Text','StatusBar','Group')}).Count -or $a.Count -ne 1 -or $b.Count -ne 1 -or $a[0] -ceq $b[0] -or ($taskIds.Count -gt 0 -and ($taskIds.Count -ne 1 -or $taskIds[0] -cne $a[0])) -or ($sessionIds.Count -gt 0 -and ($sessionIds.Count -ne 1 -or $sessionIds[0] -cne $b[0]))){throw 'Actual idle owned task and session cost unavailable receipts ambiguous'}
+  Write-Host 'PASS actual native idle task and session accessible cost groups contain distinct unavailable values; no model request or billing'
 }
 function SetFreshOwnedWebView {
   $path=Join-Path $fixtureHome ('webview-'+[guid]::NewGuid().ToString('N'))
