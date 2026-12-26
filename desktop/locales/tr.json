@@ -723,5 +723,16 @@
   "Verify the bundled runtime against its recorded SHA-256 without executing it.": "Birlikte gelen çalışma zamanını çalıştırmadan kayıtlı SHA-256 değerine göre doğrulayın.",
   "Desktop Background is not supported on Wayland or Hyprland.": "Masaüstünü arka planda denetleme Wayland veya Hyprland’da desteklenmiyor.",
   "Desktop Background requires a local X11 session with compatible application support.": "Masaüstünü arka planda denetlemek için uyumlu uygulamaları destekleyen yerel bir X11 oturumu gerekir.",
-  "Desktop Background is available for compatible visible X11 application windows.": "Masaüstünü arka planda denetleme, uyumlu ve görünür X11 uygulama pencereleri için kullanılabilir."
+  "Desktop Background is available for compatible visible X11 application windows.": "Masaüstünü arka planda denetleme, uyumlu ve görünür X11 uygulama pencereleri için kullanılabilir.",
+  "Next command (not sent)": "Sonraki komut (gönderilmedi)",
+  "Previous task cleanup not verified. Close the panel and check details.": "Önceki görevin kapatılması doğrulanmadı. Paneli kapatıp ayrıntıları kontrol edin.",
+  "Task cost (USD)": "Görev maliyeti (USD)",
+  "Session cost (USD)": "Oturum maliyeti (USD)",
+  "Awaiting cost data": "Maliyet verileri bekleniyor",
+  "Cost unavailable": "Maliyet kullanılamıyor",
+  "Incomplete cost": "Eksik maliyet",
+  "Provider-reported": "Sağlayıcının bildirdiği",
+  "Estimated": "Tahmini",
+  "Some requests have no reported cost.": "Bazı isteklerin maliyeti bildirilmedi.",
+  "API cost only; taxes, subscriptions and external charges are excluded.": "Yalnızca API maliyeti; vergiler, abonelikler ve harici ücretler dahil değildir."
 }

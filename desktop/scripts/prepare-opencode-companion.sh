@@ -39,9 +39,9 @@ printf '%s  %s\n' 98e92c95e370fec376bc87197af738e48c0e1ce8ad9e4440217a2a35938eed
 (cd "$root" && sha256sum --strict -c SHA256SUMS >/dev/null)
 sed 's|  \./|  |' "$root/SHA256SUMS" > "$work/manifest"
 rm "$root/SHA256SUMS"
-printf '%s  %s\n' bdb6a4700339529918b5bd1006742fde679a5db48fc43d3e4f5ff5a570308e7b "$source_dir/service-companion.mjs" | sha256sum --strict -c -
+printf '%s  %s\n' edb5ec9f7f543be6fd954889ee4decd02b8af3f1724a79aec710a5a00665c928 "$source_dir/service-companion.mjs" | sha256sum --strict -c -
 install -m644 "$source_dir/service-companion.mjs" "$root/service-companion.mjs"
-printf '%s  %s\n' bdb6a4700339529918b5bd1006742fde679a5db48fc43d3e4f5ff5a570308e7b service-companion.mjs >> "$work/manifest"
+printf '%s  %s\n' edb5ec9f7f543be6fd954889ee4decd02b8af3f1724a79aec710a5a00665c928 service-companion.mjs >> "$work/manifest"
 curl "${curl_args[@]}" -o "$work/cli267.tgz" 'https://registry.npmjs.org/@opencode/cli-linux-x64/-/cli-linux-x64-2.6.7.tgz'
 printf '%s  %s\n' fdde270813c51927d3b1344f91465c253b92141c476639b72048be7a4448a1ab "$work/cli267.tgz" | sha256sum --strict -c -
 mkdir "$work/portable-cli"

@@ -2493,7 +2493,9 @@ class Brain:
         replan = self.cfg.replan_check if self.cfg.replan_check is not None else not self.cfg.dry_run
         if replan and not self.cfg.guide:
             replan_task = asyncio.create_task(self._replan_watch(request_t))
-        stream = self.provider.stream(messages, images=images, max_tokens=self.cfg.max_tokens)
+        from ..providers.expense import accounted_stream
+
+        stream = accounted_stream(self.provider, messages, images=images, max_tokens=self.cfg.max_tokens)
         stop_task = asyncio.create_task(self._stop_watch())
         line_start: float | None = None
         stopped = False

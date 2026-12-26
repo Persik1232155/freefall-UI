@@ -6,3 +6,5 @@
 .island[data-phase="starting"]:not(:has(#consent:not([hidden]))),.island[data-phase="awaiting-consent"]:not(:has(#consent:not([hidden]))),.island[data-phase="running"]:not(:has(#consent:not([hidden]))),.island[data-phase="stopping"]:not(:has(#consent:not([hidden]))){justify-content:center}
 
 #notice,#question-body,textarea{scrollbar-color:var(--tone-500) transparent;scrollbar-width:thin}#notice:focus-visible{outline:2px solid var(--tone-300);outline-offset:1px}
+
+.island[data-phase="running"]:has(#next-command:not([hidden])){justify-content:flex-start}#next-command{min-height:0;display:grid;gap:4px}.next-head{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0;color:var(--tone-200);font-size:11px;line-height:1.2}.next-head label{overflow-wrap:anywhere;min-width:0}#next-clear{height:25px;flex:none;padding:0 8px}#next-prompt{height:61px;min-height:31px;max-height:61px;font:400 14px/21px var(--overlay-font);padding:5px 3px;border:0;white-space:pre-wrap;overflow-wrap:break-word}.next-row{min-height:0}

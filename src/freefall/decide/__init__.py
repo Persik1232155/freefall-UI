@@ -53,4 +53,6 @@ def get_decider(spec: str, config: Config | None = None) -> Decider:
         module = importlib.import_module(f"{__name__}.{mod_name}")
     except ModuleNotFoundError as exc:
         raise ConfigError(f"decider {kind!r} is not available in this build ({exc.name})") from exc
-    return instantiate(module, "Decider", rest, config)
+    from ..providers.expense import accounted_decider
+
+    return accounted_decider(instantiate(module, "Decider", rest, config), spec)

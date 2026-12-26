@@ -312,3 +312,4 @@ select{appearance:none;-webkit-appearance:none;padding-inline-end:36px;backgroun
 .diagnostic-integrity-status{flex:none;margin:0 clamp(12px,3vw,26px) 6px;padding:3px 0;font-size:12px;line-height:1.45;overflow-wrap:anywhere}
 .diagnostic-integrity-status:empty{display:none}
 @media(max-width:850px){.diagnostics-view .head-actions{flex-basis:100%;justify-content:flex-start}}
+.expense-strip{display:flex;flex-wrap:wrap;gap:12px 28px;padding:12px 0;margin:6px 0 12px;border-bottom:1px solid var(--line);font-size:12px}.expense-strip>div{display:grid;gap:4px;min-width:0}.expense-strip span{color:var(--muted)}.expense-strip strong{font-size:13px;font-weight:600;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}

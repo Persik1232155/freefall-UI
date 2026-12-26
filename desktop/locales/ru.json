@@ -723,5 +723,16 @@
   "Verify the bundled runtime against its recorded SHA-256 without executing it.": "Проверьте встроенные компоненты по сохранённой контрольной сумме SHA-256 без их запуска.",
   "Desktop Background is not supported on Wayland or Hyprland.": "Фоновое управление рабочим столом не поддерживается в Wayland или Hyprland.",
   "Desktop Background requires a local X11 session with compatible application support.": "Для фонового управления рабочим столом нужна локальная сессия X11 с поддержкой совместимых приложений.",
-  "Desktop Background is available for compatible visible X11 application windows.": "Фоновое управление поддерживается для совместимых видимых окон приложений X11."
+  "Desktop Background is available for compatible visible X11 application windows.": "Фоновое управление поддерживается для совместимых видимых окон приложений X11.",
+  "Next command (not sent)": "Следующая команда (не отправлена)",
+  "Previous task cleanup not verified. Close the panel and check details.": "Завершение предыдущей задачи не подтверждено. Закройте панель и проверьте подробности.",
+  "Task cost (USD)": "Расходы задачи (USD)",
+  "Session cost (USD)": "Расходы сеанса (USD)",
+  "Awaiting cost data": "Ожидание данных о стоимости",
+  "Cost unavailable": "Стоимость недоступна",
+  "Incomplete cost": "Неполная стоимость",
+  "Provider-reported": "По данным провайдера",
+  "Estimated": "Оценка",
+  "Some requests have no reported cost.": "Для некоторых запросов стоимость не сообщена.",
+  "API cost only; taxes, subscriptions and external charges are excluded.": "Только расходы на API; налоги, подписки и внешние расходы не включены."
 }

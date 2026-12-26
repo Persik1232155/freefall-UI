@@ -723,5 +723,16 @@
   "Verify the bundled runtime against its recorded SHA-256 without executing it.": "Xác minh thành phần chạy đi kèm bằng SHA-256 đã ghi mà không thực thi.",
   "Desktop Background is not supported on Wayland or Hyprland.": "Điều khiển màn hình nền trong nền không được hỗ trợ trên Wayland hoặc Hyprland.",
   "Desktop Background requires a local X11 session with compatible application support.": "Điều khiển màn hình nền trong nền cần phiên X11 cục bộ có hỗ trợ ứng dụng tương thích.",
-  "Desktop Background is available for compatible visible X11 application windows.": "Điều khiển màn hình nền trong nền khả dụng cho cửa sổ ứng dụng X11 tương thích đang hiển thị."
+  "Desktop Background is available for compatible visible X11 application windows.": "Điều khiển màn hình nền trong nền khả dụng cho cửa sổ ứng dụng X11 tương thích đang hiển thị.",
+  "Next command (not sent)": "Lệnh tiếp theo (chưa gửi)",
+  "Previous task cleanup not verified. Close the panel and check details.": "Chưa xác nhận kết thúc tác vụ trước. Đóng bảng và kiểm tra chi tiết.",
+  "Task cost (USD)": "Chi phí tác vụ (USD)",
+  "Session cost (USD)": "Chi phí phiên (USD)",
+  "Awaiting cost data": "Đang chờ dữ liệu chi phí",
+  "Cost unavailable": "Không có dữ liệu chi phí",
+  "Incomplete cost": "Chi phí chưa đầy đủ",
+  "Provider-reported": "Do nhà cung cấp báo cáo",
+  "Estimated": "Ước tính",
+  "Some requests have no reported cost.": "Một số yêu cầu không có chi phí được báo cáo.",
+  "API cost only; taxes, subscriptions and external charges are excluded.": "Chỉ tính chi phí API; không bao gồm thuế, đăng ký và phí bên ngoài."
 }

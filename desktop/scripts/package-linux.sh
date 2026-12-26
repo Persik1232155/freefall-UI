@@ -9,6 +9,8 @@ mkdir -p "$out"
 out="$(cd -- "$out" && pwd)"
 test "$(uname -s)" = Linux && test "$(uname -m)" = x86_64
 command -v cargo curl python3 sha256sum bsdtar zstd mksquashfs unsquashfs desktop-file-validate readelf ldd node >/dev/null
+node "$desktop/stop-terminal-test.cjs"
+node "$desktop/expense-test.cjs"
 
 version="$(python3 - "$desktop/src-tauri" <<'PY'
 import json, pathlib, re, sys, tomllib
@@ -38,6 +40,7 @@ core="$desktop/src-tauri/resources/core/Freefall-linux-x86_64.AppImage"
 bash "$desktop/fetch-core.sh"
 grep -Fxq 'Visual client observer patch SHA-256: 2603c509aa9976cc85dbe51ad4b0a7d631ebd11d6ac6a43132012ba0bb05f597' "$desktop/src-tauri/resources/core/CORE-BUILD.txt"
 grep -Fxq 'Fresh desktop consent patch SHA-256: b7e869a41530ac922804fed31ccd2cc0cdeedf76fac2e88301fe204f8ec5c1c8' "$desktop/src-tauri/resources/core/CORE-BUILD.txt"
+grep -Fxq 'Expense accounting patch SHA-256: 88078e5e31d55fee1c0f2d6ac4de7e243a257e8c6f49e116bd2538252ba6a842' "$desktop/src-tauri/resources/core/CORE-BUILD.txt"
 core_sha="$(awk '{print $1}' "$desktop/src-tauri/resources/core/SHA256SUMS")"
 [[ "$core_sha" =~ ^[0-9a-f]{64}$ ]]
 printf '%s  %s\n' "$core_sha" "$core" | sha256sum --strict -c -

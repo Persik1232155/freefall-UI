@@ -723,5 +723,16 @@
   "Verify the bundled runtime against its recorded SHA-256 without executing it.": "Vérifiez l’environnement fourni avec son SHA-256 enregistré sans l’exécuter.",
   "Desktop Background is not supported on Wayland or Hyprland.": "Le contrôle du bureau en arrière-plan n’est pas pris en charge sous Wayland ou Hyprland.",
   "Desktop Background requires a local X11 session with compatible application support.": "Le contrôle du bureau en arrière-plan nécessite une session X11 locale avec des applications compatibles.",
-  "Desktop Background is available for compatible visible X11 application windows.": "Le contrôle du bureau en arrière-plan est disponible pour les fenêtres X11 visibles compatibles."
+  "Desktop Background is available for compatible visible X11 application windows.": "Le contrôle du bureau en arrière-plan est disponible pour les fenêtres X11 visibles compatibles.",
+  "Next command (not sent)": "Commande suivante (non envoyée)",
+  "Previous task cleanup not verified. Close the panel and check details.": "La fin de la tâche précédente reste à vérifier. Fermez le panneau et consultez les détails.",
+  "Task cost (USD)": "Coût de la tâche (USD)",
+  "Session cost (USD)": "Coût de la session (USD)",
+  "Awaiting cost data": "En attente des données de coût",
+  "Cost unavailable": "Coût indisponible",
+  "Incomplete cost": "Coût incomplet",
+  "Provider-reported": "Déclaré par le fournisseur",
+  "Estimated": "Estimé",
+  "Some requests have no reported cost.": "Certaines requêtes ont un coût non communiqué.",
+  "API cost only; taxes, subscriptions and external charges are excluded.": "Coûts API uniquement ; taxes, abonnements et frais externes exclus."
 }

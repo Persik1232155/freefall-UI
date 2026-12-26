@@ -1,4 +1,5 @@
 import os,sys,pathlib,subprocess,time,socket,urllib.request,json,base64,secrets,threading,http.server,re,select,signal
+from verify_ghost_overlay import windows as ghost_windows
 from urllib.parse import quote
 from verify_direct_ui import DirectUI
 from verify_task_controls import TaskControls
@@ -16,6 +17,68 @@ session=Gio.bus_get_sync(Gio.BusType.SESSION,None)
 session.call_sync('org.a11y.Bus','/org/a11y/bus','org.freedesktop.DBus.Properties','Set',GLib.Variant('(ssv)',('org.a11y.Status','IsEnabled',GLib.Variant('b',True))),None,Gio.DBusCallFlags.NONE,4000,None)
 app_path=os.environ['FREEFALL_VERIFY_APP'];phase=os.environ.get('FREEFALL_VERIFY_PHASE','full');wire='freefall-local-vision' if phase=='real' else 'synthetic-migrated-vision';alias='migration-fixture/claude-fable-5-1@default';key='synthetic-fixture-key';endpoint='http://127.0.0.1:18085/v1'
 calls=[];errors=[];real_proc=None;real_port=None;held=threading.Event();peer_closed=threading.Event();state_mode='deny';ghost_rects=[];state_files=[root/'a.json',root/'b.json'];initial={'count':0}
+next_ctx={};next_first=threading.Event();next_release=threading.Event();next_second=threading.Event()
+NEXT_MARKER='PRIVATE DRAFT ZEBRA'
+def normalized_ocr(s):return re.sub(r'[^a-z0-9]','',s.lower())
+def next_pixels(data,rect):
+ x,y,w,h=rect;assert 0<=x<x+w<=1280 and 0<=y<y+h<=1024
+ raw=subprocess.check_output(['convert','-','-crop',f'{w}x{h}+{x}+{y}','+repage','-depth','8','rgb:-'],input=data,timeout=10)
+ assert len(raw)==w*h*3;return raw
+def next_ocr(data,rect=None):
+ args=['convert','-']
+ if rect:
+  x,y,w,h=rect;args+=['-crop',f'{w}x{h}+{x}+{y}','+repage','-resize','300%']
+ args+=['-colorspace','gray','png:-']
+ image=subprocess.check_output(args,input=data,timeout=10)
+ return normalized_ocr(subprocess.check_output(['tesseract','stdin','stdout','-l','eng','--psm','11'],input=image,stderr=subprocess.DEVNULL,timeout=15).decode())
+def next_images(message):
+ result=[]
+ for part in message['content']:
+  if part.get('type')=='image_url':
+   raw=base64.b64decode(part['image_url']['url'].split(',',1)[1],validate=True)
+   assert subprocess.check_output(['identify','-format','%wx%h','-'],input=raw,timeout=10).decode()=='1280x1024'
+   result.append(raw)
+ assert result;return result
+def send_next_action(handler,out):
+ handler.send_response(200);handler.send_header('Content-Type','text/event-stream');handler.end_headers()
+ for delta,reason in [({'role':'assistant','content':out},None),({},'stop')]:
+  handler.wfile.write(('data: '+json.dumps({'id':'synthetic','object':'chat.completion.chunk','created':0,'model':wire,'choices':[{'index':0,'delta':delta,'finish_reason':reason}]})+'\n\n').encode());handler.wfile.flush()
+ handler.wfile.write(b'data: [DONE]\n\n');handler.wfile.flush()
+def next_row(rows,role,name,rect):
+ hits=[r for r in rows if r['role']==role and r['name']==name];assert len(hits)==1,'next_AX_row_missing_or_ambiguous'
+ x,y,w,h=rect;cx,cy=hits[0]['center'];assert x<=cx<x+w and y<=cy<y+h,'next_AX_row_outside_attested_rect'
+ return hits[0]
+def next_gateway(handler,body,decoded):
+ assert NEXT_MARKER not in json.dumps(body,ensure_ascii=False),'private_draft_in_receiver_payload'
+ imgs=next_images(body['messages'][-1]);rows=fixture_rows(decoded['text'])
+ if not calls:
+  target=next_row(rows,'button','Fixture A action',next_ctx['action'])
+  next_row(rows,'text','BEFORE CAPTURE',next_ctx['label']);next_row(rows,'button','Fixture B action',next_ctx['other'])
+  assert any(normalized_ocr('BEFORE CAPTURE') in next_ocr(raw,next_ctx['label']) for raw in imgs),'first_actual_frame_not_fresh'
+  calls.append({'stage':'next-first','images':len(imgs)});next_first.set()
+  assert next_release.wait(35),'private_draft_not_attested_before_action'
+  send_next_action(handler,f"press #{target['id']}\n");return
+ assert len(calls)==1 and calls[0]['stage']=='next-first' and next_release.is_set(),'unexpected_next_provider_post'
+ assert [json.loads(p.read_text())['count'] for p in state_files]==[1,0],'next_action_counts'
+ next_row(rows,'text','AFTER CAPTURE',next_ctx['label']);next_row(rows,'button','Fixture B action',next_ctx['other'])
+ assert not any(r['role']=='text' and r['name']=='BEFORE CAPTURE' for r in rows),'stale_pre_action_AX_in_current_table'
+ assert 'Next command (not sent)' not in decoded['text'],'private_overlay_AX_in_receiver'
+ assert not ghost_windows(),'ghost_mapped_at_next_capture'
+ fresh=[]
+ for i,raw in enumerate(imgs):
+  if normalized_ocr('AFTER CAPTURE') in next_ocr(raw,next_ctx['label']):fresh.append(i)
+  for roi in (next_ctx['textarea'],next_ctx['strip_inset']):
+   rgb=next_pixels(raw,roi);assert max(rgb)<=24,'private_strip_not_black_in_receiver_image'
+  assert normalized_ocr(NEXT_MARKER) not in next_ocr(raw,next_ctx['textarea']),'private_draft_OCR_in_receiver_region'
+ assert fresh,'second_POST_missing_causally_fresh_frame'
+ for i in fresh:assert normalized_ocr(NEXT_MARKER) not in next_ocr(imgs[i]),'private_draft_OCR_in_fresh_frame'
+ calls.append({'stage':'next-second','images':len(imgs),'freshImages':fresh,'fixtureCount':[1,0],'AXFresh':True,'blackMask':True,'markerAbsent':True});next_second.set()
+ end=time.monotonic()+35
+ while time.monotonic()<end:
+  try:r,_,_=select.select([handler.connection],[],[],.05);closed=bool(r and handler.connection.recv(1,socket.MSG_PEEK|socket.MSG_DONTWAIT)==b'')
+  except (ConnectionResetError,BrokenPipeError,OSError):closed=True
+  if closed:peer_closed.set();return
+ raise RuntimeError('next_second_peer_not_closed')
 class Gateway(http.server.BaseHTTPRequestHandler):
  def log_message(self,*a):pass
  def do_GET(self):
@@ -27,6 +90,7 @@ class Gateway(http.server.BaseHTTPRequestHandler):
    body=json.loads(self.rfile.read(n));assert self.path=='/v1/chat/completions' and self.headers.get('Authorization')=='Bearer '+key and body['model']==wire and body.get('stream') is True and not body.get('tools')
    decoded=decode_user(body['messages'][-1],require_managed=False);assert decoded['images']>=1
    if phase in ('candidate','ghost','real') and ghost_rects:verify_capture_exclusion(body['messages'][-1],ghost_rects)
+   if state_mode=='next-privacy':next_gateway(self,body,decoded);return
    if state_mode=='real':
     assert real_port and len(calls)<3,'bounded_actual_model_request_limit'
     req=urllib.request.Request('http://127.0.0.1:'+str(real_port)+'/v1/chat/completions',data=json.dumps(body).encode(),headers={'Authorization':'Bearer '+key,'Content-Type':'application/json'},method='POST')
@@ -199,10 +263,10 @@ def start_real_model():
    req=urllib.request.Request('http://127.0.0.1:'+str(real_port)+'/v1/models',headers={'Authorization':'Bearer '+key});return any(x.get('id')==wire for x in json.load(op.open(req,timeout=2))['data'])
   except (OSError,ValueError):return False
  wait_for(ready,60,'actual_local_model_unavailable');print('ACTUAL_LOCAL_MODEL_READY pinned_Qwen3VL_2B',flush=True)
-def prepare_fixtures():
+def prepare_fixtures(next_privacy=False):
  names=('Review','Other action') if phase=='real' else ('Fixture A action','Fixture B action')
  for i,name in enumerate(names):
-  p=subprocess.Popen([sys.executable,str(pathlib.Path(__file__).with_name('verify-published-x11-widget.py')),str(state_files[i]),name,str(50+i*410)],cwd=root,env={**os.environ,'NO_AT_BRIDGE':'0','GTK_A11Y':'atspi'},start_new_session=True);fixtures.append(p)
+  p=subprocess.Popen([sys.executable,str(pathlib.Path(__file__).with_name('verify-published-x11-widget.py')),str(state_files[i]),name,str(50+i*410)]+(['next-privacy'] if next_privacy and i==0 else []),cwd=root,env={**os.environ,'NO_AT_BRIDGE':'0','GTK_A11Y':'atspi'},start_new_session=True);fixtures.append(p)
  wait_for(lambda:all(p.is_file() for p in state_files),20,'two_fixture_files_missing');time.sleep(1);assert all(json.loads(p.read_text())==initial for p in state_files)
  if phase in ('candidate','ghost','real'):
   for i,name in enumerate(names):
@@ -225,6 +289,8 @@ try:
  if phase!='openbox-launcher':
   stage='desktop_scope_refusal';start_task('Synthetic scope refusal. Do not act.');tc.text(['Desktop control consent'],timeout=50);t=owned();modal('Desktop control consent','Cancel');quiet(t);no_posts();assert diag(False).get('Task active')=='no';proof_data['scopeRefusal']=True
   stage='recipient_refusal';fresh();start_task('Synthetic screen refusal. Do not act.');tc.text(['Desktop control consent'],timeout=50);t=owned();modal('Desktop control consent','Allow desktop control');tc.text(['Screen sharing consent'],timeout=50);no_posts();modal('Screen sharing consent','Cancel');quiet(t);no_posts();fields=diag(False);assert fields.get('Task active')=='no';assert phase not in ('candidate','ghost','real','launcher') or fields.get('Current task terminal outcome')=='stopped';proof_data['recipientRefusal']=True
+  if phase=='candidate':
+   exact_text(['Task cost (USD)','Session cost (USD)','Cost unavailable']);wait_for(lambda:len(ui.hits('Cost unavailable',(235,90,1005,660)))>=2,15,'expense_unknown_after_refusal_not_visible');proof_data['expenseUnknownAfterRefusal']=True
   if phase!='launcher':
    stage='two_window_action';prepare_fixtures();fresh();start_task('Click Fixture A action exactly once, then Fixture B action exactly once, then stop.');tc.text(['Desktop control consent'],timeout=50);t=owned();modal('Desktop control consent','Allow desktop control');tc.text(['Screen sharing consent'],timeout=50)
    if phase in ('candidate','ghost'):ghost,pointer=accept_and_monitor('action')
@@ -233,6 +299,8 @@ try:
    if ghost:ghost.finish([0,1]);proof_data['nativeGhost']=True
    assert all(json.loads(p.read_text())=={'count':1} for p in state_files) and not errors and 3<=len(calls)<=12 and calls[-1]['stage']=='done' and {x['stage'] for x in calls}=={'Fixture A action','Fixture B action','done'};assert pointer_xy()==pointer,'physical_pointer_moved';fields=diag(False);assert fields.get('Current task terminal outcome')=='exited' and fields.get('Task active')=='no';proof_data['twoWindowAction']=True
    if phase=='candidate':assert any(x['stage']=='Fixture B action' and x['commandKind']=='coordinate' for x in calls);proof_data['coordinateButtonAction']=True
+   if phase=='candidate':
+    exact_text(['Task cost (USD)','Session cost (USD)','Cost unavailable']);wait_for(lambda:len(ui.hits('Cost unavailable',(235,90,1005,660)))>=2,15,'expense_unknown_unpriced_not_visible');proof_data['expenseUnknownUnpriced']=True
   else:prepare_fixtures()
   expected_count=0 if phase=='launcher' else 1
   stage='stop';fresh();calls.clear();state_mode='deny';start_task('Synthetic held model request; do not act.');tc.text(['Desktop control consent'],timeout=50);t=owned();modal('Desktop control consent','Allow desktop control');tc.text(['Screen sharing consent'],timeout=50);no_posts();state_mode='hold';modal('Screen sharing consent','Allow this recipient');assert held.wait(25);tc.action('Stop',(235,80,1005,700),timeout=10);assert peer_closed.wait(10);quiet(t);assert len(calls)==1 and not errors and all(json.loads(p.read_text())=={'count':expected_count} for p in state_files);fields=diag(False);assert fields.get('Current task terminal outcome')=='stopped' and fields.get('Task active')=='no';proof_data['stop']=True
@@ -476,7 +544,79 @@ try:
   if phase=='openbox-launcher':
    no_posts();assert not proof_data['launcherHeldModelStop'];proof_data['openboxRecipientStop']=True;proof_data['openboxZeroProviderPosts']=True
    stage='openbox_launcher_reopen';xd('windowactivate','--sync',native_fixture_ids[1][0]);wait_for(lambda:owned_focus_id(native_fixture_ids[1][0])[0],10,'actual_openbox_external_refocus_unavailable');xd('key','--clearmodifiers','ctrl+shift+space');strip=wait_for(launcher_window,18,'actual_openbox_reopen_unavailable');assert main_hidden();wait_for(lambda:owned_focus_id(strip)[0],10,'actual_openbox_reopen_not_focused');xd('key','--clearmodifiers','ctrl+shift+space');wait_for(lambda:not launcher_window(),15,'actual_openbox_reopened_strip_not_hidden');assert main_hidden();no_posts();proof_data['openboxReopened']=True
-  else:cleanup(wm);wm=None
+  if phase=='launcher':
+   stage='next_privacy_fixture';assert roots_ok and main_hidden() and not launcher_window()
+   for fixture in fixtures:cleanup(fixture)
+   fixtures.clear()
+   for state in state_files:state.unlink()
+   prepare_fixtures(next_privacy=True)
+   def absolute_box(xid):
+    info=command('xwininfo','-id',hex(int(xid)),stdout=subprocess.PIPE,text=True).stdout
+    matches=[re.search(re.escape(label)+r':\s*(-?\d+)',info) for label in ('Absolute upper-left X','Absolute upper-left Y','Width','Height')]
+    assert all(matches);return tuple(int(m[1]) for m in matches)
+   def within(rect,outer):
+    x,y,w,h=rect;a,b,c,d=outer;return w>0 and h>0 and a<=x and b<=y and x+w<=a+c and y+h<=b+d
+   def disjoint(a,b):
+    x,y,w,h=a;i,j,u,v=b;return x+w<=i or i+u<=x or y+h<=j or j+v<=y
+   def exact_control(owner,label,outer,editable=False,value=None,action=False):
+    a=actual_controls(owner,[label],expected_values={label:value} if value is not None else {})
+    matches=[e for e in a['hits'] if e['label']==label and e['showing'] and e['enabled'] and len(e['rect'])==4 and within(e['rect'],outer) and (not editable or e['editable'] or 'EditableText' in e.get('interfaces',[])) and (not action or 'Action' in e.get('interfaces',[])) and (value is None or e.get('value_exact'))]
+    boxes={tuple(e['rect']) for e in matches};return next(iter(boxes)) if len(boxes)==1 else None
+   def center(rect):x,y,w,h=rect;return x+w//2,y+h//2
+   native_ids=[wait_for(lambda letter=letter:xd('search','--onlyvisible','--name','^Fixture '+letter+' action$').split(),8,'next_fixture_window_missing') for letter in ('A','B')];assert all(len(ids)==1 for ids in native_ids)
+   witness=[]
+   for i,ids in enumerate(native_ids):
+    xid=ids[0];props=command('xprop','-id',xid,'_NET_WM_PID',stdout=subprocess.PIPE,text=True).stdout
+    assert re.findall(r'= (\d+)',props)==[str(fixtures[i].pid)] and fixture_root_no_border(xid)
+    command('/usr/bin/timeout','5','/usr/bin/bspc','node',hex(int(xid)),'-t','floating')
+    xd('windowmove',xid,50+i*410,755);xd('windowsize',xid,360,240)
+    box=wait_for(lambda xid=xid:r if within((r:=absolute_box(xid)),(0,450,1280,574)) else None,10,'next_fixture_geometry_not_attested')
+    assert fixture_root_no_border(xid);witness.append(box)
+   assert disjoint(*witness)
+   next_ctx['action']=wait_for(lambda:exact_control(fixtures[0].pid,'Fixture A action',witness[0],action=True),10,'next_A_action_missing')
+   next_ctx['label']=wait_for(lambda:exact_control(fixtures[0].pid,'BEFORE CAPTURE',witness[0]),10,'next_source_label_missing')
+   assert disjoint(next_ctx['action'],next_ctx['label'])
+   next_ctx['other']=wait_for(lambda:exact_control(fixtures[1].pid,'Fixture B action',witness[1],action=True),10,'next_B_action_missing')
+   assert ui.hits('BEFORE CAPTURE',next_ctx['label'])
+   xd('windowactivate','--sync',native_ids[1][0]);wait_for(lambda:owned_focus_id(native_ids[1][0])[0],10,'next_external_focus_unverified')
+   state_mode='deny';calls.clear();held.clear();peer_closed.clear();next_first.clear();next_release.clear();next_second.clear();xd('key','--clearmodifiers','ctrl+shift+space');strip=wait_for(launcher_window,18,'next_strip_unavailable');wait_for(lambda:owned_focus_id(strip)[0],10,'next_strip_not_focused');assert main_hidden()
+   # Attest the real positioned strip, including its 408px consent maximum, disjoint from both fixtures.
+   sx,sy,sw,sh=absolute_box(strip);assert sw==540 and within((sx,sy,540,408),(0,0,1280,1024)) and all(disjoint((sx,sy,540,408),r) for r in witness)
+   stage='next_privacy_original_start';strip_input('Click Fixture A action exactly once. Do not touch Fixture B.');xd('key','--clearmodifiers','Return');strip_text(['Start task?','Whole-desktop background control','Entire screen']);strip_action('Start task');strip_text(['Desktop control consent']);first_task=owned();strip_action('Allow desktop control');strip_text(['Screen sharing consent']);no_posts()
+   pt=strip_primary_point('Allow this recipient');xd('mousemove',*pt);before_pointer=pointer_xy();before_focus=xd('getwindowfocus','-f');state_mode='next-privacy';xd('click',1)
+   assert next_first.wait(25),'next_first_provider_post_missing'
+   stage='next_privacy_type';wait_for(lambda:absolute_box(strip)==(sx,sy,540,154),12,'next_native_resize_missing')
+   assert pointer_xy()==before_pointer and xd('getwindowfocus','-f')==before_focus and owned_focus_id(strip)[0] and main_hidden(),'next_resize_stole_focus_or_pointer'
+   next_box=wait_for(lambda:exact_control(pid,'Next command (not sent)',absolute_box(strip),editable=True),10,'next_editable_missing')
+   ui.click(*center(next_box));assert owned_focus_id(strip)[0];xd('key','--clearmodifiers','ctrl+a');xd('type','--clearmodifiers','--delay','40',NEXT_MARKER)
+   next_ctx['textarea']=wait_for(lambda:exact_control(pid,'Next command (not sent)',absolute_box(strip),editable=True,value=NEXT_MARKER),10,'next_exact_draft_missing')
+   assert next_ctx['textarea']==next_box and ui.hits(NEXT_MARKER,next_box),'next_root_screenshot_marker_missing'
+   next_ctx['strip_inset']=(sx+4,sy+4,532,146)
+   assert within(next_box,(sx,sy,540,154)) and all(disjoint((sx,sy,540,154),r) for r in witness)
+   assert len(calls)==1 and not next_second.is_set() and all(json.loads(p.read_text())==initial for p in state_files)
+   stage='next_privacy_fresh_capture';monitor=DesktopGhostMonitor(state_files,[next_ctx['action']]);baseline=pointer_xy();baseline_focus=xd('getwindowfocus','-f');next_release.set()
+   assert next_second.wait(35),'next_causally_fresh_model_frame_missing'
+   assert absolute_box(strip)==(sx,sy,540,154) and pointer_xy()==baseline and xd('getwindowfocus','-f')==baseline_focus and main_hidden()
+   assert exact_control(pid,'Next command (not sent)',absolute_box(strip),editable=True,value=NEXT_MARKER)==next_box
+   after=wait_for(lambda:exact_control(fixtures[0].pid,'AFTER CAPTURE',witness[0]),10,'next_after_AX_missing');assert after==next_ctx['label'] and ui.hits('AFTER CAPTURE',after)
+   monitor.finish([0]);assert not errors and len(calls)==2 and not ghost_windows()
+   stage='next_privacy_panel_stop';stop=wait_for(lambda:exact_control(pid,'Stop active task',absolute_box(strip),action=True),10,'next_panel_stop_missing');ui.click(*center(stop));assert peer_closed.wait(10);quiet(first_task);assert not ghost_windows() and main_hidden() and launcher_window()==strip and len(calls)==2
+   def exact_next_ready():
+    r=absolute_box(strip)
+    return exact_control(pid,'Your task',r,editable=True,value=NEXT_MARKER) and exact_control(pid,'Start',r,action=True)
+   wait_for(exact_next_ready,20,'next_draft_not_transferred_after_verified_terminal')
+   stage='next_privacy_manual_restart';state_mode='deny';assert not errors and len(calls)==2
+   draft=exact_control(pid,'Your task',absolute_box(strip),editable=True,value=NEXT_MARKER);ui.click(*center(draft));assert owned_focus_id(strip)[0]
+   xd('key','--clearmodifiers','Return');strip_text(['Start task?','Whole-desktop background control','Entire screen']);assert len(calls)==2
+   strip_action('Start task');strip_text(['Desktop control consent']);next_task=owned();assert len(calls)==2
+   strip_action('Allow desktop control');strip_text(['Screen sharing consent']);assert len(calls)==2
+   cancel=wait_for(lambda:exact_control(pid,'Cancel',absolute_box(strip),action=True),10,'next_recipient_cancel_missing');ui.click(*center(cancel));quiet(next_task);assert len(calls)==2 and not errors
+   wait_for(exact_next_ready,20,'next_draft_not_restored_after_recipient_cancel')
+   assert [json.loads(p.read_text())['count'] for p in state_files]==[1,0] and main_hidden()
+   proof_data['nextCommandPrivacy']={'freshActualFrame':True,'freshActualAX':True,'physicalMarkerExact':True,'blackMask':True,'markerAbsentReceiver':True,'independentActionCount':[1,0],'pointerFocusUnchanged':True,'panelStopPeerClosed':True,'draftTransferred':True,'freshScopeRecipientCancel':True,'draftRestored':True,'additionalPosts':0}
+   print('DESKTOP_NEXT_COMMAND_NATIVE_PASS '+json.dumps(proof_data['nextCommandPrivacy'],separators=(',',':')),flush=True)
+   xd('key','--clearmodifiers','ctrl+shift+space');wait_for(lambda:not launcher_window(),15,'next_strip_not_hidden_after_cancel');assert main_hidden()
+  if phase!='openbox-launcher':cleanup(wm);wm=None
  stage='relaunch'
  if phase=='openbox-launcher':stage='openbox_relaunch_under_wm'
  cleanup(app);app=None;start_app();assert paths[0].read_bytes()==persisted and key not in paths[0].read_text();diag();proof_data['relaunch']=True

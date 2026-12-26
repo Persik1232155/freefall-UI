@@ -723,5 +723,16 @@
   "Verify the bundled runtime against its recorded SHA-256 without executing it.": "Verify the bundled runtime against its recorded SHA-256 without executing it.",
   "Desktop Background is not supported on Wayland or Hyprland.": "Desktop Background is not supported on Wayland or Hyprland.",
   "Desktop Background requires a local X11 session with compatible application support.": "Desktop Background requires a local X11 session with compatible application support.",
-  "Desktop Background is available for compatible visible X11 application windows.": "Desktop Background is available for compatible visible X11 application windows."
+  "Desktop Background is available for compatible visible X11 application windows.": "Desktop Background is available for compatible visible X11 application windows.",
+  "Next command (not sent)": "Next command (not sent)",
+  "Previous task cleanup not verified. Close the panel and check details.": "Previous task cleanup not verified. Close the panel and check details.",
+  "Task cost (USD)": "Task cost (USD)",
+  "Session cost (USD)": "Session cost (USD)",
+  "Awaiting cost data": "Awaiting cost data",
+  "Cost unavailable": "Cost unavailable",
+  "Incomplete cost": "Incomplete cost",
+  "Provider-reported": "Provider-reported",
+  "Estimated": "Estimated",
+  "Some requests have no reported cost.": "Some requests have no reported cost.",
+  "API cost only; taxes, subscriptions and external charges are excluded.": "API cost only; taxes, subscriptions and external charges are excluded."
 }

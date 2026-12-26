@@ -9,6 +9,8 @@ patch="$desktop/core-patches/upstream-no-time-limit.patch"
 ghost_patch="$desktop/core-patches/upstream-ghost-client.patch"
 fresh_patch="$desktop/core-patches/upstream-fresh-consent.patch"
 scope_patch="$desktop/core-patches/upstream-desktop-background-server.patch"
+expense_patch="$desktop/core-patches/upstream-desktop-expense.patch"
+expense_sha=88078e5e31d55fee1c0f2d6ac4de7e243a257e8c6f49e116bd2538252ba6a842
 scope_sha=8d4b00c810cff7f7771f58a5531f6ecd690dc393448143b09c824d57174bbc36
 scope_manifest="$desktop/desktop-background-linux-candidate-upstream/manifest.json"
 scope_manifest_sha=ce313d0ad09189b90ec5f8f0ab5bd80df9850d71135a6f2fdabbb4f73bdcdf8a
@@ -41,6 +43,9 @@ git -C "$source" apply "$fresh_patch"
 printf '%s  %s\n' "$scope_sha" "$scope_patch" "$scope_manifest_sha" "$scope_manifest" | sha256sum --strict -c -
 git -C "$source" apply --check "$scope_patch"
 git -C "$source" apply "$scope_patch"
+printf '%s  %s\n' "$expense_sha" "$expense_patch" | sha256sum --strict -c -
+git -C "$source" apply --check "$expense_patch"
+git -C "$source" apply "$expense_patch"
 test_host_patch="$desktop/core-patches/upstream-desktop-background-test-host.patch"
 test_host_sha=ea0fd32d67937536dcbf4985d81a137dacb96b0589f2290f978a1dcb03aa0ac5
 printf '%s  %s\n' "$test_host_sha" "$test_host_patch" | sha256sum --strict -c -
@@ -49,7 +54,7 @@ git -C "$source" apply "$test_host_patch"
 python3 "$desktop/scripts/apply-linux-desktop-background.py" "$source"
 git -C "$source" diff --check
 git -C "$source" diff --exit-code -- clients/Cargo.lock
-python3 - "$source" "$scope_manifest" "$patch" "$ghost_patch" "$fresh_patch" "$scope_patch" <<'PY2'
+python3 - "$source" "$scope_manifest" "$patch" "$ghost_patch" "$fresh_patch" "$scope_patch" "$expense_patch" <<'PY2'
 import json,subprocess,sys
 root,manifest,*patches=sys.argv[1:]
 allowed={line.split(chr(9),2)[2] for p in patches for line in subprocess.check_output(["git","-C",root,"apply","--numstat",p],text=True).splitlines()}
@@ -100,7 +105,8 @@ appdir="$source/.scratch/appimage/Freefall.AppDir"
 python="$appdir/python/bin/python3"
 site="$appdir/python/lib/python3.12/site-packages"
 "$python" -I -m pip install --disable-pip-version-check --no-cache-dir --no-compile --only-binary=:all: --target "$work/test-deps" pytest==9.2.0 iniconfig==2.3.1 packaging==26.4 pluggy==1.7.0 pygments==2.21.0
-(cd "$source" && PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$work/test-deps:$site:$source/src" "$python" -m pytest -q tests/test_session_timeout.py tests/test_config_validation.py tests/test_takeover_recovery.py tests/test_desktop_scope.py)
+"$python" -I -B -c 'import importlib,pathlib,sys; site=pathlib.Path(sys.argv[1]).resolve(); modules=[importlib.import_module(n) for n in ("freefall.providers.expense","freefall.providers._http","freefall.providers.openai_responses","freefall.brain.loop","freefall.decide")]; assert all(pathlib.Path(m.__file__).resolve().is_relative_to(site) for m in modules)' "$site"
+(cd "$source" && PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$work/test-deps:$site:$source/src" "$python" -m pytest -q tests/test_session_timeout.py tests/test_config_validation.py tests/test_takeover_recovery.py tests/test_desktop_scope.py tests/test_desktop_expense.py)
 test -x "$artifact"
 readelf -h "$appdir/usr/bin/freefall-linux" | grep -q 'Advanced Micro Devices X86-64'
 runtime="$source/.scratch/appimage/cache/runtime-20251108-x86_64"
@@ -115,7 +121,7 @@ PY2
 unsquashfs -q -no-progress -o "$(stat -c %s "$runtime")" -d "$work/core-check" "$artifact"
 cmp "$appdir/usr/bin/freefall-linux" "$work/core-check/usr/bin/freefall-linux"
 cmp "$appdir/AppRun" "$work/core-check/AppRun"
-for path in config.py server/session.py server/dispatch.py elements.py brain/prompt.py brain/loop.py cli.py; do
+for path in config.py server/session.py server/dispatch.py elements.py brain/prompt.py brain/loop.py cli.py decide/__init__.py providers/expense.py providers/_http.py providers/openai_responses.py; do
   cmp "$source/src/freefall/$path" "$work/core-check/python/lib/python3.12/site-packages/freefall/$path"
 done
 test -z "$(find "$work/core-check/python" -type d -name __pycache__ -print -quit)"
@@ -123,7 +129,7 @@ core_sha="$(sha256sum "$artifact" | cut -d' ' -f1)"
 [[ "$core_sha" =~ ^[0-9a-f]{64}$ ]]
 install -m755 "$artifact" "$work/$name"
 printf '%s  %s\n' "$core_sha" "$name" > "$work/SHA256SUMS"
-printf 'Core: Freefall v0.3.1+desktop-timer.1\nUpstream commit: %s\nTimer patch SHA-256: %s\nVisual client observer patch SHA-256: %s\nFresh desktop consent patch SHA-256: %s\nDesktopBackground server patch SHA-256: %s\nDesktopBackground Linux overlay manifest SHA-256: %s\nCore SHA-256: %s\nRust: %s\nCargo: %s\n' "$upstream" "$patch_sha" "$ghost_sha" "$fresh_sha" "$scope_sha" "$scope_manifest_sha" "$core_sha" "$(rustc --version)" "$(cargo --version)" > "$work/CORE-BUILD.txt"
+printf 'Core: Freefall v0.3.1+desktop-timer.1\nUpstream commit: %s\nTimer patch SHA-256: %s\nVisual client observer patch SHA-256: %s\nFresh desktop consent patch SHA-256: %s\nDesktopBackground server patch SHA-256: %s\nDesktopBackground Linux overlay manifest SHA-256: %s\nExpense accounting patch SHA-256: %s\nCore SHA-256: %s\nRust: %s\nCargo: %s\n' "$upstream" "$patch_sha" "$ghost_sha" "$fresh_sha" "$scope_sha" "$scope_manifest_sha" "$expense_sha" "$core_sha" "$(rustc --version)" "$(cargo --version)" > "$work/CORE-BUILD.txt"
 (cd "$work" && sha256sum --strict -c SHA256SUMS)
 install -m755 "$work/$name" "$dir/.core.image"
 install -m644 "$work/SHA256SUMS" "$dir/.core.sums"

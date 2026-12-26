@@ -41,7 +41,7 @@ pub(crate) fn show_main(app: &AppHandle) {
 }
 pub(crate) fn show_launcher(app:&AppHandle){
     let mut state=launcher_guard(app);
-    if runner::is_running(&app.state::<runner::RunnerState>()){let pending=state.pending();drop(state);set_overlay(app,true,true,if pending{"question"}else{"active"});return;}
+    if runner::is_running(&app.state::<runner::RunnerState>()){let pending=state.pending();drop(state);set_overlay(app,true,true,if pending{"question"}else{active_overlay_kind(app)});return;}
     let current=state.current().unwrap_or_else(||state.open());drop(state);
     set_overlay(app,true,true,"idle");
     let _=app.emit_to("overlay","freefall:launcher-open",current);
@@ -138,7 +138,8 @@ pub fn shutdown(app: &AppHandle) {
     #[cfg(target_os="linux")]
     app.state::<DesktopState>().hyprland.lock().unwrap_or_else(|e|e.into_inner()).clear();
 }
-fn overlay_dimensions(kind:&str)->Option<(f64,f64)>{match kind{"active"=>Some((540.0,64.0)),"idle"=>Some((540.0,118.0)),"medium"=>Some((540.0,146.0)),"large"=>Some((540.0,180.0)),"question"=>Some((540.0,408.0)),_=>None}}
+fn active_overlay_kind(app:&AppHandle)->&'static str{let launcher=launcher_guard(app);if launcher.current().is_some()&&!launcher.pending()&&!launcher.closing()&&launcher.active_run().is_some_and(|id|runner::ghost_permitted(&app.state::<runner::RunnerState>(),id)){"next"}else{"active"}}
+fn overlay_dimensions(kind:&str)->Option<(f64,f64)>{match kind{"active"=>Some((540.0,64.0)),"next"=>Some((540.0,154.0)),"idle"=>Some((540.0,118.0)),"medium"=>Some((540.0,146.0)),"large"=>Some((540.0,180.0)),"question"=>Some((540.0,408.0)),_=>None}}
 fn overlay_position(app:&AppHandle,kind:&str,current:bool){
     let Some(w)=app.get_webview_window("overlay")else{return};
     let Some((logical_width,logical_height))=overlay_dimensions(kind)else{return};
@@ -204,16 +205,16 @@ pub fn launcher_sync(app:AppHandle,window:tauri::WebviewWindow)->Result<Option<u
     Ok(generation)
 }
 #[tauri::command]
-pub fn launcher_publish(app:AppHandle,window:tauri::WebviewWindow,generation:u64,draft:String,model:String,ready:bool,busy:bool,active:bool,notice:String)->Result<(),String>{
+pub fn launcher_publish(app:AppHandle,window:tauri::WebviewWindow,generation:u64,draft:String,model:String,ready:bool,busy:bool,active:bool,terminal_run_id:Option<u64>,completed_attempt:Option<u64>,notice:String)->Result<(),String>{
     launcher_window(&window,"main")?;
-    if !launcher_guard(&app).accepts(generation)||!bounded(&draft,65536)||!bounded(&model,512)||!bounded(&notice,2048){return Err("Launcher state expired.".into())}
-    app.emit_to("overlay","freefall:launcher-view",serde_json::json!({"generation":generation,"draft":draft,"model":model,"ready":ready,"busy":busy,"active":active,"notice":notice})).map_err(|_|"Could not update the launcher.".into())
+    if !launcher_guard(&app).accepts(generation)||!bounded(&draft,65536)||!bounded(&model,512)||!bounded(&notice,2048)||completed_attempt.is_some_and(|id|id==0||id>9_007_199_254_740_991){return Err("Launcher state expired.".into())}
+    app.emit_to("overlay","freefall:launcher-view",serde_json::json!({"generation":generation,"draft":draft,"model":model,"ready":ready,"busy":busy,"active":active,"terminalRunId":terminal_run_id,"completedAttempt":completed_attempt,"notice":notice})).map_err(|_|"Could not update the launcher.".into())
 }
 #[tauri::command]
-pub fn launcher_submit(app:AppHandle,window:tauri::WebviewWindow,generation:u64,prompt:String)->Result<(),String>{
+pub fn launcher_submit(app:AppHandle,window:tauri::WebviewWindow,generation:u64,prompt:String,attempt:Option<u64>)->Result<(),String>{
     launcher_window(&window,"overlay")?;
-    if !launcher_guard(&app).can_submit(generation)||!bounded(&prompt,65536)||prompt.trim().is_empty()||runner::is_running(&app.state::<runner::RunnerState>()){return Err("Launcher cannot submit this task.".into())}
-    app.emit_to("main","freefall:launcher-submit",serde_json::json!({"generation":generation,"prompt":prompt})).map_err(|_|"Could not deliver the task.".into())
+    if !launcher_guard(&app).can_submit(generation)||!bounded(&prompt,65536)||prompt.trim().is_empty()||attempt.is_some_and(|id|id==0||id>9_007_199_254_740_991)||runner::is_running(&app.state::<runner::RunnerState>()){return Err("Launcher cannot submit this task.".into())}
+    app.emit_to("main","freefall:launcher-submit",serde_json::json!({"generation":generation,"prompt":prompt,"attempt":attempt})).map_err(|_|"Could not deliver the task.".into())
 }
 #[tauri::command]
 pub fn launcher_question(app:AppHandle,window:tauri::WebviewWindow,generation:u64,id:u64,title:String,body:String,confirm:String)->Result<(),String>{
@@ -229,15 +230,15 @@ pub fn launcher_question(app:AppHandle,window:tauri::WebviewWindow,generation:u6
 pub fn launcher_answer(app:AppHandle,window:tauri::WebviewWindow,generation:u64,id:u64,accepted:bool)->Result<(),String>{
     launcher_window(&window,"overlay")?;
     if !launcher_guard(&app).answer(generation,id){return Err("Launcher confirmation expired.".into())}
-    set_overlay(&app,true,false,if runner::is_running(&app.state::<runner::RunnerState>()){"active"}else{"idle"});
+    set_overlay(&app,true,false,if runner::is_running(&app.state::<runner::RunnerState>()){active_overlay_kind(&app)}else{"idle"});
     app.emit_to("main","freefall:launcher-answer",serde_json::json!({"generation":generation,"id":id,"accepted":accepted})).map_err(|_|"Could not deliver the confirmation.".into())
 }
 #[tauri::command]
 pub fn launcher_clear_question(app:AppHandle,window:tauri::WebviewWindow,generation:u64,id:u64)->Result<(),String>{
     launcher_window(&window,"main")?;
-    if launcher_guard(&app).clear_question(generation,id){
+    let cleared=launcher_guard(&app).clear_question(generation,id);if cleared{
         let _=app.emit_to("overlay","freefall:launcher-question-cleared",serde_json::json!({"generation":generation,"id":id}));
-        set_overlay(&app,true,false,if runner::is_running(&app.state::<runner::RunnerState>()){"active"}else{"idle"});
+        set_overlay(&app,true,false,if runner::is_running(&app.state::<runner::RunnerState>()){active_overlay_kind(&app)}else{"idle"});
     }
     Ok(())
 }
@@ -309,7 +310,7 @@ pub fn initialize(app:&mut tauri::App) {
         let _=handle.run_on_main_thread(move||{
             let state=launcher_guard(&h);let current=state.current();let active=state.active_run();let now_closing=state.closing();let now_pending=state.pending();drop(state);
             match status.as_str(){
-                "starting"|"running"|"stopping" if active==Some(id)&&!pending&&!closing&&!now_pending&&!now_closing=>set_overlay(&h,true,false,"active"),
+                "starting"|"running"|"stopping" if active==Some(id)&&!pending&&!closing&&!now_pending&&!now_closing=>set_overlay(&h,true,false,active_overlay_kind(&h)),
                 "awaiting-consent" if active==Some(id)&&generation.is_none()&&current.is_none()&&!closing&&!now_closing=>{set_overlay(&h,true,false,"active");show_main(&h);},
                 "stopped"|"exited"|"error" if active.is_none()=>{if (closing||generation.is_none())&&current.is_none(){set_overlay(&h,false,false,"active");}else if !closing&&current==generation&&current.is_some(){set_overlay(&h,true,false,"idle");}},
                 _=>{}
