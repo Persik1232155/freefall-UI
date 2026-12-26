@@ -54,6 +54,83 @@ fn shortcut_pressed(app: &AppHandle) {
     if let Ok(id)=runner::set_stop(&app.state::<runner::RunnerState>(),None){launcher.stop_and_close();drop(launcher);runner::emit_stopping(app,id);return;}
     if launcher.current().is_some(){let generation=launcher.close();drop(launcher);finish_launcher_close(app,generation);}else{drop(launcher);show_launcher(app);}
 }
+#[cfg(target_os="linux")]
+fn x11_hotkey_current(app:&AppHandle,key:u32)->bool{
+    !wayland()&&app.state::<DesktopState>().hotkey.lock().unwrap_or_else(|e|e.into_inner()).as_ref()
+        .filter(|s|s.registered&&!s.hyprland).and_then(|s|shortcut(&s.binding)).is_some_and(|s|s.id()==key)
+}
+#[cfg(target_os="linux")]
+fn x11_hotkey_eligible(app:&AppHandle,state:&crate::launcher_state::LauncherState,generation:u64,key:u32)->bool{
+    state.can_submit(generation)&&!runner::is_running(&app.state::<runner::RunnerState>())&&x11_hotkey_current(app,key)
+}
+#[cfg(target_os="linux")]
+fn x11_overlay_ready(window:&gtk::ApplicationWindow)->bool{
+    use gtk::prelude::*;
+    window.is_mapped()&&window.is_visible()&&window.accepts_focus()&&window.window().is_some_and(|w|w.is_viewable())
+}
+#[cfg(target_os="linux")]
+fn open_x11_hotkey(app:&AppHandle,mut state:std::sync::MutexGuard<'_,crate::launcher_state::LauncherState>,key:u32){
+    use gtk::{glib,prelude::*};
+    use std::{cell::RefCell,rc::Rc,time::{Duration,Instant}};
+    if state.current().is_some()||state.active_run().is_some()||state.closing()
+        ||runner::is_running(&app.state::<runner::RunnerState>())||!x11_hotkey_current(app,key){return}
+    let Some(w)=app.get_webview_window("overlay")else{return};
+    let Ok(native)=w.gtk_window()else{return};
+    let generation=state.open();
+    let delay=Duration::from_millis(500);
+    let deadline=Instant::now()+delay;
+    let pending=Rc::new(RefCell::new(None::<glib::SignalHandlerId>));
+    let draw=pending.clone();
+    let handle=app.clone();
+    let web=w.clone();
+    let id=native.connect_draw(move|window,_|{
+        let valid=Instant::now()<deadline&&{
+            let state=launcher_guard(&handle);
+            x11_hotkey_eligible(&handle,&state,generation,key)
+        };
+        if !valid||x11_overlay_ready(window){
+            let handler=draw.borrow_mut().take();
+            if let Some(handler)=handler{
+                window.disconnect(handler);
+                if valid{
+                    let handle=handle.clone();
+                    let web=web.clone();
+                    let native=window.clone();
+                    glib::source::idle_add_local_once(move||{
+                        let state=launcher_guard(&handle);
+                        if Instant::now()<deadline&&x11_hotkey_eligible(&handle,&state,generation,key)
+                            &&x11_overlay_ready(&native)&&!native.is_active(){
+                            let _=web.set_focus();
+                        }
+                    });
+                }
+            }
+        }
+        glib::Propagation::Proceed
+    });
+    pending.replace(Some(id));
+    let cleanup=native.clone();
+    glib::source::timeout_add_local_once(delay,move||{
+        let handler=pending.borrow_mut().take();
+        if let Some(handler)=handler{cleanup.disconnect(handler);}
+    });
+    native.queue_draw();
+    set_overlay(app,true,false,"idle");
+    drop(state);
+    let _=app.emit_to("overlay","freefall:launcher-open",generation);
+    let _=app.emit_to("main","freefall:launcher-open",generation);
+}
+#[cfg(target_os="linux")]
+fn shortcut_pressed_x11(app:&AppHandle,key:u32){
+    let mut launcher=launcher_guard(app);
+    if !x11_hotkey_current(app,key){return}
+    if let Ok(id)=runner::set_stop(&app.state::<runner::RunnerState>(),None){launcher.stop_and_close();drop(launcher);runner::emit_stopping(app,id);return;}
+    if launcher.current().is_some(){
+        let generation=launcher.close();drop(launcher);finish_launcher_close(app,generation);
+    }else{
+        open_x11_hotkey(app,launcher,key);
+    }
+}
 pub fn has_global_shortcut(app: &AppHandle) -> bool {
     app.state::<DesktopState>().hotkey.lock().unwrap_or_else(|e|e.into_inner()).as_ref().is_some_and(|s|s.registered)
 }
@@ -208,7 +285,18 @@ pub fn configure_shortcut(app: AppHandle, state: State<'_,DesktopState>, binding
 pub fn initialize(app:&mut tauri::App) {
     let ready=if wayland(){false}else{
         app.handle().plugin(tauri_plugin_global_shortcut::Builder::new()
-            .with_handler(|app,_shortcut,event|{if event.state()==ShortcutState::Pressed{ shortcut_pressed(app); }}).build()).is_ok()
+            .with_handler(|app,pressed,event|{
+                if event.state()==ShortcutState::Pressed{
+                    #[cfg(target_os="linux")]
+                    {
+                        let key=pressed.id();
+                        let handle=app.clone();
+                        let _=app.run_on_main_thread(move||shortcut_pressed_x11(&handle,key));
+                    }
+                    #[cfg(not(target_os="linux"))]
+                    {let _=pressed;shortcut_pressed(app);}
+                }
+            }).build()).is_ok()
     };
     *app.state::<DesktopState>().plugin_ready.lock().unwrap_or_else(|e|e.into_inner())=ready;
     let handle=app.handle().clone();
