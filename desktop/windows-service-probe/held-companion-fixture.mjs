@@ -18,12 +18,13 @@ for(const d of ['config','data','cache','state','appdata','localappdata','temp',
 
 const modelAlias='claude-fable-5-1@default',wireID='fixture-vision-wire',providerID='fixture-gateway',key='synthetic-key-for-loopback-only',mode=process.argv[2]||'saved',envName='FIXTURE_API_KEY';assert(['saved','inline','env'].includes(mode));
 const png='iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAGUlEQVR4nGPUCKhgIAUwkaR6VMOohiGlAQARDQEQnT610QAAAABJRU5ErkJggg==';
-let calls=0,ended=0,closed=0,issues=[],captured=[],waiters=[],stage='startup',bridge=null,allowModel=false,blocked=[],timeline=Date.now(),afterStopAt=null;
+let calls=0,ended=0,closed=0,issues=[],captured=[],waiters=[],stage='startup',bridge=null,allowModel=false,blocked=[],timeline=Date.now(),afterStopAt=null,firstSessionHeader=null;
 const gateway=http.createServer(async(req,res)=>{try{
  const uri=new URL(req.url,'http://127.0.0.1');const method=['GET','POST','HEAD'].includes(req.method)?req.method:'other',kind=uri.pathname==='/v1/models'?(uri.search?'models-with-query':'models'):uri.pathname==='/v1/chat/completions'?'chat-completions':'other';
+ const sessionHeader=typeof req.headers['x-opencode-session-id']==='string'&&req.headers['x-opencode-session-id'].length<=128?req.headers['x-opencode-session-id']:null;
  if(method==='GET'&&kind==='models'){res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify({data:[{id:wireID}]}));return;}
- if(!allowModel){const receipt={stage,method,kind,elapsedMs:Date.now()-timeline,msAfterStop:afterStopAt===null?null:Date.now()-afterStopAt};blocked.push(receipt);console.log('Blocked actual unapproved or post-stop provider request',JSON.stringify(receipt));res.writeHead(403,{'Content-Type':'text/plain'});res.end('synthetic consent guard rejected');return;}
- const n=++calls;let raw='';for await(const chunk of req)raw+=chunk;const body=JSON.parse(raw);
+ if(!allowModel){const receipt={stage,method,kind,sessionRelation:sessionHeader===null||firstSessionHeader===null?'absent':sessionHeader===firstSessionHeader?'same-first-session':'different-session',elapsedMs:Date.now()-timeline,msAfterStop:afterStopAt===null?null:Date.now()-afterStopAt};blocked.push(receipt);console.log('Blocked actual unapproved or post-stop provider request',JSON.stringify(receipt));res.writeHead(403,{'Content-Type':'text/plain'});res.end('synthetic consent guard rejected');return;}
+ const n=++calls;if(n===1)firstSessionHeader=sessionHeader;let raw='';for await(const chunk of req)raw+=chunk;const body=JSON.parse(raw);
  assert.equal(req.url,'/v1/chat/completions');assert.equal(body.model,wireID);assert.equal(req.headers.authorization,'Bearer '+key);
  assert(body.messages.some(m=>/data:image\/(?:png|jpeg);base64,/.test(JSON.stringify(m))));assert(body.messages.some(m=>JSON.stringify(m).includes('synthetic transient prompt')));
  const imagePart=body.messages.flatMap(m=>Array.isArray(m.content)?m.content:[]).find(p=>p.type==='image_url');const imageWire=imagePart?.image_url?.url;captured.push({imageWire,model:body.model,roles:body.messages.map(m=>m.role),tools:body.tools?.length??0,image:true,system:body.messages.some(m=>m.role==='system'&&JSON.stringify(m).includes('Freefall exact fixture system'))});
@@ -116,12 +117,14 @@ try{
  const ready=await read(30000);assert.equal(ready.type,'ready');assert.equal(ready.recipient,recipient);assert.equal(calls,0);
  for(let i=0;i<30&&counts(database(managed)).sessions!==1;i++)await wait(100);
  assert.equal(counts(database(managed)).sessions,1,'Exact managed dedicated session not observed');
- allowModel=true;stage='first-consented-synthetic-request';
- const local=fetch('http://127.0.0.1:'+ready.port+'/v1/chat/completions',{method:'POST',headers:{Authorization:'Bearer '+ready.token,'Content-Type':'application/json'},body:JSON.stringify({model:ready.model,stream:true,max_tokens:80,messages:[{role:'system',content:'Freefall exact fixture system'},{role:'user',content:[{type:'text',text:'synthetic transient prompt'},{type:'image_url',image_url:{url:'data:image/png;base64,'+png}}]}],stream_options:{include_usage:true}})}).then(async response=>({status:response.status,body:await response.text()})).catch(()=>({closed:true}));
+ allowModel=true;stage='first-consented-synthetic-request';const localController=new AbortController();
+ const local=fetch('http://127.0.0.1:'+ready.port+'/v1/chat/completions',{method:'POST',signal:localController.signal,headers:{Authorization:'Bearer '+ready.token,'Content-Type':'application/json'},body:JSON.stringify({model:ready.model,stream:true,max_tokens:80,messages:[{role:'system',content:'Freefall exact fixture system'},{role:'user',content:[{type:'text',text:'synthetic transient prompt'},{type:'image_url',image_url:{url:'data:image/png;base64,'+png}}]}],stream_options:{include_usage:true}})}).then(async response=>({status:response.status,body:await response.text()})).catch(()=>({closed:true}));
  for(let i=0;i<100&&calls<1;i++)await wait(100);assert.equal(calls,1);assert.equal(captured.length,1);assert.equal(captured[0].tools,0);assert(captured[0].system);
  await wait(10000);assert.equal(calls,1);assert.equal(ended,0);assert.equal(closed,0);
  console.log('Actual managed exact held request before Stop',JSON.stringify({calls,ended,closed,sessionCount:counts(database(managed)).sessions,serviceVersion:'2.6.7',heldMs:10000}));
- const began=Date.now();afterStopAt=began;allowModel=false;stage='first-stop-control';p.stdin.write('{"type":"stop"}\n');
+ const began=Date.now();afterStopAt=began;allowModel=false;stage='local-client-disconnect-before-stop';localController.abort();await wait(80);
+ console.log('Actual local client disconnected before companion Stop',JSON.stringify({elapsedMs:Date.now()-began,calls,closed,sessionHeaderPresent:firstSessionHeader!==null}));
+ stage='first-stop-control';p.stdin.write('{"type":"stop"}\n');
  let ack;try{ack=await read(5000)}catch(e){console.log('Native held cleanup did not acknowledge within original Rust bound',JSON.stringify({elapsedMs:Date.now()-began,calls,ended,closed,sessionCount:counts(database(managed)).sessions,stage}));throw e}
  const ackMs=Date.now()-began;stage='cleanup-ack';
  const safeAck={type:ack?.type==='stopped'?'stopped':'unexpected',cleanup:['deleted','not_created','unconfirmed'].includes(ack?.cleanup)?ack.cleanup:'unknown'};
