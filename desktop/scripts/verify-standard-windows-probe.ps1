@@ -1,5 +1,14 @@
 param([Parameter(Mandatory=$true)][string]$Client)
 $ErrorActionPreference='Stop'
+try {
+  $env:TEMP=Split-Path -Parent $PSCommandPath
+  $env:TMP=$env:TEMP
+  $canary=Join-Path $env:TEMP ('owned-temp-'+[guid]::NewGuid().ToString('N'))
+  [IO.File]::WriteAllText($canary,'fixture')
+  Remove-Item -LiteralPath $canary -Force
+  Write-Output 'STANDARD_FIXTURE_CHILD_STARTED'
+}catch{Write-Output 'STANDARD_FIXTURE_CHILD_ERROR synthetic_temp_unavailable';exit 3}
+try {
 Add-Type -TypeDefinition @"
 using System;
 using System.Runtime.InteropServices;
@@ -16,6 +25,7 @@ public static class FreefallOrdinaryToken {
  }
 }
 "@
+}catch{Write-Output 'STANDARD_FIXTURE_CHILD_ERROR add_type_failed';exit 3}
 $id=[Security.Principal.WindowsIdentity]::GetCurrent()
 $principal=[Security.Principal.WindowsPrincipal]::new($id)
 $admin=$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
