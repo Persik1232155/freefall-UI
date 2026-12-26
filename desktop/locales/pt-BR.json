@@ -699,5 +699,8 @@
   "Private app control requires the Linux accessibility service (at-spi2-core). Check that it is installed and available in your desktop session before retrying.": "Para controlar um aplicativo isoladamente, é necessário o serviço de acessibilidade do Linux (at-spi2-core). Verifique se ele está instalado e disponível na sua sessão de área de trabalho antes de tentar novamente.",
   "The Windows temporary folder path is too long for OpenCode. Choose a shorter user-owned temporary folder, then restart Freefall.": "O caminho da pasta temporária do Windows é longo demais para o OpenCode. Escolha uma pasta temporária sua com um caminho mais curto e reinicie o Freefall.",
   "The private compatible OpenCode profile could not be prepared. No task started.": "Não foi possível preparar o perfil privado compatível do OpenCode. Nenhuma tarefa foi iniciada.",
+  "Windows uses the topmost visible app with this executable name. Close other instances first.": "O Windows usa o aplicativo visível mais à frente com esse nome de executável. Feche as outras instâncias primeiro.",
+  "Use the app executable name on Windows, not a PID (for example notepad.exe).": "No Windows, use o nome do executável do aplicativo, não um PID (por exemplo, notepad.exe).",
+  "Screenshot width is managed by the original Windows engine.": "A largura das capturas é gerenciada pelo motor original do Windows.",
   "Stopped": "Interrompido"
 }

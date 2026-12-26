@@ -2,7 +2,7 @@
 set -euo pipefail
 umask 077
 app="$(realpath "${1:?actual AppImage}")"; archive_arg="${2:?verified OpenCode archive or - for direct route}"; legacy=""; phase="${3:?mock or real}"; assets="${4:-}"
-case "$phase" in mock|mock-action|direct-mock-action|direct-mock-invalid|direct-mock-cancel|direct-mock-cancel-escape|mock-invalid|mock-cancel|real|real-click|real-click-guided|real-type-guided|direct-click-guided|real-folder|qa) ;; *) exit 2 ;; esac
+case "$phase" in mock|mock-action|direct-mock-action|direct-mock-invalid|direct-mock-cancel|direct-mock-cancel-escape|mock-invalid|mock-cancel|mock-stop-restart|mock-fresh-refuse|real|real-click|real-click-guided|real-type-guided|direct-click-guided|real-folder|qa) ;; *) exit 2 ;; esac
 ghost="${FREEFALL_VERIFY_GHOST:-0}"; ghost_probe=""
 if [[ "$ghost" = 1 ]]; then
     [[ "$phase" = mock-action ]]

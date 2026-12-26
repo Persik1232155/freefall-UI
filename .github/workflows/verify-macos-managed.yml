@@ -1,0 +1,77 @@
+name: Verify managed Freefall on native Apple Silicon (no release)
+on:
+  push:
+    branches:
+      - verify-macos-fresh-consent-arm64-058
+    paths:
+      - '.github/workflows/verify-macos-managed.yml'
+      - 'desktop/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: freefall-macos-managed-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  native:
+    if: github.repository == 'Persik1232155/freefall-UI' && github.ref == 'refs/heads/verify-macos-fresh-consent-arm64-058'
+    runs-on: macos-15
+    timeout-minutes: 90
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '14.0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: walidboulanouar/freefall
+          ref: 88520b21c6afdb85ad616d3486ca6cf988a40eeb
+          path: upstream-pinned
+          persist-credentials: false
+      - name: Validate architecture and original native executor
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          test "$(git -C upstream-pinned rev-parse HEAD)" = 88520b21c6afdb85ad616d3486ca6cf988a40eeb
+          swiftc -framework AppKit -framework WebKit desktop/ports/macos/DesktopStartupPreflight.swift desktop/ports/macos/DesktopStartupPreflightTests.swift -o "$RUNNER_TEMP/desktop-preflight-tests"
+          "$RUNNER_TEMP/desktop-preflight-tests"
+          python3 desktop/ports/macos/stage_native.py upstream-pinned/app
+          test ! -e upstream-pinned/app/Tests/FreefallAppTests/DesktopFreshConsentTests.swift
+          install -m644 desktop/ports/macos/DesktopFreshConsentTests.swift upstream-pinned/app/Tests/FreefallAppTests/DesktopFreshConsentTests.swift
+          swift test --package-path upstream-pinned/app --configuration release --arch arm64 --filter DesktopFreshConsentTests
+          swift build --package-path upstream-pinned/app --configuration release --arch arm64 --product FreefallApp
+          native="$(swift build --package-path upstream-pinned/app --configuration release --arch arm64 --show-bin-path)/FreefallApp"
+          test "$(lipo -archs "$native")" = arm64
+          "$native" --desktop-native-test
+      - name: Verify the exact official OpenCode runtime and private profile fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash desktop/ports/macos/prepare-opencode.sh "$RUNNER_TEMP/freefall-opencode-manifest.txt"
+          printf 'FREEFALL_OPENCODE_MANIFEST=%s\n' "$RUNNER_TEMP/freefall-opencode-manifest.txt" >> "$GITHUB_ENV"
+      - name: Compile and test native Tauri shell without build paths
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.101.0 --profile minimal --no-self-update
+          rustup target add aarch64-apple-darwin --toolchain 1.101.0
+          export RUSTFLAGS="--remap-path-prefix=$GITHUB_WORKSPACE=/build --remap-path-prefix=$HOME=/build-home --remap-path-prefix=$RUNNER_TEMP=/build-temp"
+          export CFLAGS="-ffile-prefix-map=$GITHUB_WORKSPACE=/build -fmacro-prefix-map=$GITHUB_WORKSPACE=/build -fdebug-prefix-map=$GITHUB_WORKSPACE=/build -ffile-prefix-map=$HOME=/build-home -fmacro-prefix-map=$HOME=/build-home -fdebug-prefix-map=$HOME=/build-home -ffile-prefix-map=$RUNNER_TEMP=/build-temp"
+          export CXXFLAGS="$CFLAGS"
+          export CARGO_PROFILE_RELEASE_STRIP=symbols CARGO_PROFILE_RELEASE_DEBUG=0
+          cd desktop/src-tauri
+          rustup run 1.101.0 cargo test --locked --target aarch64-apple-darwin
+          rustup run 1.101.0 cargo build --locked --release --target aarch64-apple-darwin --features tauri/custom-protocol
+          test "$(lipo -archs target/aarch64-apple-darwin/release/freefall-desktop)" = arm64
+      - name: Sign, stage and verify mounted Apple Silicon app and exact resources
+        shell: bash
+        run: |
+          set -euo pipefail
+          native="$(swift build --package-path upstream-pinned/app --configuration release --arch arm64 --show-bin-path)/FreefallApp"
+          python3 desktop/ports/macos/package-native.py --root "$GITHUB_WORKSPACE" --upstream "$GITHUB_WORKSPACE/upstream-pinned" --executor "$native" --shell "$GITHUB_WORKSPACE/desktop/src-tauri/target/aarch64-apple-darwin/release/freefall-desktop" --work "$RUNNER_TEMP/freefall-macos" --arch arm64 --companion-manifest "$FREEFALL_OPENCODE_MANIFEST"
+          cd "$RUNNER_TEMP/freefall-macos/artifacts"
+          shasum -a 256 -c SHA256SUMS
+          cat SHA256SUMS
+          stat -f "%N %z bytes" *.dmg

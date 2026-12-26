@@ -51,9 +51,9 @@ test "$(stat -c %s "$work/portable-cli/package/bin/opencode")" = 271288496
 printf '%s  %s\n' e92f7128630d206bd32ae5a8e9adfed106b1c97082ffdc591e742ae6a396d34f "$work/portable-cli/package/bin/opencode" | sha256sum --strict -c -
 install -m755 "$work/portable-cli/package/bin/opencode" "$root/runtime/opencode"
 printf '%s  %s\n' e92f7128630d206bd32ae5a8e9adfed106b1c97082ffdc591e742ae6a396d34f runtime/opencode >> "$work/manifest"
-printf '%s  %s\n' fefd849b131f4b3371299c7e871b4dcbd908086e8ddad8399bbc1912282b61f7 "$source_dir/portable-profile.mjs" | sha256sum --strict -c -
+printf '%s  %s\n' bcd5f4bd91213505b52d0f727152e78fda68b12e9de8b83de313f1912395dca5 "$source_dir/portable-profile.mjs" | sha256sum --strict -c -
 install -m644 "$source_dir/portable-profile.mjs" "$root/portable-profile.mjs"
-printf '%s  %s\n' fefd849b131f4b3371299c7e871b4dcbd908086e8ddad8399bbc1912282b61f7 portable-profile.mjs >> "$work/manifest"
+printf '%s  %s\n' bcd5f4bd91213505b52d0f727152e78fda68b12e9de8b83de313f1912395dca5 portable-profile.mjs >> "$work/manifest"
 node "$source_dir/service-companion-test.mjs"
 python3 "$desktop/scripts/verify-opencode-companion.py" "$root" "$work/manifest"
 cp -a "$root" "$work/test-resource"

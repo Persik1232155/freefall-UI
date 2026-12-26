@@ -1,0 +1,101 @@
+--- a/app/Sources/FreefallClient/UI/BuddyViews.swift
++++ b/app/Sources/FreefallClient/UI/BuddyViews.swift
+@@ -15,6 +15,46 @@
+         let a0 = atan2(7.34 - 16, 18.43 - 16)
+         let a1 = atan2(18.43 - 16, 7.34 - 16)
+         path.addArc(center: c, radius: 9 * k, startAngle: .radians(a0), endAngle: .radians(a1), clockwise: false)
++        path.closeSubpath()
++        return path
++    }
++}
++
++public enum DesktopCursorAppearance {
++    public static var palette: String? = nil
++
++    static var colors: (fill: Color, stroke: Color)? {
++        let values: (UInt32, UInt32)
++        switch palette {
++        case "blue": values = (0x85ADCD, 0x172F51)
++        case "fern": values = (0x8EBDA4, 0x1B3B2D)
++        case "iris": values = (0xB9A4DF, 0x39264F)
++        case "slate": values = (0xADB7C3, 0x28333F)
++        default: return nil
++        }
++        return (Color(nsColor: NSColor(hex: values.0)), Color(nsColor: NSColor(hex: values.1)))
++    }
++}
++
++struct DesktopArrowShape: Shape {
++    func path(in rect: CGRect) -> Path {
++        let k = rect.width / 28
++        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
++            CGPoint(x: rect.minX + (3 + (x - 8) * 0.63) * k,
++                    y: rect.minY + (3 + (y - 8) * 0.63) * k)
++        }
++        var path = Path()
++        path.move(to: p(8, 8))
++        path.addCurve(to: p(15.1, 7.1), control1: p(9.7, 6.3), control2: p(12.3, 5.9))
++        path.addLine(to: p(36, 14.4))
++        path.addCurve(to: p(39.9, 20), control1: p(38.7, 15.4), control2: p(40, 17.4))
++        path.addCurve(to: p(33.7, 25.9), control1: p(39.8, 23), control2: p(37.5, 24.7))
++        path.addCurve(to: p(27, 33.3), control1: p(30.1, 27.1), control2: p(28.1, 29.7))
++        path.addLine(to: p(25.9, 37.6))
++        path.addCurve(to: p(20.3, 41.8), control1: p(25.1, 40.3), control2: p(23, 42))
++        path.addCurve(to: p(14.6, 36.7), control1: p(17.7, 41.6), control2: p(15.7, 39.7))
++        path.addLine(to: p(6.9, 13.5))
++        path.addCurve(to: p(8, 8), control1: p(6, 11.1), control2: p(6.3, 9.7))
+         path.closeSubpath()
+         return path
+     }
+@@ -72,6 +112,19 @@
+ 
+     public var body: some View {
+         let reduce = Theme.Motion.reduce
++        if let palette = DesktopCursorAppearance.colors {
++            ZStack {
++                DesktopArrowShape().stroke(palette.stroke, style: StrokeStyle(lineWidth: Theme.Accessibility.increaseContrast ? 2 : 1.4, lineCap: .round, lineJoin: .round))
++                DesktopArrowShape().fill(palette.fill)
++                if state == .paused || state == .waiting { BuddyGlyph(state: state) }
++                if state == .error || state == .done { BuddyGlyph(state: state) }
++            }
++            .frame(width: 28, height: 28)
++            .opacity(state == .thinking ? 0.83 : 1)
++            .shadow(color: .black.opacity(0.35), radius: 1.5, y: 1)
++            .allowsHitTesting(false)
++            .accessibilityHidden(true)
++        } else {
+         ZStack {
+             if state == .listening {
+                 let lv = micLevel
+@@ -116,6 +169,7 @@
+         .offset(y: -1.5 * breath)
+         .animation(.easeInOut(duration: Theme.Duration.fast), value: state)
+         .accessibilityHidden(true)
++        }
+     }
+ }
+ 
+--- a/app/Sources/FreefallClient/UI/Overlay.swift
++++ b/app/Sources/FreefallClient/UI/Overlay.swift
+@@ -69,6 +69,8 @@
+         let pose = model.pose
+         let tip = local(pose.tip)
+         let center = CGPoint(x: tip.x + Theme.Buddy.tipToCenter.width, y: tip.y + Theme.Buddy.tipToCenter.height)
++        let desktop = DesktopCursorAppearance.palette != nil
++        let anchor = desktop ? UnitPoint(x: 3 / 28, y: 3 / 28) : UnitPoint(x: 16 / 28, y: 16 / 28)
+         let onThisScreen = CGRect(origin: .zero, size: size).insetBy(dx: -60, dy: -60).contains(tip)
+         ZStack(alignment: .topLeading) {
+             Color.clear
+@@ -95,9 +97,9 @@
+             if model.visible && onThisScreen {
+                 BuddyView(state: model.state, micLevel: model.micLevel, time: pose.time, breath: pose.breath,
+                           burst: model.burstStart.map { pose.time - $0 })
+-                    .scaleEffect(pose.scale, anchor: UnitPoint(x: 16 / 28, y: 16 / 28))
+-                    .rotationEffect(.degrees(pose.tilt), anchor: UnitPoint(x: 16 / 28, y: 16 / 28))
+-                    .position(x: tip.x - 3 + 14 + pose.shake, y: tip.y - 3 + 14)
++                    .scaleEffect(pose.scale, anchor: anchor)
++                    .rotationEffect(.degrees(pose.tilt), anchor: anchor)
++                    .position(x: tip.x - 3 + 14 + (desktop ? 0 : pose.shake), y: tip.y - 3 + 14)
+                     .allowsHitTesting(false)
+                 if let b = model.bubble {
+                     let flip = center.x + 24 + 240 > size.width

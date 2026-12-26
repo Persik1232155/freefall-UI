@@ -1,11 +1,5 @@
-name: Verify managed Freefall runtime (no release)
+name: Linux full native model verification (manual; no release)
 on:
-  push:
-    branches:
-      - verify-managed-runtime
-    paths:
-      - '.github/workflows/verify-managed-runtime.yml'
-      - 'desktop/**'
   workflow_dispatch:
 permissions:
   contents: read
@@ -15,7 +9,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   verify:
-    if: github.repository == 'Persik1232155/freefall-UI' && github.ref == 'refs/heads/verify-managed-runtime'
+    if: github.repository == 'Persik1232155/freefall-UI' && github.ref == 'refs/heads/verify-common-058'
     runs-on: ubuntu-24.04
     timeout-minutes: 130
     steps:
@@ -27,6 +21,7 @@ jobs:
         run: |
           PYTHONDONTWRITEBYTECODE=1 python3 desktop/scripts/test-prompt-envelope.py
           PYTHONDONTWRITEBYTECODE=1 python3 desktop/scripts/test-invalid-dsl.py
+          PYTHONDONTWRITEBYTECODE=1 python3 desktop/scripts/test-restart-sequence.py
           PYTHONDONTWRITEBYTECODE=1 python3 desktop/scripts/test-qa-consent.py
           PYTHONDONTWRITEBYTECODE=1 python3 desktop/scripts/test-real-proxy-gate.py
           PYTHONDONTWRITEBYTECODE=1 python3 desktop/scripts/test-task-terminal.py
@@ -75,6 +70,35 @@ jobs:
           curl --fail --location --proto '=https' --tlsv1.2 --retry 2 -o "$cli" https://registry.npmjs.org/@opencode/cli-linux-x64/-/cli-linux-x64-2.3.0.tgz
           printf '%s  %s\n' 408f854b5fac7857a3b4df4e783d3a8b70f5cc8c7c3187aac09c5be0576c14ae "$cli" | sha256sum --strict -c -
           timeout 420 sudo unshare --net --fork -- bash -c 'set -e; ip link set lo up; runuser -u "$1" -- env RUNNER_TEMP="$2" bash "$3" "$4" "$5" mock' _ "$(id -un)" "$RUNNER_TEMP" "$PWD/desktop/scripts/verify-managed-gui.sh" "$app" "$cli"
+      - name: Actual matching remembered consent refusal and same-process fresh Stop / restart (not LLM)
+        id: fresh_consent
+        if: ${{ !cancelled() && steps.managed_preview.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          app="$(find "$RUNNER_TEMP/freefall-verification" -maxdepth 1 -name '*.AppImage' -type f -print -quit)"
+          test -x "$app"
+          cli="$RUNNER_TEMP/opencode-2.3.0.tgz"
+          test -f "$cli"
+          printf '%s  %s\n' 408f854b5fac7857a3b4df4e783d3a8b70f5cc8c7c3187aac09c5be0576c14ae "$cli" | sha256sum --strict -c -
+          timeout 480 sudo unshare --net --fork -- bash -c 'set -e; ip link set lo up; runuser -u "$1" -- env RUNNER_TEMP="$2" FREEFALL_VERIFY_COMPOSITOR=1 bash "$3" "$4" "$5" mock-fresh-refuse' _ "$(id -un)" "$RUNNER_TEMP" "$PWD/desktop/scripts/verify-managed-gui.sh" "$app" "$cli" 2>&1 | tee "$RUNNER_TEMP/common-linux-refusal-proof.log"
+          test -s "$RUNNER_TEMP/common-linux-refusal-proof.log"
+          python3 - "$RUNNER_TEMP/common-linux-refusal-proof.log" <<'PY'
+          import json,pathlib,sys
+          p=pathlib.Path(sys.argv[1]);rows=[json.loads(line.split('FRESH_REMEMBERED_REFUSAL_PASS ',1)[1]) for line in p.read_text().splitlines() if line.startswith('FRESH_REMEMBERED_REFUSAL_PASS ')]
+          assert len(rows)==1
+          v=rows[0];assert v['actual_original_refusal'] is True and v['provider_posts']==0 and v['accepted_core_commands']==0 and v['target_unchanged'] is True and v['old_companion_gone'] is True and v['ghost_hidden'] is True and v['remembered_matching_consent_unchanged'] is True and v['terminal']=='error'
+          print('VERIFIED_OUTER_HOST_REFUSAL_PROOF bytes='+str(p.stat().st_size)+' exact_receipt_count='+str(len(rows)))
+          PY
+          timeout 780 sudo unshare --net --fork -- bash -c 'set -e; ip link set lo up; runuser -u "$1" -- env RUNNER_TEMP="$2" FREEFALL_VERIFY_COMPOSITOR=1 bash "$3" "$4" "$5" mock-stop-restart' _ "$(id -un)" "$RUNNER_TEMP" "$PWD/desktop/scripts/verify-managed-gui.sh" "$app" "$cli" 2>&1 | tee "$RUNNER_TEMP/common-linux-restart-proof.log"
+          test -s "$RUNNER_TEMP/common-linux-restart-proof.log"
+          python3 - "$RUNNER_TEMP/common-linux-restart-proof.log" <<'PY'
+          import json,pathlib,sys
+          p=pathlib.Path(sys.argv[1])
+          matches=[json.loads(line.split('SEQUENCE_RESTART_PASS ',1)[1]) for line in p.read_text().splitlines() if line.startswith('SEQUENCE_RESTART_PASS ')]
+          assert len(matches)==1 and matches[0]['terminal']=='finished' and matches[0]['gate']['refused']==[] and matches[0]['remembered_matching_consent_unchanged'] is True
+          print('VERIFIED_OUTER_HOST_RESTART_PROOF bytes='+str(p.stat().st_size)+' exact_receipt_count='+str(len(matches)))
+          PY
       - name: Deterministic scoped Background click and type regression (not LLM)
         id: scoped_actions
         shell: bash
@@ -160,8 +184,8 @@ jobs:
           src="$RUNNER_TEMP/ghost-capture-probe-source"
           git -c advice.detachedHead=false clone --depth=1 --branch v0.3.1 https://github.com/walidboulanouar/freefall.git "$src"
           test "$(git -C "$src" rev-parse HEAD)" = 88520b21c6afdb85ad616d3486ca6cf988a40eeb
-          printf '%s  %s\n' 78e954c5a5ab084f900990597c459eeaf43274da5607acd8d3d4ad1dabe197d6 "$PWD/desktop/core-patches/upstream-no-time-limit.patch" 2603c509aa9976cc85dbe51ad4b0a7d631ebd11d6ac6a43132012ba0bb05f597 "$PWD/desktop/core-patches/upstream-ghost-client.patch" | sha256sum --strict -c -
-          for patch in upstream-no-time-limit.patch upstream-ghost-client.patch; do git -C "$src" apply --check "$PWD/desktop/core-patches/$patch"; git -C "$src" apply "$PWD/desktop/core-patches/$patch"; done
+          printf '%s  %s\n' 78e954c5a5ab084f900990597c459eeaf43274da5607acd8d3d4ad1dabe197d6 "$PWD/desktop/core-patches/upstream-no-time-limit.patch" 2603c509aa9976cc85dbe51ad4b0a7d631ebd11d6ac6a43132012ba0bb05f597 "$PWD/desktop/core-patches/upstream-ghost-client.patch" b7e869a41530ac922804fed31ccd2cc0cdeedf76fac2e88301fe204f8ec5c1c8 "$PWD/desktop/core-patches/upstream-fresh-consent.patch" | sha256sum --strict -c -
+          for patch in upstream-no-time-limit.patch upstream-ghost-client.patch upstream-fresh-consent.patch; do git -C "$src" apply --check "$PWD/desktop/core-patches/$patch"; git -C "$src" apply "$PWD/desktop/core-patches/$patch"; done
           git -C "$src" diff --check
           mkdir -p "$src/clients/linux/examples"
           printf '%s  %s\n' 7f3355c3a4ce4c52813b9addc5c4ac7e1c3f0c5e5936e4e9766f9c141904c5f7 "$PWD/desktop/scripts/verify-ghost-capture.rs" | sha256sum --strict -c -
@@ -180,7 +204,7 @@ jobs:
           timeout 600 sudo unshare --net --fork -- bash -c 'set -e; ip link set lo up; runuser -u "$1" -- env RUNNER_TEMP="$2" FREEFALL_VERIFY_GHOST=1 FREEFALL_GHOST_CAPTURE_PROBE="$6" bash "$3" "$4" "$5" mock-action' _ "$(id -un)" "$RUNNER_TEMP" "$PWD/desktop/scripts/verify-managed-gui.sh" "$app" "$RUNNER_TEMP/opencode-2.3.0.tgz" "$FREEFALL_GHOST_CAPTURE_PROBE"
       - name: Fetch official pinned CPU vision assets
         id: vision_assets
-        if: ${{ !cancelled() && steps.scoped_actions.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.fresh_consent.outcome == 'success' && steps.scoped_actions.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -222,7 +246,7 @@ jobs:
           echo 'Original baseline cohort unchanged: 12 distinct complete-image LLM cases, 3 exact passes; no repeats. R5 LLM210 incomplete response retained. Confined file manager creation remains NOT_RUN.'
       - name: Fetch exact pinned alternate Qwen3.5-2B conversion and vision projection
         id: alternate_qwen35_assets
-        if: ${{ !cancelled() && steps.managed_preview.outcome == 'success' && steps.scoped_actions.outcome == 'success' && steps.managed_stress.outcome == 'success' && steps.direct_stress.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.fresh_consent.outcome == 'success' && steps.managed_preview.outcome == 'success' && steps.scoped_actions.outcome == 'success' && steps.managed_stress.outcome == 'success' && steps.direct_stress.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail

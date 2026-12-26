@@ -1,18 +1,112 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#[cfg(target_os = "linux")]
 mod providers;
+#[cfg(windows)]
+#[path = "providers_windows.rs"]
+mod providers;
+#[cfg(target_os = "macos")]
+#[path = "providers_macos.rs"]
+mod providers;
+#[cfg(target_os = "linux")]
+mod runner;
+#[cfg(windows)]
+#[path = "runner_windows.rs"]
+mod runner;
+#[cfg(target_os = "macos")]
+#[path = "runner_macos.rs"]
 mod runner;
 mod bridge_consent;
+#[cfg(target_os = "linux")]
 mod opencode_bridge;
+#[cfg(windows)]
+#[path = "opencode_bridge_windows.rs"]
+mod opencode_bridge;
+#[cfg(target_os = "macos")]
+#[path = "opencode_bridge_macos.rs"]
+mod opencode_bridge;
+#[cfg(target_os = "linux")]
 mod desktop_shell;
+#[cfg(windows)]
+#[path = "desktop_shell_windows.rs"]
+mod desktop_shell;
+#[cfg(target_os = "macos")]
+#[path = "desktop_shell_macos.rs"]
+mod desktop_shell;
+#[cfg(target_os = "linux")]
+mod ghost_cursor;
+#[cfg(windows)]
+#[path = "ghost_cursor_windows.rs"]
+mod ghost_cursor;
+#[cfg(target_os = "macos")]
+#[path = "ghost_cursor_macos.rs"]
 mod ghost_cursor;
 #[cfg(target_os="linux")]
 mod ghost_x11_input;
 #[cfg(target_os = "linux")]
 mod hyprland_shortcut;
+#[cfg(not(windows))]
 mod local_export;
+#[cfg(windows)]
+#[path = "local_export_windows.rs"]
+mod local_export;
+#[cfg(windows)]
+mod windows_platform;
+#[cfg(windows)]
+mod windows_core;
+#[cfg(windows)]
+mod windows_terminal;
+#[cfg(windows)]
+mod windows_service_process;
+#[cfg(target_os = "macos")]
+mod macos_runtime;
 use tauri::{Manager, menu::{Menu, MenuItem}, tray::{TrayIconBuilder, TrayIconEvent, MouseButton, MouseButtonState}};
+#[cfg(windows)]
+fn windows_runtime_available() -> bool {
+    if tauri::webview_version().is_ok_and(|version| !version.trim().is_empty()) {
+        return true;
+    }
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
+    let text: Vec<u16> = "Microsoft Edge WebView2 Runtime is missing or unavailable. Run the official Freefall Desktop setup again to install the runtime. No task or screen access has started.".encode_utf16().chain([0]).collect();
+    let title: Vec<u16> = "Freefall Desktop".encode_utf16().chain([0]).collect();
+    unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), MB_OK | MB_ICONERROR); }
+    false
+}
+
 fn main() {
-    let app = tauri::Builder::default()
+    #[cfg(windows)]
+    if windows_service_process::is_supervisor() { std::process::exit(if windows_service_process::supervisor().is_ok(){0}else{1}); }
+    #[cfg(windows)]
+    if !windows_runtime_available() { return; }
+
+    #[cfg(target_os = "macos")]
+    {
+        let args:Vec<_>=std::env::args().skip(1).collect();
+        if args.first().map(String::as_str)==Some("--desktop-opencode-owner"){std::process::exit(macos_runtime::owned_opencode(&args[1..]));}
+        if std::env::args().skip(1).any(|a| a == "--desktop-self-test") {
+            match macos_runtime::self_test() {
+                Ok(()) => std::process::exit(0),
+                Err(message) => { eprintln!("{message}"); std::process::exit(1); }
+            }
+        }
+        if let Err(message) = macos_runtime::preflight() {
+            if message != "The native Freefall startup check did not pass." { macos_runtime::show_startup_error(&message); }
+            std::process::exit(1);
+        }
+    }
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = {
+        let smoke = std::env::args().skip(1).any(|a| a == "--desktop-ui-test");
+        builder.on_page_load(move |webview, payload| {
+            if !smoke || webview.label() != "main" || !matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) { return; }
+            let app = webview.app_handle().clone();
+            if payload.url().scheme() != "tauri" || payload.url().host_str() != Some("localhost") { app.exit(1); return; }
+            let end = app.clone();
+            let script = format!("Boolean(window.__TAURI__?.core?.invoke && typeof APP_VERSION !== 'undefined' && APP_VERSION === '{}' && Object.keys(window.FreefallTranslations || {}).length === 10 && document.querySelector('#platform-label') && document.querySelector('[data-nav=task]'))", env!("CARGO_PKG_VERSION"));
+            if webview.eval_with_callback(&script, move |result| { end.exit(if result.trim() == "true" { 0 } else { 1 }); }).is_err() { app.exit(1); }
+        })
+    };
+    let app = builder
         .manage(runner::RunnerState::default())
         .manage(desktop_shell::DesktopState::default())
         .invoke_handler(tauri::generate_handler![

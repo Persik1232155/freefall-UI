@@ -1,0 +1,16 @@
+diff --git a/clients/core/src/consent.rs b/clients/core/src/consent.rs
+--- a/clients/core/src/consent.rs
++++ b/clients/core/src/consent.rs
+@@ -59,7 +59,11 @@
+     /// The gate of a real run in a terminal: `~/.freefall/client-consent.json`,
+     /// the question on stderr and the answer from stdin.
+     pub fn terminal(yes: bool) -> Self {
+-        Gate::new(default_path(), yes, Box::new(ask_terminal))
++        if std::env::var("FREEFALL_DESKTOP_FRESH_CONSENT").as_deref() == Ok("1") {
++            Gate::new(None, false, Box::new(ask_terminal))
++        } else {
++            Gate::new(default_path(), yes, Box::new(ask_terminal))
++        }
+     }
+ 
+     /// The recipients accepted so far; None before the first yes.
