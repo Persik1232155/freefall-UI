@@ -329,7 +329,58 @@ try:
    try:
     w=xd('search','--onlyvisible','--name','^Freefall command strip$').split();return w[0] if len(w)==1 and int(re.search(r'= (\d+)',command('xprop','-id',w[0],'_NET_WM_PID',stdout=subprocess.PIPE,text=True).stdout)[1]) in descendants(app.pid) else None
    except (subprocess.CalledProcessError,TypeError):return None
-  strip=wait_for(launcher_window,18,'actual_global_command_strip_not_visible');assert main_hidden();wait_for(lambda:owned_focus_id(strip)[0],10,'actual_global_command_strip_not_focused')
+  strip=wait_for(launcher_window,18,'actual_global_command_strip_not_visible');assert main_hidden()
+  if phase=='openbox-launcher':
+   def observe_openbox_focus(when):
+    start=time.monotonic();limit=start+3;nodes={}
+    try:
+     app_pids=set(descendants(app.pid))|{app.pid,pid};fixture_pids={f.pid for f in fixtures}
+     def read(*args):
+      remaining=limit-time.monotonic()
+      if remaining<=0:return ''
+      try:
+       q=subprocess.run(args,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,timeout=min(.75,remaining),check=False)
+       return q.stdout if q.returncode==0 else ''
+      except (OSError,subprocess.TimeoutExpired):return ''
+     def field(value,pattern):
+      match=re.search(pattern,value,re.M|re.I);return match[1] if match else None
+     def xid(value):return int(value,16) if value else None
+     def node(window):
+      if window in nodes:return nodes[window]
+      tree=read('xwininfo','-id',hex(window),'-tree')
+      props=read('xprop','-id',hex(window),'_NET_WM_PID','WM_HINTS','WM_PROTOCOLS','_NET_WM_STATE','_NET_WM_WINDOW_TYPE')
+      hinted=field(props,r'^_NET_WM_PID[^=]*=\s*(\d+)');hint=int(hinted) if hinted else None
+      hint_kind='app' if hint in app_pids else 'external-fixture' if hint in fixture_pids else 'openbox' if hint==wm.pid else 'unknown'
+      accepts=field(props,r'Client accepts input or input focus:\s*(True|False)')
+      protocol=next((line for line in props.splitlines() if line.startswith('WM_PROTOCOLS(')),None)
+      state=next((line for line in props.splitlines() if line.startswith('_NET_WM_STATE(')),'')
+      kind=next((line for line in props.splitlines() if line.startswith('_NET_WM_WINDOW_TYPE(')),'')
+      result={'xid':window,'root':xid(field(tree,r'Root window id:\s+(0x[0-9a-f]+)')),'parent':xid(field(tree,r'Parent window id:\s+(0x[0-9a-f]+)')),'pidHint':hint,'pidHintMatchesKnown':hint_kind,'acceptsInputHint':None if accepts is None else accepts.lower()=='true','wmTakeFocusAdvertised':None if protocol is None else bool(re.search(r'\bWM_TAKE_FOCUS\b',protocol)),'wmState':re.findall(r'_NET_WM_STATE_[A-Z_]+',state),'wmWindowType':re.findall(r'_NET_WM_WINDOW_TYPE_[A-Z_]+',kind)}
+      nodes[window]=result;return result
+     def chain(window):
+      steps=[];seen=set()
+      while window is not None and window>1 and window not in seen and len(steps)<8 and time.monotonic()<limit:
+       seen.add(window);entry=node(window);steps.append(entry)
+       if entry['parent']==entry['root']:break
+       window=entry['parent']
+      return steps
+     def mapped(window):
+      status=field(read('xwininfo','-id',hex(window)),r'Map State:\s+(\w+)')
+      return None if status is None else status.lower()=='isviewable'
+     raw=read('xdotool','getwindowfocus','-f').strip();actual=int(raw) if raw.isdecimal() else None
+     props=read('xprop','-root','_NET_ACTIVE_WINDOW','_NET_SUPPORTING_WM_CHECK')
+     active=xid(field(props,r'^_NET_ACTIVE_WINDOW[^\n]*?window id # (0x[0-9a-f]+)'))
+     wm_check=xid(field(props,r'^_NET_SUPPORTING_WM_CHECK[^\n]*?window id # (0x[0-9a-f]+)'))
+     visible=mapped(int(strip));main=mapped(int(wid));strip_chain=chain(int(strip));focus_chain=chain(actual)
+     evidence={'stage':when,'stripXid':int(strip),'mainXid':int(wid),'actualXInputFocus':actual,'netActiveWindow':active,'wmSupportingCheck':wm_check,'stripChain':strip_chain,'focusChain':focus_chain,'activeChain':chain(active),'stripVisible':visible,'mainHidden':None if main is None else not main,'focusChainContainsStrip':any(e['xid']==int(strip) for e in focus_chain),'pidHintsNotXResAttestation':True,'openboxPid':wm.pid,'fixturePids':sorted(fixture_pids),'deadlineReached':time.monotonic()>=limit}
+     print('ACTUAL_OPENBOX_FOCUS_OBSERVATION '+json.dumps(evidence,separators=(',',':')),flush=True)
+    except Exception as error:print('ACTUAL_OPENBOX_FOCUS_OBSERVATION '+json.dumps({'stage':when,'diagnosticError':type(error).__name__},separators=(',',':')),flush=True)
+   observer=threading.Thread(target=observe_openbox_focus,args=('focus_wait_start',),daemon=True);observer.start()
+   try:wait_for(lambda:owned_focus_id(strip)[0],10,'actual_global_command_strip_not_focused')
+   except RuntimeError:
+    observe_openbox_focus('focus_timeout');raise
+   finally:observer.join(3.2)
+  else:wait_for(lambda:owned_focus_id(strip)[0],10,'actual_global_command_strip_not_focused')
   if phase=='openbox-launcher':proof_data['openboxLauncherOpenedMainHidden']=True
   print('DESKTOP_LAUNCHER_GLOBAL_OPEN_PASS '+json.dumps({'actualXInputFocus':True,'mainRemainedHidden':True},separators=(',',':')),flush=True)
   def strip_region():
