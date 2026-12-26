@@ -354,6 +354,9 @@ jobs:
               $env:FREEFALL_WIN_CORE_PYTHON = (Join-Path $appRoot 'resources/core/windows/runtime/brain/python/python.exe')
               $env:FREEFALL_WIN_CORE_CLIENT = (Join-Path $appRoot 'resources/core/windows/client/bin/freefall-windows.exe')
             }
+            & $nodes[0].FullName desktop/windows-service-probe/gui-start.mjs stop
+            $stopExit=$LASTEXITCODE
+            if($stopExit){Write-Warning "Actual deterministic Stop gate failed; mandatory real-model gate still runs: $stopExit"}
             $vision = Join-Path $env:RUNNER_TEMP 'freefall-windows-vision'
             New-Item -ItemType Directory -Force $vision | Out-Null
             $archive = Join-Path $vision 'llama.zip'
@@ -375,8 +378,7 @@ jobs:
             $env:FREEFALL_VISION_SERVER = $servers[0].FullName
             & $nodes[0].FullName desktop/windows-service-probe/gui-start.mjs real
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
-            & $nodes[0].FullName desktop/windows-service-probe/gui-start.mjs stop
-            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            if($stopExit){throw "Actual native Stop gate remained incomplete: $stopExit"}
             if ($msiFailure) { throw "MSI verification remained incomplete: $msiFailure" }
           } finally {
             Remove-Item -LiteralPath $extract -Recurse -Force -ErrorAction SilentlyContinue
