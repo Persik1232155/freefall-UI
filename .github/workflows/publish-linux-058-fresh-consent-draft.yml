@@ -1,0 +1,324 @@
+name: Publish exact verified Linux 0.5.8 draft
+
+on:
+  push:
+    branches:
+      - publish-linux-058-fresh-consent-draft
+    paths:
+      - '.github/workflows/publish-linux-058-fresh-consent-draft.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-linux-058-fresh-consent-draft
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'Persik1232155/freefall-UI' && github.ref == 'refs/heads/publish-linux-058-fresh-consent-draft'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Verify and publish only the approved existing draft
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLISH_MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          import re
+          import subprocess
+          import tempfile
+          from pathlib import Path
+          from urllib.parse import quote
+          
+          REPO = "Persik1232155/freefall-UI"
+          BRANCH = "publish-linux-058-fresh-consent-draft"
+          TAG = "desktop-v0.5.8-fresh-consent"
+          SOURCE_SHA = "a2dcdbbd2774f3554827726cd74b85bc0cad952e"
+          BASE_SHA = "575b6ece5b8b96d3ce170e76f0a4bb07a62c4c6a"
+          FRESH_PATCH_SHA = "b7e869a41530ac922804fed31ccd2cc0cdeedf76fac2e88301fe204f8ec5c1c8"
+          DRAFT_NAME = "Freefall Desktop 0.5.8 (Linux) [DRAFT - NOT VERIFIED]"
+          APPROVED_NOTES = 'Freefall Desktop 0.5.8 — Linux x86_64. AppImage and native Arch/CachyOS package. Verified native mouse/keyboard control and independent virtual cursor, fresh screen-sharing refusal even with remembered consent, Stop and safe same-process restart using deterministic synthetic model transport. Real model coverage remains limited (3 of 12 attempted cases passed; not a full model certification). Windows and macOS builds are not included yet. Checksum and exact verification metadata accompany the installers.'
+          PUBLIC_NAME = "Freefall Desktop 0.5.8 (Linux)"
+          DRAFT_BODY = "DRAFT / NOT VERIFIED / DO NOT PUBLISH. Linux x86_64 AppImage and Arch/CachyOS package bytes have passed package integrity only. Actual fresh remembered-consent refusal and same-process Stop/restart safety verification is pending. Do not publish without the separately uploaded FREEFALL-LINUX-VERIFICATION.json and final exact digest proof. Windows and macOS not included.\n\nIntended tag: " + TAG + "\nTested source: " + SOURCE_SHA
+          PROOF = "FREEFALL-LINUX-VERIFICATION.json"
+          RUN_ID = 51902940405
+          JOB_ID = 160470412322
+          NAMES = {
+              "Freefall-Desktop-0.5.8-linux-x86_64.AppImage",
+              "freefall-desktop-bin-0.5.8-1-x86_64.pkg.tar.zst",
+              "SHA256SUMS-desktop-0.5.8.txt",
+          }
+          SUMS = "SHA256SUMS-desktop-0.5.8.txt"
+          REQUIRED_STEPS = (
+              "Set up job",
+              "Anonymous read-only exact verification source checkout",
+              "Exact unchanged product source and synthetic guard regressions",
+              "Install signed Ubuntu runner prerequisites",
+              "Build exact verified Linux 0.5.8 AppImage and Arch package without publication",
+              "Retain verified package bytes in private draft marked NOT VERIFIED (never publish)",
+              "Actual same AppImage process managed old OpenCode Stop then fresh new Start and consent",
+              "Attach exact native proof to the same reserved draft only after both native gates",
+          )
+          EXPECTED = {
+              "draft_id": 498083120,
+              "tested_source_sha": SOURCE_SHA,
+              "verification_run_head_sha": SOURCE_SHA,
+              "target_commitish": SOURCE_SHA,
+              "tag_state": "absent",
+              "release_name": DRAFT_NAME,
+              "run_attempt": 1,
+              "proof_asset": PROOF,
+              "checksum_members": ["Freefall-Desktop-0.5.8-linux-x86_64.AppImage", "freefall-desktop-bin-0.5.8-1-x86_64.pkg.tar.zst"],
+              "assets": {
+                  "Freefall-Desktop-0.5.8-linux-x86_64.AppImage": {"id": 944685072, "size": 276220408, "sha256": "f9803acb1e53b88ba1855625d35cb752f41e74d0d951b47245deef22aa6fab9a"},
+                  "freefall-desktop-bin-0.5.8-1-x86_64.pkg.tar.zst": {"id": 944686124, "size": 251852339, "sha256": "954b30a1c5590d7ab5b7be3aa599a6fbf42056c4ecb2e53c073d2d4aa95d0fad"},
+                  "SHA256SUMS-desktop-0.5.8.txt": {"id": 944688536, "size": 225, "sha256": "bce3881d505c9e79e7d1467eb6ac9af07d7f2cd8222ecebe3a94026158e58ddb"},
+                  PROOF: {"id": 944706246, "size": 2351, "sha256": "5cf92e8b45bceb19c2be863e1a8844fef1697572d76d451690a442162fd47724"},
+              },
+              "notes": APPROVED_NOTES,
+          }
+          
+          
+          def require(ok, message):
+              if not ok:
+                  raise RuntimeError(message)
+          
+          
+          def validate_expected(e):
+              require(type(e.get("draft_id")) is int and e["draft_id"] > 0, "Unfilled exact draft ID.")
+              for key in ("tested_source_sha", "verification_run_head_sha"):
+                  require(isinstance(e.get(key), str) and re.fullmatch(r"[0-9a-f]{40}", e[key]), "Unfilled exact commit SHA.")
+              for key in ("target_commitish", "release_name", "notes"):
+                  require(isinstance(e.get(key), str) and e[key].strip() and "FILL_" not in e[key], "Unfilled approved release metadata.")
+              require(type(e.get("run_attempt")) is int and e["run_attempt"] > 0, "Invalid verification attempt.")
+              require(e.get("tag_state") in ("existing", "absent"), "Unfilled exact prepublication tag state.")
+              if e["tag_state"] == "absent":
+                  require(e["target_commitish"] == e["tested_source_sha"], "Absent tag requires exact immutable tested target SHA.")
+              require(e["tested_source_sha"] == e["verification_run_head_sha"] == e["target_commitish"] == SOURCE_SHA and e["release_name"] == DRAFT_NAME, "Exact verified release source/target/title must not change.")
+              require(e.get("proof_asset") == PROOF, "Exact final native proof is mandatory.")
+              approved = NAMES | {PROOF}
+              require(set(e["assets"]) == approved, "Expected asset name set is not exact approved Linux 0.5.8.")
+              members = e.get("checksum_members", list(NAMES - {SUMS}))
+              require(isinstance(members, list) and len(members) == len(set(members)) and set(members) == NAMES - {SUMS}, "Invalid exact checksum member set.")
+              ids = set()
+              for name in sorted(approved):
+                  a = e["assets"][name]
+                  require(type(a.get("id")) is int and a["id"] > 0 and a["id"] not in ids, "Unfilled or duplicate exact asset ID.")
+                  ids.add(a["id"])
+                  require(type(a.get("size")) is int and 0 < a["size"] <= 2 * 1024**3, "Unfilled or invalid asset size.")
+                  require(isinstance(a.get("sha256"), str) and re.fullmatch(r"[0-9a-f]{64}", a["sha256"]), "Unfilled asset SHA-256.")
+              notes = e["notes"]
+              require(notes == APPROVED_NOTES, "Public notes must match the exact approved text.")
+          
+          
+          def validate_environment(e, env):
+              require(env.get("GITHUB_REPOSITORY") == REPO, "Refusing another repository.")
+              require(env.get("GITHUB_REF") == "refs/heads/" + BRANCH and env.get("GITHUB_EVENT_NAME") == "push", "Refusing an unapproved branch or event.")
+              required = f'Publish verified Linux 0.5.8 draft {e["draft_id"]} from {e["tested_source_sha"]}'
+              require(env.get("PUBLISH_MESSAGE") == required, "Exact publication commit message required.")
+          
+          
+          class ApiError(RuntimeError):
+              def __init__(self, status):
+                  self.status = status
+                  super().__init__("GitHub API request failed (HTTP " + str(status) + "); no write retry or scope escalation.")
+          
+          
+          class Api:
+              def call(self, method, path, payload=None, binary_path=None):
+                  require(path.startswith("repos/" + REPO + "/"), "API path escaped the exact repository.")
+                  require(method == "GET" or method == "PATCH" and re.fullmatch(r"repos/" + re.escape(REPO) + r"/releases/[1-9][0-9]*", path), "API mutation not permitted.")
+                  args = ["gh", "api", "--hostname", "github.com", "--method", method, "-H", "X-GitHub-Api-Version: 2022-11-28", "-H", "Accept: " + ("application/octet-stream" if binary_path else "application/vnd.github+json"), path]
+                  data = None
+                  if payload is not None:
+                      args += ["--input", "-"]
+                      data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+                  try:
+                      if binary_path is None:
+                          result = subprocess.run(args, input=data, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60, check=False)
+                      else:
+                          with binary_path.open("xb") as file:
+                              result = subprocess.run(args, stdout=file, stderr=subprocess.PIPE, timeout=240, check=False)
+                  except subprocess.TimeoutExpired as exc:
+                      raise RuntimeError("GitHub API request timed out; no write retry.") from exc
+                  if result.returncode:
+                      match = re.search(rb"HTTP ([1-5][0-9]{2})", result.stderr)
+                      code = int(match.group(1)) if match else "unknown"
+                      raise ApiError(code)
+                  if binary_path is None:
+                      try:
+                          return json.loads(result.stdout)
+                      except (UnicodeError, ValueError) as exc:
+                          raise RuntimeError("GitHub API did not return valid JSON.") from exc
+          
+              def get(self, suffix):
+                  return self.call("GET", "repos/" + REPO + "/" + suffix)
+          
+              def download(self, asset_id, path):
+                  self.call("GET", "repos/" + REPO + "/releases/assets/" + str(asset_id), binary_path=path)
+          
+              def publish(self, release_id, notes):
+                  return self.call("PATCH", "repos/" + REPO + "/releases/" + str(release_id), {"draft": False, "body": notes, "name": PUBLIC_NAME})
+          
+          
+          def verify_run(api, e):
+              run = api.get("actions/runs/" + str(RUN_ID))
+              require(run.get("id") == RUN_ID and run.get("head_sha") == e["verification_run_head_sha"] and run.get("run_attempt") == e["run_attempt"], "Verification run identity changed.")
+              require(run.get("repository", {}).get("full_name") == REPO and run.get("head_repository", {}).get("full_name") == REPO, "Verification run repository mismatch.")
+              require(run.get("status") == "completed" and run.get("conclusion") == "success", "Verification run not successful.")
+              job = api.get("actions/jobs/" + str(JOB_ID))
+              require(job.get("id") == JOB_ID and job.get("run_id") == RUN_ID and job.get("head_sha") == e["verification_run_head_sha"], "Verification job identity mismatch.")
+              require(job.get("status") == "completed" and job.get("conclusion") == "success", "Verification job not successful.")
+              steps = job.get("steps", [])
+              for number, name in enumerate(REQUIRED_STEPS, 1):
+                  matches = [s for s in steps if s.get("name") == name]
+                  require(len(matches) == 1 and matches[0].get("number") == number and matches[0].get("status") == "completed" and matches[0].get("conclusion") == "success", "A mandatory native or staging gate is incomplete.")
+              print("Exact verification run and mandatory native/staging gates attested.", flush=True)
+          
+          
+          def verify_tag(api, e, *, published=False):
+              expected = "existing" if published else e["tag_state"]
+              try:
+                  value = api.get("git/ref/tags/" + quote(TAG, safe=""))
+              except ApiError as exc:
+                  require(exc.status == 404 and expected == "absent", "Exact source tag ref not available as approved.")
+                  matching = api.get("git/matching-refs/tags/" + quote(TAG, safe=""))
+                  require(isinstance(matching, list) and all(isinstance(row, dict) and isinstance(row.get("ref"), str) and row["ref"].startswith("refs/tags/" + TAG) and row["ref"] != "refs/tags/" + TAG for row in matching), "Exact source tag absence not independently attested.")
+                  require(e["target_commitish"] == e["tested_source_sha"], "Absent tag target must be exact tested SHA.")
+                  commit = api.get("git/commits/" + e["tested_source_sha"])
+                  require(isinstance(commit, dict) and commit.get("sha") == e["tested_source_sha"], "Exact tested commit object not available.")
+                  return
+              require(expected == "existing", "Exact source tag unexpectedly appeared before publication.")
+              require(isinstance(value, dict) and value.get("ref") == "refs/tags/" + TAG, "Existing exact source tag is absent or ambiguous.")
+              obj = value.get("object", {})
+              seen = set()
+              for _ in range(6):
+                  sha = obj.get("sha")
+                  require(isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{40}", sha) and sha not in seen, "Invalid tag object identity.")
+                  if obj.get("type") == "commit":
+                      require(sha == e["tested_source_sha"], "Existing tag does not resolve to tested source.")
+                      return
+                  require(obj.get("type") == "tag", "Existing tag does not point to a commit.")
+                  seen.add(sha)
+                  annotated = api.get("git/tags/" + sha)
+                  require(annotated.get("sha") == sha, "Annotated tag identity mismatch.")
+                  obj = annotated.get("object", {})
+              raise RuntimeError("Annotated tag depth exceeded.")
+          
+          
+          def asset_map(rows, e):
+              names = set(e["assets"])
+              require(isinstance(rows, list) and len(rows) == len(names), "Release asset count mismatch.")
+              result = {}
+              seen = set()
+              for a in rows:
+                  name, aid = a.get("name"), a.get("id")
+                  require(name in names and name not in result and type(aid) is int and aid > 0 and aid not in seen, "Unexpected or duplicate release asset.")
+                  expected = e["assets"][name]
+                  require(aid == expected["id"] and a.get("state") == "uploaded" and type(a.get("size")) is int and a["size"] == expected["size"], "Release asset state or size mismatch.")
+                  digest = a.get("digest")
+                  require(digest == "sha256:" + expected["sha256"], "GitHub asset digest mismatch.")
+                  result[name] = (aid, a["size"], expected["sha256"])
+                  seen.add(aid)
+              require(set(result) == names, "Release asset name set mismatch.")
+              return result
+          
+          
+          def release_snapshot(api, e, *, draft):
+              value = api.get("releases/" + str(e["draft_id"]))
+              require(value.get("id") == e["draft_id"] and value.get("tag_name") == TAG and value.get("target_commitish") == e["target_commitish"] and value.get("name") == (DRAFT_NAME if draft else PUBLIC_NAME), "Exact release identity or target changed.")
+              require(value.get("draft") is draft and value.get("prerelease") is False, "Expected exact draft/public state not attested.")
+              require(value.get("body") == (DRAFT_BODY if draft else e["notes"]), "Draft warning or published notes differ from approved exact text.")
+              embedded = asset_map(value.get("assets"), e)
+              listed = asset_map(api.get("releases/" + str(e["draft_id"]) + "/assets?per_page=100"), e)
+              require(embedded == listed, "Embedded and listed assets disagree.")
+              return listed
+          
+          
+          def verify_proof(data, e):
+              require(isinstance(data, dict), "Native proof must be a JSON object.")
+              require(data.get("release") == "0.5.8 Linux x86_64" and data.get("tested_source_commit") == SOURCE_SHA and data.get("verified_product_base") == BASE_SHA and data.get("workflow_run") == str(RUN_ID) and data.get("fresh_client_consent_patch_sha256") == FRESH_PATCH_SHA, "Native proof identity mismatch.")
+              require(data.get("platforms") == "Linux x86_64 only; Windows and macOS not included", "Native proof platform mismatch.")
+              require(data.get("llm_baseline") == {"original_completed": 12, "passed": 3, "failed": 9, "not_a_full_model_certification": True}, "Model coverage limits missing or changed.")
+              expected = {name: {"sha256": e["assets"][name]["sha256"], "bytes": e["assets"][name]["size"]} for name in NAMES}
+              require(data.get("assets") == expected, "Native proof exact package digest/size mismatch.")
+              v = data.get("remembered_consent_refusal", {})
+              require(isinstance(v, dict) and all(v.get(k) is True for k in ("actual_original_refusal", "target_unchanged", "old_companion_gone", "ghost_hidden", "remembered_matching_consent_unchanged")) and type(v.get("provider_posts")) is int and v["provider_posts"] == 0 and type(v.get("accepted_core_commands")) is int and v["accepted_core_commands"] == 0 and v.get("terminal") == "error", "Actual remembered consent refusal gate incomplete.")
+              s = data.get("same_process_restart", {})
+              require(isinstance(s, dict) and all(s.get(k) is True for k in ("non_llm", "first_target_unchanged", "second_exact_target", "old_and_new_companions_gone", "remembered_matching_consent_unchanged")) and s.get("terminal") == "finished", "Actual same-process fresh restart gate incomplete.")
+              def run_id(value):
+                  return str(value) if type(value) is int or isinstance(value, str) else ""
+              first, second = run_id(s.get("first_run")), run_id(s.get("second_run"))
+              require(re.fullmatch(r"[1-9][0-9]*", first) and re.fullmatch(r"[1-9][0-9]*", second) and int(second) > int(first), "Native task identity ordering not proved.")
+              require(type(s.get("actual_provider_calls_first")) is int and s["actual_provider_calls_first"] == 1 and type(s.get("actual_provider_calls_second")) is int and 3 <= s["actual_provider_calls_second"] <= 1000 and type(s.get("accepted_core_receipts")) is int and s["accepted_core_receipts"] >= 3 and type(s.get("physical_pointer_focus_samples")) is int and s["physical_pointer_focus_samples"] > 0, "Actual provider/control/pointer receipts incomplete.")
+              g = s.get("gate", {})
+              expected_receipts = [{"stage": 1, "after_click": True}] + [{"stage": 2, "after_click": True}] * s["actual_provider_calls_second"]
+              require(isinstance(g, dict) and g.get("stage") == 2 and g.get("closed") is True and g.get("refused") == [] and g.get("accepted") == expected_receipts, "Exact fresh consent timing/receipt provenance mismatch.")
+          
+          
+          def verify_bytes(api, e, assets):
+              with tempfile.TemporaryDirectory(prefix="verified-linux-draft-") as directory:
+                  root = Path(directory)
+                  for name in sorted(e["assets"]):
+                      path = root / name
+                      api.download(assets[name][0], path)
+                      require(path.is_file() and path.stat().st_size == e["assets"][name]["size"], "Downloaded asset size mismatch.")
+                      with path.open("rb") as f:
+                          digest = hashlib.file_digest(f, "sha256").hexdigest()
+                      require(digest == e["assets"][name]["sha256"], "Downloaded asset SHA-256 mismatch.")
+                      print("Verified exact asset: " + name + " " + digest + " " + str(path.stat().st_size) + " bytes", flush=True)
+                  rows = (root / SUMS).read_text(encoding="ascii").splitlines()
+                  require((root / PROOF).stat().st_size <= 1024 * 1024, "Native proof exceeds safe size.")
+                  verify_proof(json.loads((root / PROOF).read_text(encoding="utf-8")), e)
+                  expected = {name: e["assets"][name]["sha256"] for name in e.get("checksum_members", list(NAMES - {SUMS}))}
+                  observed = {}
+                  for row in rows:
+                      match = re.fullmatch(r"([0-9a-f]{64})  ([^/\\]+)", row)
+                      require(match is not None and match[2] not in observed, "Checksums file format or duplicate mismatch.")
+                      observed[match[2]] = match[1]
+                  require(observed == expected, "Checksums file does not describe exactly the approved checksum members.")
+          
+          
+          def execute(e, api, env):
+              validate_expected(e)
+              validate_environment(e, env)
+              verify_run(api, e)
+              verify_tag(api, e)
+              before = release_snapshot(api, e, draft=True)
+              verify_bytes(api, e, before)
+              verify_run(api, e)
+              verify_tag(api, e)
+              require(release_snapshot(api, e, draft=True) == before, "Draft assets changed during verification.")
+              print("All exact publication preconditions passed. Publishing only existing draft ID " + str(e["draft_id"]), flush=True)
+              try:
+                  updated = api.publish(e["draft_id"], e["notes"])
+              except RuntimeError:
+                  try:
+                      observed = api.get("releases/" + str(e["draft_id"]))
+                      print("Read-only status after failed request: draft=" + str(observed.get("draft")) + "; no write retry.", flush=True)
+                  except RuntimeError:
+                      print("Publication outcome uncertain; inspect exact release before any further action.", flush=True)
+                  raise
+              print("Publish API returned success; independently checking exact public result.", flush=True)
+              require(updated.get("id") == e["draft_id"] and updated.get("draft") is False, "Publish response did not attest exact release.")
+              verify_tag(api, e, published=True)
+              require(release_snapshot(api, e, draft=False) == before, "Published release assets changed.")
+              tagged = api.get("releases/tags/" + quote(TAG, safe=""))
+              require(tagged.get("id") == e["draft_id"] and tagged.get("draft") is False and tagged.get("prerelease") is False, "Published release-by-tag readback mismatch.")
+              print("VERIFIED PUBLISHED: https://github.com/" + REPO + "/releases/tag/" + TAG, flush=True)
+          
+          
+          if __name__ == "__main__":
+              os.umask(0o077)
+              execute(EXPECTED, Api(), os.environ)
+          PY
