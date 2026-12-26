@@ -225,16 +225,15 @@ try:
  stage='stop';fresh();calls.clear();state_mode='deny';start_task('Synthetic held model request; do not act.');tc.text(['Desktop control consent'],timeout=50);t=owned();modal('Desktop control consent','Allow desktop control');tc.text(['Screen sharing consent'],timeout=50);no_posts();state_mode='hold';modal('Screen sharing consent','Allow this recipient');assert held.wait(25);tc.action('Stop',(235,80,1005,700),timeout=10);assert peer_closed.wait(10);quiet(t);assert len(calls)==1 and not errors and all(json.loads(p.read_text())=={'count':expected_count} for p in state_files);fields=diag(False);assert fields.get('Current task terminal outcome')=='stopped' and fields.get('Task active')=='no';proof_data['stop']=True
  if phase=='launcher':
   stage='launcher';fresh();assert diag(False).get('Global shortcut registered')=='yes';ui.click(*tc.action_target('Close',(1100,0,140,80),timeout=10));assert app.poll() is None
-  fw=wait_for(lambda:xd('search','--onlyvisible','--name','^Fixture A action$').split(),8,'independent_fixture_window_unavailable');assert len(fw)==1;fw=fw[0]
   def main_hidden():
    try:return wid not in xd('search','--onlyvisible','--name','^(Freefall|Freefall Desktop)$').split()
    except subprocess.CalledProcessError:return True
   wait_for(main_hidden,10,'app_native_close_did_not_hide_main')
   cfg=root/'bspwmrc';done=root/'bspwm-ready';wm_log=root/'bspwm.log';cfg_log=root/'bspwm-config.log';sock=root/'wm.sock';assert len(os.fsencode(sock))<100
   os.environ['BSPWM_SOCKET']=str(sock)
-  settings=[('border','config border_width 0'),('gap','config window_gap 0'),('focus_pointer','config focus_follows_pointer false'),('pointer_focus','config pointer_follows_focus false'),('click_focus','config click_to_focus any'),('floating','rule -a "*" state=floating')]
+  settings=[('border','config border_width 0'),('gap','config window_gap 0')]
   shell=['#!/bin/sh','set -eu','exec >'+str(cfg_log)+' 2>&1']
-  for stage_name,args in settings:shell.extend(["printf '%s\\n' "+stage_name,"/usr/bin/bspc "+args,"printf 'OK\\n'"])
+  for stage_name,args in settings:shell.extend(["printf '%s\\n' "+stage_name,"/usr/bin/timeout 5 /usr/bin/bspc "+args,"printf 'OK\\n'"])
   shell.append("printf ready > "+str(done));cfg.write_text('\n'.join(shell)+'\n');cfg.chmod(0o700)
   print('ACTUAL_WM_SIGNED_VERSION '+command('/usr/bin/bspwm','-v',stdout=subprocess.PIPE,text=True).stdout.strip(),flush=True)
   print('ACTUAL_WM_XRANDR '+command('xrandr','--query',stdout=subprocess.PIPE,text=True).stdout[:1200],flush=True)
@@ -255,7 +254,14 @@ try:
     if parent==current:break
     current=parent
    return False,raw
-  command('bspc','node',hex(int(fw)),'-f');wait_for(lambda:owned_focus_id(fw)[0],10,'normal_wm_independent_fixture_focus_unavailable');assert main_hidden()
+  for name in ('focus_follows_pointer','pointer_follows_focus'):
+   value=command('/usr/bin/timeout','5','/usr/bin/bspc','config',name,stdout=subprocess.PIPE,text=True).stdout.strip();assert value=='false';print('ACTUAL_WM_DEFAULT '+name+'='+value,flush=True)
+  for fixture in fixtures:cleanup(fixture)
+  fixtures.clear()
+  for state in state_files:state.unlink()
+  prepare_fixtures()
+  native_fixture_ids=[wait_for(lambda letter=letter:xd('search','--onlyvisible','--name','^Fixture '+letter+' action$').split(),8,'independent_fixture_window_unavailable') for letter in ('A','B')];assert all(len(ids)==1 for ids in native_fixture_ids)
+  wait_for(lambda:any(owned_focus_id(ids[0])[0] for ids in native_fixture_ids),10,'normal_wm_independent_fixture_focus_unavailable');assert main_hidden()
   def fixture_root_no_border(wid):
    tree=command('xwininfo','-id',hex(int(wid)),'-tree',stdout=subprocess.PIPE,text=True).stdout
    info=command('xwininfo','-id',hex(int(wid)),stdout=subprocess.PIPE,text=True).stdout
@@ -268,7 +274,7 @@ try:
    try:
     w=xd('search','--onlyvisible','--name','^Freefall command strip$').split();return w[0] if len(w)==1 and int(re.search(r'= (\d+)',command('xprop','-id',w[0],'_NET_WM_PID',stdout=subprocess.PIPE,text=True).stdout)[1]) in descendants(app.pid) else None
    except (subprocess.CalledProcessError,TypeError):return None
-  strip=wait_for(launcher_window,18,'actual_global_command_strip_not_visible');assert main_hidden();print('DESKTOP_LAUNCHER_GLOBAL_OPEN_PASS',flush=True)
+  strip=wait_for(launcher_window,18,'actual_global_command_strip_not_visible');assert main_hidden();wait_for(lambda:owned_focus_id(strip)[0],10,'actual_global_command_strip_not_focused');print('DESKTOP_LAUNCHER_GLOBAL_OPEN_PASS '+json.dumps({'actualXInputFocus':True,'mainRemainedHidden':True},separators=(',',':')),flush=True)
   def strip_region():
    a=dict(re.findall(r'(X|Y|WIDTH|HEIGHT)=(-?\d+)',xd('getwindowgeometry','--shell',strip)));return tuple(int(a[k]) for k in ('X','Y','WIDTH','HEIGHT'))
   def strip_text(labels):
@@ -314,7 +320,7 @@ try:
   while time.monotonic()<deadline:
    data=tracker.poll();observed|=data['observed_both'];assert main_hidden() and not launcher_window();no_posts();time.sleep(.1)
   data=tracker.poll();assert not data['live_brain'] and not data['live_client'];proof_data['launcherCloseRace']=True;print('DESKTOP_LAUNCHER_CLOSE_AFTER_START_PASS '+json.dumps({'actualQuickShortcut':True,'ownedStoppedOrNotStarted':True,'observedBothBeforeCleanup':observed,'noProviderRequests':True,'mainRemainedHidden':True},separators=(',',':')),flush=True)
-  xd('key','--clearmodifiers','ctrl+shift+space');strip=wait_for(launcher_window,18,'actual_launcher_reopen_after_cancel_failed');assert main_hidden();stage='launcher';
+  xd('key','--clearmodifiers','ctrl+shift+space');strip=wait_for(launcher_window,18,'actual_launcher_reopen_after_cancel_failed');assert main_hidden();wait_for(lambda:owned_focus_id(strip)[0],10,'actual_reopened_command_strip_not_focused');stage='launcher';
   strip_input('Synthetic launcher held request. Do not act.');xd('key','--clearmodifiers','Return');strip_text(['Start task?','Whole-desktop background control','Entire screen']);strip_action('Start task');strip_text(['Desktop control consent']);t=owned();strip_action('Allow desktop control');strip_text(['Screen sharing consent']);no_posts()
   if roots_ok:
    state_mode='hold';strip_action('Allow this recipient');assert held.wait(25);assert main_hidden();xd('key','--clearmodifiers','ctrl+shift+space');assert peer_closed.wait(10);assert len(calls)==1;proof_data['launcherHeldModelStop']=True
