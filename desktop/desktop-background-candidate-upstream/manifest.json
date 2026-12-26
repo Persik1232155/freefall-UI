@@ -9,7 +9,7 @@
   "clients/core/src/ghost.rs": "7303fa58ae388cd1f5a05dd17854da329c3aa70ae139eaaa39de592d5b1ec626",
   "clients/core/src/lib.rs": "25e2f4e39f123adef12f22037f060accaeeabdce0b83416bd03e6c08cc0209d1",
   "clients/core/src/runner.rs": "1fb74c8db3e7b4b24b45973fdbeb78e0805c8b71a5f541eb75d28c4954ce8122",
-  "clients/core/src/session.rs": "656b3ae3be4d8efe229f1c81c877df65938c58fd6dcd82210e42bcb6a2a7cb1c",
+  "clients/core/src/session.rs": "7f5237277f3dc144e1f48227c2fcc47e5cbf74110b2c2b04de880d70eddb48bd",
   "clients/core/tests/spec.rs": "062879e7d9d03057e12445f24f58fc66ba471483e87970744f668de3576732d8",
   "clients/linux/src/desktop_scope.rs": "94cc1e2e8fb8a61e20399bed07a8d862867d64daea10d863fd089900cfe351ee",
   "clients/linux/src/lib.rs": "f6ea07d8ca91e03409a93aa5c1c68b0076d1ba453d25dd4080b361b7573d17a2",

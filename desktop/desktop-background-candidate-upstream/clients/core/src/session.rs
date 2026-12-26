@@ -766,24 +766,16 @@ impl<T: Transport> Client<T> {
         if let Line::Open { target } = &line {
             return self.open(target);
         }
-        let mapping = if plan::needs_mapping(&line) {
-            let seq = c.frame_seq.or(c.seq).ok_or("no_frame_mapping")?;
-            let mapping = self
-                .frames
-                .iter()
-                .find(|(s, _)| *s == seq)
-                .map(|(_, m)| *m)
-                .ok_or("no_frame_mapping")?;
-            Some(mapping)
-        } else {
-            None
-        };
-        let events = match mapping {
-            Some(mapping) => plan::plan(&line, &mapping)?,
-            None => plan::plan_unmapped(&line)?,
-        };
+        let seq = c.frame_seq.or(c.seq).ok_or("no_frame_mapping")?;
+        let mapping = self
+            .frames
+            .iter()
+            .find(|(s, _)| *s == seq)
+            .map(|(_, m)| *m)
+            .ok_or("no_frame_mapping")?;
+        let events = plan::plan(&line, &mapping)?;
         if self.cfg.mode == Mode::DryRun {
-            if let (Some(g),Some(m))=(self.ghost.as_mut(),mapping){g.events(c,self.cfg.mode,m,&events);}
+            if let Some(g)=self.ghost.as_mut(){g.events(c,self.cfg.mode,mapping,&events);}
             let planned: Vec<String> = events.iter().map(ToString::to_string).collect();
             return Ok(json!({ "via": "dry-run", "planned": planned }));
         }
@@ -794,30 +786,16 @@ impl<T: Transport> Client<T> {
         // need the yes too; text that leaves the field with Tab and goes on
         // lands in a field this read never saw, so it needs one whatever the
         // focus (found in review).
-        // On a frame this client no longer holds (or none named), those
-        // lines stay refused even with the yes, as before keys and text ran
-        // without their frame: credentials are only typed against the frame
-        // the user saw. Keys and text into any other field still run.
-        let frame_retained = c
-            .frame_seq
-            .or(c.seq)
-            .is_some_and(|seq| self.frames.iter().any(|(s, _)| *s == seq));
-        if mapping.is_none()
-            && !frame_retained
-            && (leaves_field_then_types(&line) || (into_focused_field(&line) && self.types_into_secure()))
-        {
-            return Err("no_frame_mapping".into());
-        }
         if c.confirmed != Some(true)
             && (leaves_field_then_types(&line) || (into_focused_field(&line) && self.types_into_secure()))
         {
             return Err(privacy::SECURE_FIELD.into());
         }
         let via = self.post(&c.cmd_id, &events, target)?;
-        if let (Some(g),Some(m))=(self.ghost.as_mut(),mapping){g.events(c,self.cfg.mode,m,&events);}
+        if let Some(g)=self.ghost.as_mut(){g.events(c,self.cfg.mode,mapping,&events);}
         match line {
             Line::Click { x, y, .. } | Line::Double { x, y } => {
-                self.clicked = Some(((x, y), mapping.expect("click requires a frame mapping")));
+                self.clicked = Some(((x, y), mapping));
                 self.secure_focus = false;
             }
             _ => {}
