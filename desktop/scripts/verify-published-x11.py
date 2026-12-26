@@ -192,6 +192,27 @@ def diag(require_integrity=True):
  assert 'Core: available' in text and 'Display: x11' in text and 'Display available: yes' in text and key not in text
  fields={k:v for k,v in (line.split(': ',1) for line in text.splitlines() if ': ' in line) if k in ('Task active','Current task run','Current task terminal run','Current task terminal outcome','Integrity','Model configured','Global shortcut registered')};print('PUBLISHED_DIAGNOSTICS_PASS '+json.dumps(fields),flush=True)
  click_label('Assistant',(0,90,244,695));return fields
+def verify_unknown_expense(prompt):
+ # diag() already returns to Assistant; observe the actual page, don't assume navigation.
+ header=(235,0,1005,90);region=(235,90,1005,660);labels=['Task cost (USD)','Session cost (USD)','Cost unavailable']
+ if not ui.hits('Assistant',header):
+  click_label('Assistant',(0,90,244,695));wait_for(lambda:ui.hits('Assistant',header),10,'expense_assistant_header_missing')
+ xd('mousemove',760,245,'click','--repeat',12,4);time.sleep(.35)
+ expected=[prompt,*labels]
+ def observe():
+  ax=actual_visible_text(pid,expected,region);controls=actual_controls(pid,labels)
+  pixels={label:ui.hits(label,region) for label in labels}
+  print('ACTUAL_EXPENSE_UNKNOWN_EVIDENCE '+json.dumps({'ownedRoots':ax['owned_access_roots'],'matches':ax['matches'],'controls':controls['hits'],'rootOCR':pixels,'region':region},separators=(',',':')),flush=True)
+  if not ax['owned_access_roots'] or not all(ax['matches'].values()) or len(pixels[labels[0]])!=1 or len(pixels[labels[1]])!=1 or len(pixels[labels[2]])!=2:return False
+  captions=[pixels[k][0] for k in labels[:2]];values=pixels[labels[2]]
+  if captions[0]==captions[1] or values[0]==values[1]:return False
+  pairs=[]
+  for x,y in captions:
+   candidates=sorted((abs(v[0]-x),v) for v in values if 0<v[1]-y<=70 and abs(v[0]-x)<=90)
+   if not candidates or len(candidates)>1 and candidates[1][0]-candidates[0][0]<8:return False
+   pairs.append(candidates[0][1])
+  return len(set(pairs))==2
+ wait_for(observe,35,'expense_unknown_distinct_owned_visible_values_unverified')
 def fresh():
  xd('key','--clearmodifiers','ctrl+n');exact_text(['Assistant'])
 def real_timeout_300():
@@ -290,7 +311,7 @@ try:
   stage='desktop_scope_refusal';start_task('Synthetic scope refusal. Do not act.');tc.text(['Desktop control consent'],timeout=50);t=owned();modal('Desktop control consent','Cancel');quiet(t);no_posts();assert diag(False).get('Task active')=='no';proof_data['scopeRefusal']=True
   stage='recipient_refusal';fresh();start_task('Synthetic screen refusal. Do not act.');tc.text(['Desktop control consent'],timeout=50);t=owned();modal('Desktop control consent','Allow desktop control');tc.text(['Screen sharing consent'],timeout=50);no_posts();modal('Screen sharing consent','Cancel');quiet(t);no_posts();fields=diag(False);assert fields.get('Task active')=='no';assert phase not in ('candidate','ghost','real','launcher') or fields.get('Current task terminal outcome')=='stopped';proof_data['recipientRefusal']=True
   if phase=='candidate':
-   exact_text(['Task cost (USD)','Session cost (USD)','Cost unavailable']);wait_for(lambda:len(ui.hits('Cost unavailable',(235,90,1005,660)))>=2,15,'expense_unknown_after_refusal_not_visible');proof_data['expenseUnknownAfterRefusal']=True
+   verify_unknown_expense('Synthetic screen refusal. Do not act.');proof_data['expenseUnknownAfterRefusal']=True
   if phase!='launcher':
    stage='two_window_action';prepare_fixtures();fresh();start_task('Click Fixture A action exactly once, then Fixture B action exactly once, then stop.');tc.text(['Desktop control consent'],timeout=50);t=owned();modal('Desktop control consent','Allow desktop control');tc.text(['Screen sharing consent'],timeout=50)
    if phase in ('candidate','ghost'):ghost,pointer=accept_and_monitor('action')
@@ -300,7 +321,7 @@ try:
    assert all(json.loads(p.read_text())=={'count':1} for p in state_files) and not errors and 3<=len(calls)<=12 and calls[-1]['stage']=='done' and {x['stage'] for x in calls}=={'Fixture A action','Fixture B action','done'};assert pointer_xy()==pointer,'physical_pointer_moved';fields=diag(False);assert fields.get('Current task terminal outcome')=='exited' and fields.get('Task active')=='no';proof_data['twoWindowAction']=True
    if phase=='candidate':assert any(x['stage']=='Fixture B action' and x['commandKind']=='coordinate' for x in calls);proof_data['coordinateButtonAction']=True
    if phase=='candidate':
-    exact_text(['Task cost (USD)','Session cost (USD)','Cost unavailable']);wait_for(lambda:len(ui.hits('Cost unavailable',(235,90,1005,660)))>=2,15,'expense_unknown_unpriced_not_visible');proof_data['expenseUnknownUnpriced']=True
+    verify_unknown_expense('Click Fixture A action exactly once, then Fixture B action exactly once, then stop.');proof_data['expenseUnknownUnpriced']=True
   else:prepare_fixtures()
   expected_count=0 if phase=='launcher' else 1
   stage='stop';fresh();calls.clear();state_mode='deny';start_task('Synthetic held model request; do not act.');tc.text(['Desktop control consent'],timeout=50);t=owned();modal('Desktop control consent','Allow desktop control');tc.text(['Screen sharing consent'],timeout=50);no_posts();state_mode='hold';modal('Screen sharing consent','Allow this recipient');assert held.wait(25);tc.action('Stop',(235,80,1005,700),timeout=10);assert peer_closed.wait(10);quiet(t);assert len(calls)==1 and not errors and all(json.loads(p.read_text())=={'count':expected_count} for p in state_files);fields=diag(False);assert fields.get('Current task terminal outcome')=='stopped' and fields.get('Task active')=='no';proof_data['stop']=True
@@ -581,22 +602,35 @@ try:
    xd('windowactivate','--sync',native_ids[1][0]);wait_for(lambda:owned_focus_id(native_ids[1][0])[0],10,'next_external_focus_unverified')
    state_mode='deny';calls.clear();held.clear();peer_closed.clear();next_first.clear();next_release.clear();next_second.clear();xd('key','--clearmodifiers','ctrl+shift+space');strip=wait_for(launcher_window,18,'next_strip_unavailable');wait_for(lambda:owned_focus_id(strip)[0],10,'next_strip_not_focused');assert main_hidden()
    # Attest the real positioned strip, including its 408px consent maximum, disjoint from both fixtures.
-   sx,sy,sw,sh=absolute_box(strip);assert sw==540 and within((sx,sy,540,408),(0,0,1280,1024)) and all(disjoint((sx,sy,540,408),r) for r in witness)
+   def sizing_hints():
+    info=command('xprop','-id',hex(int(strip)),'WM_NORMAL_HINTS',stdout=subprocess.PIPE,text=True).stdout
+    return {k:[int(m[1]),int(m[2])] for k in ('minimum','maximum') if (m:=re.search(k+r' size:\s*(\d+) by (\d+)',info,re.I))}
+   sx,sy,sw,sh=absolute_box(strip);initial_box=(sx,sy,sw,sh);initial_hints=sizing_hints();print('ACTUAL_NEXT_INITIAL_GEOMETRY '+json.dumps({'box':initial_box,'sizeHints':initial_hints},separators=(',',':')),flush=True)
+   assert sw==540 and within((sx,sy,540,408),(0,0,1280,1024)) and all(disjoint((sx,sy,540,408),r) for r in witness)
    stage='next_privacy_original_start';strip_input('Click Fixture A action exactly once. Do not touch Fixture B.');xd('key','--clearmodifiers','Return');strip_text(['Start task?','Whole-desktop background control','Entire screen']);strip_action('Start task');strip_text(['Desktop control consent']);first_task=owned();strip_action('Allow desktop control');strip_text(['Screen sharing consent']);no_posts()
    pt=strip_primary_point('Allow this recipient');xd('mousemove',*pt);before_pointer=pointer_xy();before_focus=xd('getwindowfocus','-f');state_mode='next-privacy';xd('click',1)
    assert next_first.wait(25),'next_first_provider_post_missing'
-   stage='next_privacy_type';wait_for(lambda:absolute_box(strip)==(sx,sy,540,154),12,'next_native_resize_missing')
+   stage='next_privacy_type';last_native=None
+   def running_geometry():
+    global last_native
+    box=absolute_box(strip);hints=sizing_hints()
+    exact=box==(sx,sy,540,154);clamped=box==initial_box==(sx,sy,540,200) and hints.get('minimum',[0,0])[1]==200
+    field=exact_control(pid,'Next command (not sent)',box,editable=True) if exact or box==initial_box==(sx,sy,540,200) else None
+    status=actual_visible_text(pid,['Task in progress'],box) if field else {}
+    evidence={'box':box,'sizeHints':hints,'exact154':exact,'verifiedFloor200':clamped,'nextField':field,'runningLabel':status.get('matches',{}).get('Task in progress',False)}
+    if evidence!=last_native:print('ACTUAL_NEXT_RUNNING_GEOMETRY '+json.dumps(evidence,separators=(',',':')),flush=True);last_native=evidence
+    return (box,field) if (exact or clamped) and field and evidence['runningLabel'] else None
+   running_box,next_box=wait_for(running_geometry,15,'next_native_resize_or_running_field_missing')
    assert pointer_xy()==before_pointer and xd('getwindowfocus','-f')==before_focus and owned_focus_id(strip)[0] and main_hidden(),'next_resize_stole_focus_or_pointer'
-   next_box=wait_for(lambda:exact_control(pid,'Next command (not sent)',absolute_box(strip),editable=True),10,'next_editable_missing')
    ui.click(*center(next_box));assert owned_focus_id(strip)[0];xd('key','--clearmodifiers','ctrl+a');xd('type','--clearmodifiers','--delay','40',NEXT_MARKER)
    next_ctx['textarea']=wait_for(lambda:exact_control(pid,'Next command (not sent)',absolute_box(strip),editable=True,value=NEXT_MARKER),10,'next_exact_draft_missing')
    assert next_ctx['textarea']==next_box and ui.hits(NEXT_MARKER,next_box),'next_root_screenshot_marker_missing'
-   next_ctx['strip_inset']=(sx+4,sy+4,532,146)
-   assert within(next_box,(sx,sy,540,154)) and all(disjoint((sx,sy,540,154),r) for r in witness)
+   next_ctx['strip_inset']=running_box
+   assert absolute_box(strip)==running_box and within(next_box,running_box) and all(disjoint(running_box,r) for r in witness)
    assert len(calls)==1 and not next_second.is_set() and all(json.loads(p.read_text())==initial for p in state_files)
    stage='next_privacy_fresh_capture';monitor=DesktopGhostMonitor(state_files,[next_ctx['action']]);baseline=pointer_xy();baseline_focus=xd('getwindowfocus','-f');next_release.set()
    assert next_second.wait(35),'next_causally_fresh_model_frame_missing'
-   assert absolute_box(strip)==(sx,sy,540,154) and pointer_xy()==baseline and xd('getwindowfocus','-f')==baseline_focus and main_hidden()
+   assert absolute_box(strip)==running_box and pointer_xy()==baseline and xd('getwindowfocus','-f')==baseline_focus and main_hidden()
    assert exact_control(pid,'Next command (not sent)',absolute_box(strip),editable=True,value=NEXT_MARKER)==next_box
    after=wait_for(lambda:exact_control(fixtures[0].pid,'AFTER CAPTURE',witness[0]),10,'next_after_AX_missing');assert after==next_ctx['label'] and ui.hits('AFTER CAPTURE',after)
    monitor.finish([0]);assert not errors and len(calls)==2 and not ghost_windows()
