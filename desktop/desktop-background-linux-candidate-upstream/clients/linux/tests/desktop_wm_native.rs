@@ -12,6 +12,60 @@ fn rect(conn:&x11rb::rust_connection::RustConnection,id:u32,root:u32)->DesktopRe
     let b=i64::from(g.border_width);
     DesktopRect{x:i64::from(t.dst_x)-b,y:i64::from(t.dst_y)-b,w:u32::from(g.width)+2*u32::from(g.border_width),h:u32::from(g.height)+2*u32::from(g.border_width)}
 }
+fn local_pid(conn:&x11rb::rust_connection::RustConnection,id:u32)->Option<u32>{
+    use x11rb::protocol::res::{self,ConnectionExt as _};
+    let r=conn.res_query_client_ids(&[res::ClientIdSpec{client:id,mask:res::ClientIdMask::LOCAL_CLIENT_PID}]).ok()?.reply().ok()?;
+    let mut ids=r.ids.iter().filter(|v|v.spec.mask==res::ClientIdMask::LOCAL_CLIENT_PID&&v.value.len()==1);
+    let p=*ids.next()?.value.first()?;
+    (p!=0&&ids.next().is_none()).then_some(p)
+}
+fn overlap(a:DesktopRect,b:DesktopRect)->bool{a.x<b.x+i64::from(b.w)&&b.x<a.x+i64::from(a.w)&&a.y<b.y+i64::from(b.h)&&b.y<a.y+i64::from(a.h)}
+fn probe_window(conn:&x11rb::rust_connection::RustConnection,id:u32,root:u32)->serde_json::Value{
+    use x11rb::protocol::shape::{self,ConnectionExt as _};
+    let a=conn.get_window_attributes(id).unwrap().reply().unwrap();
+    let g=conn.get_geometry(id).unwrap().reply().unwrap();
+    let r=rect(conn,id,root);
+    let opacity=conn.intern_atom(true,b"_NET_WM_WINDOW_OPACITY").unwrap().reply().unwrap().atom;
+    let op=if opacity==0{None}else{conn.get_property(false,id,opacity,AtomEnum::CARDINAL,0,2).ok().and_then(|q|q.reply().ok()).map(|r|json!({"type":r.type_,"format":r.format,"remaining":r.bytes_after,"values":r.value32().map(|v|v.collect::<Vec<_>>())}))};
+    let shape=|kind|conn.shape_get_rectangles(id,kind).ok().and_then(|q|q.reply().ok()).map(|r|r.rectangles.iter().map(|r|[i64::from(r.x),i64::from(r.y),i64::from(r.width),i64::from(r.height)]).collect::<Vec<_>>());
+    json!({"id":id,"pid":local_pid(conn,id),"rect":[r.x,r.y,i64::from(r.w),i64::from(r.h)],"map":format!("{:?}",a.map_state),"class":format!("{:?}",a.class),"override_redirect":a.override_redirect,"depth":g.depth,"border":g.border_width,"bounding_shape":shape(shape::SK::BOUNDING),"input_shape":shape(shape::SK::INPUT),"opacity":op})
+}
+fn diagnose(conn:&x11rb::rust_connection::RustConnection,root:u32,ids:[u32;2],frames:[u32;2],pids:[u32;2],src:&mut DbusSource){
+    use freefall_client_core::{privacy::{ProcessProbe,TargetBinding},desktop_scope::DesktopTarget};
+    use freefall_linux::atspi::{self,Source};
+    let check=conn.intern_atom(true,b"_NET_SUPPORTING_WM_CHECK").unwrap().reply().unwrap().atom;
+    let wm=conn.get_property(false,root,check,AtomEnum::WINDOW,0,2).unwrap().reply().unwrap().value32().unwrap().next().unwrap();
+    println!("NATIVE_WM_OWNER {}",json!({"check":probe_window(conn,wm,root),"self_check":conn.get_property(false,wm,check,AtomEnum::WINDOW,0,2).unwrap().reply().unwrap().value32().unwrap().collect::<Vec<_>>()}));
+    for i in 0..2{
+        let id=ids[i];let frame=frames[i];let pid=pids[i];let client_rect=rect(conn,id,root);
+        let mut child=id;
+        println!("NATIVE_WM_CLIENT_NATIVE {}",probe_window(conn,id,root));
+        while child!=frame{
+            let parent=conn.query_tree(child).unwrap().reply().unwrap().parent;
+            let order=conn.query_tree(parent).unwrap().reply().unwrap().children;
+            let position=order.iter().position(|v|*v==child).unwrap();
+            let siblings=order.iter().enumerate().filter(|(_,s)|**s!=child).filter_map(|(index,s)|{
+                let a=conn.get_window_attributes(*s).ok()?.reply().ok()?;
+                if a.map_state!=x11rb::protocol::xproto::MapState::VIEWABLE||!overlap(rect(conn,*s,root),client_rect){return None}
+                Some(json!({"position":index,"strictly_below_client":index<position,"window":probe_window(conn,*s,root)}))
+            }).collect::<Vec<_>>();
+            println!("NATIVE_WM_PARENT_STACK {}",json!({"client":id,"parent":probe_window(conn,parent,root),"child_position_bottom_to_top":position,"child_count":order.len(),"overlapping_viewable_siblings":siblings}));
+            child=parent;
+        }
+        let mut pending=vec![id];let mut descendants=Vec::new();
+        while let Some(d)=pending.pop(){for c in conn.query_tree(d).unwrap().reply().unwrap().children{
+            let a=conn.get_window_attributes(c).unwrap().reply().unwrap();
+            if a.map_state==x11rb::protocol::xproto::MapState::VIEWABLE{descendants.push(probe_window(conn,c,root))}
+            pending.push(c);
+        }}
+        let binding=TargetBinding{pid,start_time:ProcProbe.start_time(pid).unwrap()};
+        let target=DesktopTarget{window_id:u64::from(id),binding,rect:client_rect};
+        let apps=atspi::target_apps(src,binding,&ProcProbe).unwrap();let mut ax=Vec::new();
+        for app in apps{for obj in src.children(&app).unwrap(){if let Ok(info)=src.window_info(&obj){ax.push(json!({"pid":src.pid(&obj.bus),"role":info.role_name,"extents":info.extents,"showing":atspi::has_state(&info.states,atspi::state::SHOWING),"secure":info.secure()}))}}}
+        let exact=atspi::exact_window_root(src,target,&ProcProbe).is_ok();
+        println!("NATIVE_WM_CLIENT_ATTEST {}",json!({"window":id,"expected_pid":pid,"xres_pid":local_pid(conn,id),"start_time_verified":ProcProbe.start_time(pid)==Some(binding.start_time),"viewable_descendants":descendants,"ax_windows":ax,"exact_atspi_root":exact}));
+    }
+}
 #[test]
 #[ignore]
 fn genuine_reparented_wm_pixels_actions_focus(){
@@ -49,13 +103,15 @@ fn genuine_reparented_wm_pixels_actions_focus(){
     let focus=conn.get_input_focus().unwrap().reply().unwrap().focus;
     assert_ne!(focus,0,"actual X input focus required");
     let x=X11::connect().unwrap();let mut src=DbusSource::connect_read_only().unwrap();
+    diagnose(&conn,root,ids,frames,pids,&mut src);
     let mut backends=Backends{capture:Box::new(X11Capture::new_desktop(X11::connect().unwrap(),DbusSource::connect_read_only().unwrap()).unwrap()),ax:Box::new(X11DesktopAx::new(DbusSource::connect_read_only().unwrap(),X11::connect().unwrap())),input:Box::new(DesktopElementsOnly),probe:Box::new(ProcProbe)};
     let bounds=backends.capture.display_bounds(1).unwrap();
     let first=x.desktop_snapshot(1,bounds,&mut src).unwrap();
     println!("NATIVE_WM_SNAPSHOT {first:?}");
-    assert_eq!(first.windows.iter().filter(|w|w.eligible).map(|w|w.id).collect::<std::collections::BTreeSet<_>>(),ids.map(u64::from).into_iter().collect(),"only actual two clients may be eligible");
     assert!(frames.iter().all(|id|first.windows.iter().any(|w|w.id==u64::from(*id)&&!w.eligible&&w.owner.is_none())));
     assert!(first.windows.iter().any(|w|w.id==u64::from(unknown)&&!w.eligible&&w.owner.is_none()));
+    println!("NATIVE_WM_FRAME_MASKS_CONFIRMED {}",json!({"frames":frames,"unknown":unknown,"eligible_client_count":first.windows.iter().filter(|w|w.eligible).count()}));
+    assert_eq!(first.windows.iter().filter(|w|w.eligible).map(|w|w.id).collect::<std::collections::BTreeSet<_>>(),ids.map(u64::from).into_iter().collect(),"only actual two clients may be eligible");
     let mut decoration=None;
     'outer: for y in f[1].y+5..f[1].y+i64::from(f[1].h)-5{
         for x in f[1].x+5..f[1].x+i64::from(f[1].w)-5{
