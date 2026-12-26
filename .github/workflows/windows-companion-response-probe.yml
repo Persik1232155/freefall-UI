@@ -1,4 +1,4 @@
-name: Verify actual OpenCode companion immediate multiline response (no release)
+name: Verify actual managed Windows held companion cleanup (no release)
 on:
   push:
     branches:
@@ -74,16 +74,17 @@ jobs:
           }
           if ((Get-FileHash "$work/cli230/package/bin/opencode.exe" -Algorithm SHA256).Hash.ToLowerInvariant() -ne '38153a142354634c82b5cfe6c00b19df15a71e6cf8c17ef5f5c1a4cc684a6917') { throw 'Official 2.3.0 PE identity mismatch' }
           if ((Get-FileHash "$work/cli267/package/bin/opencode.exe" -Algorithm SHA256).Hash.ToLowerInvariant() -ne '0cdf1fac4df2697fee155a193063796b4c5fa95ab52afa68599c948c88f3482e') { throw 'Official 2.6.7 PE identity mismatch' }
-      - name: Real isolated OpenCode 2.6.7 service and cleanup
+      - name: Actual managed private OpenCode held request and companion cleanup
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $work = "$env:RUNNER_TEMP/windows-service-fixture"
           $env:FREEFALL_WIN_PROBE = "$env:RUNNER_TEMP/windows-service-target/debug/freefall-windows-service-probe.exe"
-          $env:FREEFALL_OPENCODE_245 = "$work/cli245/package/bin/opencode.exe"
+          $env:FREEFALL_OPENCODE_230 = "$work/cli230/package/bin/opencode.exe"
           $env:FREEFALL_OPENCODE_267 = (Resolve-Path 'desktop/src-tauri/resources/opencode-companion/runtime/opencode.exe').Path
           $env:FREEFALL_SERVICE_COMPANION = (Resolve-Path 'desktop/src-tauri/resources/opencode-companion/service-companion.mjs').Path
+          $env:FREEFALL_PORTABLE_HELPER = (Resolve-Path 'desktop/src-tauri/resources/opencode-companion/portable-profile.mjs').Path
           $env:FREEFALL_CI_LOOPBACK_GUARD = '1'
           $node = (Resolve-Path 'desktop/src-tauri/resources/opencode-companion/runtime/node.exe').Path
-          & $node desktop/windows-service-probe/immediate-multiline-fixture.mjs fixture-gateway
+          & $node desktop/windows-service-probe/held-companion-fixture.mjs saved
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
