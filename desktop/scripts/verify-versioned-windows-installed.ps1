@@ -1,13 +1,15 @@
 param([Parameter(Mandatory=$true)][string]$Root,[Parameter(Mandatory=$true)][string]$OldInstaller,[Parameter(Mandatory=$true)][string]$NewInstaller,[Parameter(Mandatory=$true)][string]$OldExpected,[Parameter(Mandatory=$true)][string]$NewExpected)
 $ErrorActionPreference='Stop'
-if($env:GITHUB_ACTIONS -cne 'true'){throw 'Disposable CI only'}
+if($env:GITHUB_ACTIONS -cne 'true' -or $env:GITHUB_EVENT_NAME -cne 'push' -or $env:GITHUB_REPOSITORY -cne 'Persik1232155/freefall-UI' -or $env:GITHUB_REF -cne 'refs/heads/verify-windows-launcher-integrity-058'){throw 'Disposable exact Windows verification CI only'}
+Remove-Item Env:GH_TOKEN -ErrorAction SilentlyContinue
+Remove-Item Env:GITHUB_TOKEN -ErrorAction SilentlyContinue
 $env:FREEFALL_CI_LOOPBACK_GUARD='1'
 $rootPath=(Resolve-Path -LiteralPath $Root).Path
 $tool=(Resolve-Path 'desktop/windows-service-probe/uia-driver.ps1').Path
 $audit=(Resolve-Path 'desktop/scripts/verify-versioned-windows-layout.py').Path
 $actual=Join-Path $rootPath 'Freefall Install Fixture'
 $fixtureHome=Join-Path $rootPath 'fixture-home'
-New-Item -ItemType Directory -Force $fixtureHome | Out-Null
+New-Item -ItemType Directory -Path $fixtureHome | Out-Null
 $appEnv=@{
   HOME=$fixtureHome
   USERPROFILE=$fixtureHome
@@ -15,11 +17,106 @@ $appEnv=@{
   XDG_DATA_HOME=(Join-Path $fixtureHome 'data')
   XDG_CACHE_HOME=(Join-Path $fixtureHome 'cache')
   XDG_STATE_HOME=(Join-Path $fixtureHome 'state')
-  APPDATA=(Join-Path $fixtureHome 'appdata')
-  LOCALAPPDATA=(Join-Path $fixtureHome 'localappdata')
+  APPDATA=(Join-Path $fixtureHome 'AppData/Roaming')
+  LOCALAPPDATA=(Join-Path $fixtureHome 'AppData/Local')
   WEBVIEW2_USER_DATA_FOLDER=(Join-Path $fixtureHome 'webview')
 }
 foreach($dir in $appEnv.Values){New-Item -ItemType Directory -Force $dir | Out-Null}
+$nativeProbe=Join-Path $rootPath 'owned-folder-preflight.ps1'
+$nativeSource=Join-Path $rootPath 'owned-folder-preflight.cs'
+$cs=@'
+using System;
+using System.Runtime.InteropServices;
+public static class FixtureKnownFolder {
+  [DllImport("shell32.dll", ExactSpelling=true)]
+  static extern int SHGetKnownFolderPath(ref Guid id, uint flags, IntPtr token, out IntPtr value);
+  [DllImport("ole32.dll", ExactSpelling=true)]
+  static extern void CoTaskMemFree(IntPtr value);
+  public static int Read(string name, out string path) {
+    var id = new Guid(name); IntPtr value = IntPtr.Zero; path = null;
+    try {
+      int result = SHGetKnownFolderPath(ref id, 0, IntPtr.Zero, out value);
+      if (result == 0 && value != IntPtr.Zero) path = Marshal.PtrToStringUni(value);
+      return result;
+    } finally { if (value != IntPtr.Zero) CoTaskMemFree(value); }
+  }
+}
+'@
+[IO.File]::WriteAllText($nativeSource,$cs,[Text.UTF8Encoding]::new($false))
+try{
+  Add-Type -Path $nativeSource -ErrorAction Stop
+  $hostedProfilePath=$null
+  $hr=[FixtureKnownFolder]::Read('5E6C858F-0E22-4760-9AFE-EA3317B67173',[ref]$hostedProfilePath)
+  if($hr -ne 0 -or !$hostedProfilePath -or ![IO.Path]::IsPathFullyQualified($hostedProfilePath)){throw 'Invalid hosted baseline'}
+  $hostedProfilePath=[IO.Path]::GetFullPath($hostedProfilePath).TrimEnd([char]92)
+  foreach($relative in @('.opencode/bin/opencode.exe','.local/bin/opencode.exe','AppData/Roaming/npm/node_modules/@opencode/cli-windows-x64/bin/opencode.exe','AppData/Roaming/npm/node_modules/@opencode/cli/node_modules/@opencode/cli-windows-x64/bin/opencode.exe')){
+    if(Test-Path -LiteralPath (Join-Path $hostedProfilePath $relative) -ErrorAction Stop){throw 'Unexpected fixed executable'}
+  }
+  $profileDigest=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($hostedProfilePath.ToUpperInvariant())))
+  $hostedProfilePath=$null
+}catch{throw 'Hosted Profile baseline or fixed executable metadata preflight rejected; no app launched'}
+Write-Host 'PASS hosted Profile baseline and four fixed executable absence metadata checks'
+$probe=@'
+param([string]$Source,[string]$Owned,[string]$ProfileDigest)
+$ErrorActionPreference='Stop'
+Add-Type -Path $Source
+$base=[IO.Path]::GetFullPath($Owned).TrimEnd([char]92)
+$expected=@{roaming=(Join-Path $base 'AppData/Roaming');local=(Join-Path $base 'AppData/Local')}
+$ids=[ordered]@{profile='5E6C858F-0E22-4760-9AFE-EA3317B67173';roaming='3EB685DB-65F9-4CF6-A03A-E3EF65729F3D';local='F1B32785-6FBA-4FCF-9D55-7B8E7F157091'}
+$rows=@()
+foreach($name in $ids.Keys){
+  $value=$null
+  $result=[FixtureKnownFolder]::Read($ids[$name],[ref]$value)
+  $inside=$false;$match=$false
+  if($result -eq 0 -and $value -and [IO.Path]::IsPathFullyQualified($value)){
+    $value=[IO.Path]::GetFullPath($value).TrimEnd([char]92)
+    $inside=[string]::Equals($value,$base,[StringComparison]::OrdinalIgnoreCase) -or $value.StartsWith($base+[char]92,[StringComparison]::OrdinalIgnoreCase)
+    if($name -ceq 'profile'){
+      $digest=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($value.ToUpperInvariant())))
+      $match=$digest -ceq $ProfileDigest
+    }else{$match=[string]::Equals($value,[IO.Path]::GetFullPath($expected[$name]),[StringComparison]::OrdinalIgnoreCase)}
+  }
+  $rows+=,[pscustomobject]@{folder=$name;hresult=$result;inside=$inside;matches_expected=$match}
+}
+ConvertTo-Json -InputObject $rows -Compress
+'@
+[IO.File]::WriteAllText($nativeProbe,$probe,[Text.UTF8Encoding]::new($false))
+$tokens=$null;$errors=$null
+$null=[System.Management.Automation.Language.Parser]::ParseFile($nativeProbe,[ref]$tokens,[ref]$errors)
+if($errors.Count){throw 'Native known-folder probe parser rejected'}
+$psi=[Diagnostics.ProcessStartInfo]::new()
+$psi.FileName=(Get-Command pwsh).Source
+$psi.UseShellExecute=$false
+$psi.RedirectStandardOutput=$true
+$psi.RedirectStandardError=$true
+foreach($arg in @('-NoProfile','-NonInteractive','-File',$nativeProbe,'-Source',$nativeSource,'-Owned',$fixtureHome,'-ProfileDigest',$profileDigest)){$psi.ArgumentList.Add($arg)}
+foreach($key in $appEnv.Keys){$psi.Environment[$key]=$appEnv[$key]}
+$child=[Diagnostics.Process]::new();$child.StartInfo=$psi
+try{
+  if(!$child.Start()){throw 'Native known-folder child start failed'}
+  $stdout=$child.StandardOutput.ReadToEndAsync();$stderr=$child.StandardError.ReadToEndAsync()
+  if(!$child.WaitForExit(30000)){try{$child.Kill($true)}catch{};throw 'Native known-folder child timeout'}
+  if($child.ExitCode -ne 0 -or !$stdout.Wait(2000) -or !$stderr.Wait(2000) -or $stderr.Result.Length -or $stdout.Result.Length -gt 4096){throw 'Native known-folder child rejected or invalid output'}
+  $rows=@(ConvertFrom-Json -InputObject $stdout.Result)
+  if($rows.Count -ne 3){throw 'Native known-folder receipt count mismatch'}
+  foreach($name in @('profile','roaming','local')){
+    $found=@($rows|Where-Object {$_.folder -ceq $name})
+    if($found.Count -ne 1){throw 'Native known-folder receipt ambiguous'}
+    $r=$found[0]
+    if(($r.hresult -isnot [long] -and $r.hresult -isnot [int]) -or $r.inside -isnot [bool] -or $r.matches_expected -isnot [bool]){throw 'Native known-folder receipt invalid'}
+    Write-Host ('ACTUAL_NATIVE_FOLDER '+$name+' HRESULT='+$r.hresult+' inside_owned='+$r.inside+' matches_expected='+$r.matches_expected)
+    if($r.hresult -ne 0 -or !$r.matches_expected -or ($name -ceq 'profile' -and $r.inside) -or ($name -cne 'profile' -and !$r.inside)){throw 'Native known-folder isolation mismatch'}
+  }
+}catch{throw 'Native known-folder preflight failed closed; no app launched'}finally{$child.Dispose();$profileDigest=$null}
+Write-Host 'PASS native Profile baseline unchanged; synthetic canonical Roaming and Local exact; no settings inspected'
+$modelDriver='desktop/windows-service-probe/retained-model-uia-driver.ps1'
+if((git rev-parse 'HEAD:desktop/windows-service-probe/uia-driver.ps1') -cne 'e61277a266ee77ac74ae6e3e99a0cc24dfde1b65' -or (git rev-parse "HEAD:$modelDriver") -cne '44276fc0a9438b94c8063d1378ead52ea4bbdacf'){throw 'Exact known native UI drivers changed'}
+$modelTool=Join-Path $rootPath 'owned-model-uia-driver.ps1'
+python -c "import pathlib,subprocess,sys; pathlib.Path(sys.argv[2]).write_bytes(subprocess.check_output(['git','show','HEAD:'+sys.argv[1]]))" $modelDriver $modelTool
+if($LASTEXITCODE -ne 0 -or (Get-FileHash -LiteralPath $modelTool -Algorithm SHA256).Hash.ToLowerInvariant() -cne 'a7de956da843534df8ba5f97dc21a8ef20829d1f4eaf83e917a722ab6575297a'){throw 'Exact synthetic model driver bytes mismatch'}
+$tokens=$null;$errors=$null
+$null=[System.Management.Automation.Language.Parser]::ParseFile($modelTool,[ref]$tokens,[ref]$errors)
+if($errors.Count){throw 'Exact synthetic model driver parser rejected'}
 $fields=@{}
 foreach($line in Get-Content -LiteralPath (Join-Path $NewExpected 'resources/core/CORE-BUILD.txt')){$colon=$line.IndexOf(': ');if($colon -gt 0){$fields[$line.Substring(0,$colon)]=$line.Substring($colon+2)}}
 $leaf=$fields['Windows core resource']
@@ -202,7 +299,99 @@ function TypeField([int]$TargetPid,[string]$Name,[string]$Id,[string]$Value){
   $null=& powershell.exe -NoProfile -File $tool -TargetPid $TargetPid -Operation type -Name $Name -Type Edit -AutomationId $Id -Value $Value 2>$null
   if($LASTEXITCODE -ne 0){throw ('Actual UI field input failed: '+$Name)}
 }
-function ActualUI([string]$label,[string]$expectedReason='',[bool]$model=$false) {
+function PhysicalModelClick([int]$TargetPid,[string]$Name,[string]$Id=''){
+  if(!((($Name -ceq 'OpenAI compatible' -or $Name -ceq 'Task settings') -and !$Id) -or ($Name -ceq 'Save & select' -and $Id -ceq 'save-provider'))){throw 'Unexpected exact model fixture target'}
+  $ui=Snapshot $TargetPid
+  if(!$ui){throw 'Owned model snapshot unavailable'}
+  $found=@($ui.controls|Where-Object {$_.Enabled -and $_.Name -ceq $Name -and $_.Type -ceq 'Button' -and $_.Id -ceq $Id -and $_.Bounds[2] -ge 2 -and $_.Bounds[3] -ge 2})
+  if($found.Count -ne 1){throw 'Owned physical model control not unique and visible'}
+  $bounds=$found[0].Bounds -join ','
+  $args=@('-NoProfile','-File',$modelTool,'-TargetPid',$TargetPid,'-Operation','click','-Name',$Name,'-Type','Button','-ExactBounds',$bounds)
+  if($Id){$args+=@('-AutomationId',$Id)}
+  $reply=& powershell.exe @args 2>&1
+  if($LASTEXITCODE -ne 0){
+    $static=$reply|Out-String
+    $category='guarded_physical_action_refused'
+    if($static -match 'Exact Save physical clickable point unavailable'){$category='save_point_unavailable'}
+    elseif($static -match 'Exact Save physical clickable point outside observed bounds'){$category='save_point_outside_bounds'}
+    Write-Host ('MODEL_PHYSICAL_CLICK_REJECTED '+$Name+' category='+$category)
+    throw 'Exact model physical click rejected'
+  }
+  $r=$reply|ConvertFrom-Json
+  if(!$r.ok -or $r.method -cne 'HitTestedNavClick' -or $r.name -cne $Name -or $r.id -cne $Id -or $r.type -cne 'Button' -or ($r.bounds -join ',') -cne $bounds -or $r.duplicateCount -ne 1){throw 'Exact model physical receipt mismatch'}
+  Write-Host ('PASS actual owned physical model click '+$Name+' bounds='+$bounds)
+}
+function AssertModelField([int]$TargetPid,[string]$Name,[string]$Id,[string]$Expected){
+  $raw=& powershell.exe -NoProfile -File $modelTool -TargetPid $TargetPid -Operation focus-evidence -Name $Name -Type Edit -AutomationId $Id -Value $Expected 2>&1
+  if($LASTEXITCODE){throw 'Independent native synthetic field readback unavailable'}
+  $r=$raw|ConvertFrom-Json
+  if(!$r.found -or !$r.valueSupported -or !$r.valueMatches -or $r.valueLength -ne $Expected.Length){throw 'Independent native synthetic field readback mismatch'}
+  Write-Host ('PASS actual independent synthetic field readback '+$Id)
+}
+function ObserveModelNotice([int]$TargetPid){
+  $allowed=@('missing_model','missing_endpoint','invalid_model','invalid_url','invalid_url_credentials','url_host','url_secret','url_https','wrong_provider','missing_base_url','config_folder','config_create','encode_settings','save_failed')
+  $present=$false;$visible=$false;$inside=$false;$offscreen=$false;$toast=$false
+  $deadline=(Get-Date).AddSeconds(15)
+  do{
+    $raw=& powershell.exe -NoProfile -File $modelTool -TargetPid $TargetPid -Operation model-save-evidence 2>&1
+    if($LASTEXITCODE){throw 'Actual owned Model Save evidence unavailable'}
+    $r=$raw|ConvertFrom-Json
+    $categories=@($r.knownErrors)
+    foreach($category in $categories){if($category -cnotin $allowed){throw 'Unexpected native model error category'}}
+    if($categories.Count){Write-Host ('ACTUAL_MODEL_SAVE_ERROR category='+($categories -join ','));throw 'Actual Model Save returned known error'}
+    $present=$present -or ($r.noticeCount -gt 0)
+    $visible=$visible -or ($r.visibleCount -gt 0)
+    $inside=$inside -or ($r.centerInsideRootWorkCount -gt 0)
+    $offscreen=$offscreen -or ($r.offscreenCount -gt 0)
+    $toast=$toast -or [bool]$r.toast
+    if($present -and $visible -and $inside){break}
+    Start-Sleep -Milliseconds 250
+  }while((Get-Date) -lt $deadline)
+  Write-Host ('ACTUAL_MODEL_SAVE_NOTICE present='+$present+' UIA_visible='+$visible+' center_inside_root_work='+$inside+' offscreen='+$offscreen+' toast='+$toast)
+  return ($present -and $visible -and $inside)
+}
+function AssertDirectModel([int]$TargetPid){
+  Click $TargetPid 'Assistant' 'nav-assistant'
+  $ui=WaitText $TargetPid 'Select model: fixture-integrity-only'
+  $button=@($ui.controls|Where-Object {$_.Id -ceq 'model-picker-toggle' -and $_.Name -ceq 'Select model: fixture-integrity-only' -and $_.Type -ceq 'Button' -and $_.Enabled -and $_.Bounds[2] -ge 2 -and $_.Bounds[3] -ge 2})
+  if($button.Count -ne 1){throw 'Exact configured direct composer model label not independently observed'}
+  Write-Host 'PASS actual visible direct composer model button exact synthetic label'
+  $null=WaitText $TargetPid 'Task settings'
+  PhysicalModelClick $TargetPid 'Task settings'
+  $null=WaitText $TargetPid 'fixture-integrity-only'
+  $raw=& powershell.exe -NoProfile -File $modelTool -TargetPid $TargetPid -Operation model-tile-evidence 2>&1
+  if($LASTEXITCODE){throw 'Owned direct Task settings model tile evidence unavailable'}
+  $r=$raw|ConvertFrom-Json
+  if($r.visibleExactModelTileCount -ne 1){throw 'Exact configured direct Task settings model tile not independently observed'}
+  Write-Host 'PASS actual Task settings exact synthetic model tile'
+}
+function AssertModelDiagnostics([int]$TargetPid,[string]$ExpectedReason){
+  Click $TargetPid 'Diagnostics' 'nav-diagnostics'
+  $null=WaitText $TargetPid 'System check'
+  $sentinel='FREEFALL_NATIVE_MODEL_RECEIPT_'+[guid]::NewGuid().ToString('N')
+  Set-Clipboard -Value $sentinel -ErrorAction Stop
+  if((Get-Clipboard -Raw -ErrorAction Stop) -cne $sentinel){throw 'Synthetic model clipboard sentinel unavailable'}
+  Click $TargetPid 'Copy report' 'copy-diagnostics'
+  $deadline=(Get-Date).AddSeconds(15)
+  do{
+    try{$raw=Get-Clipboard -Raw -ErrorAction Stop}catch{Start-Sleep -Milliseconds 250;continue}
+    if($null -eq $raw -or $raw -isnot [string] -or $raw -ceq $sentinel){Start-Sleep -Milliseconds 250;continue}
+    if($raw.Length -gt 16384){throw 'Sanitized model report exceeds bound'}
+    $lines=@($raw -split '\r?\n')
+    if($lines.Count -lt 5 -or $lines[0] -cne 'Freefall Desktop 0.5.8'){Start-Sleep -Milliseconds 250;continue}
+    $providers=@($lines|Where-Object {$_.StartsWith('Model provider: ',[StringComparison]::Ordinal)})
+    $configured=@($lines|Where-Object {$_.StartsWith('Model configured: ',[StringComparison]::Ordinal)})
+    $active=@($lines|Where-Object {$_.StartsWith('Task active: ',[StringComparison]::Ordinal)})
+    $reasons=@($lines|Where-Object {$_.StartsWith('Desktop background: ',[StringComparison]::Ordinal)})
+    if($providers.Count -gt 1 -or $configured.Count -gt 1 -or $active.Count -gt 1 -or $reasons.Count -gt 1){throw 'Fresh sanitized model diagnostics ambiguous'}
+    if($providers.Count -ne 1 -or $configured.Count -ne 1 -or $active.Count -ne 1 -or $reasons.Count -ne 1){Start-Sleep -Milliseconds 250;continue}
+    if($providers[0] -cne 'Model provider: openai-compatible' -or $configured[0] -cne 'Model configured: yes' -or $active[0] -cne 'Task active: no' -or $reasons[0] -cne ('Desktop background: '+$ExpectedReason)){throw 'Fresh sanitized model diagnostics mismatch'}
+    Write-Host ('PASS actual sanitized report model_configured=yes direct_provider=true task_active=no readiness='+$ExpectedReason)
+    return
+  }while((Get-Date) -lt $deadline)
+  throw 'Fresh sanitized model diagnostics receipt unavailable'
+}
+function LaunchFreshOwned {
   Stop-OwnedApp
   $exe=Join-Path $actual 'freefall-desktop.exe'
   if(Test-Path -LiteralPath $appEnv.WEBVIEW2_USER_DATA_FOLDER){Remove-Item -LiteralPath $appEnv.WEBVIEW2_USER_DATA_FOLDER -Recurse -Force}
@@ -211,7 +400,10 @@ function ActualUI([string]$label,[string]$expectedReason='',[bool]$model=$false)
     foreach($key in $appEnv.Keys){$saved[$key]=[Environment]::GetEnvironmentVariable($key,'Process');[Environment]::SetEnvironmentVariable($key,$appEnv[$key],'Process')}
     $p=Start-Process -FilePath $exe -WorkingDirectory $actual -PassThru
   }finally{foreach($key in $saved.Keys){[Environment]::SetEnvironmentVariable($key,$saved[$key],'Process')}}
-  $targetPid=$p.Id
+  return $p.Id
+}
+function ActualUI([string]$label,[string]$expectedReason='',[bool]$model=$false) {
+  $targetPid=LaunchFreshOwned
   $priorClipboard=$null
   $restoreClipboard=$false
   try{
@@ -255,14 +447,26 @@ function ActualUI([string]$label,[string]$expectedReason='',[bool]$model=$false)
       $null=WaitText $targetPid 'Find a provider'
       TypeField $targetPid 'Find a provider' 'provider-search' 'OpenAI compatible'
       $null=WaitText $targetPid 'OpenAI compatible'
-      Click $targetPid 'OpenAI compatible'
+      PhysicalModelClick $targetPid 'OpenAI compatible'
       $null=WaitText $targetPid 'Model ID'
       TypeField $targetPid 'Model ID' 'provider-model' 'fixture-integrity-only'
       TypeField $targetPid 'API endpoint' 'provider-url' 'http://127.0.0.1:1/v1'
-      Click $targetPid 'Save & select' 'save-provider'
-      $null=WaitText $targetPid 'Selected. The engine will use this configuration on the next task.'
+      AssertModelField $targetPid 'Model ID' 'provider-model' 'fixture-integrity-only'
+      AssertModelField $targetPid 'API endpoint' 'provider-url' 'http://127.0.0.1:1/v1'
+      PhysicalModelClick $targetPid 'Save & select' 'save-provider'
+      $notice=ObserveModelNotice $targetPid
+      AssertDirectModel $targetPid
+      AssertModelDiagnostics $targetPid $reason
+      $targetPid=LaunchFreshOwned
+      $null=WaitText $targetPid 'Diagnostics' 75
+      Click $targetPid 'Models & providers' 'nav-models'
+      $null=WaitText $targetPid 'Model ID'
+      AssertModelField $targetPid 'Model ID' 'provider-model' 'fixture-integrity-only'
+      AssertModelField $targetPid 'API endpoint' 'provider-url' 'http://127.0.0.1:1/v1'
+      Write-Host 'PASS actual reopened installed app persisted synthetic direct model and loopback endpoint with fresh WebView'
+      AssertDirectModel $targetPid
+      AssertModelDiagnostics $targetPid $reason
       Click $targetPid 'Assistant' 'nav-assistant'
-      $null=WaitText $targetPid 'fixture-integrity-only'
       TypeField $targetPid 'Your task' 'prompt' 'Synthetic readiness fixture. Do not perform any action.'
       $ui=WaitText $targetPid 'Start'
       $start=@($ui.controls|Where-Object {$_.Id -ceq 'start-task'})
@@ -280,6 +484,7 @@ function ActualUI([string]$label,[string]$expectedReason='',[bool]$model=$false)
         $null=WaitText $targetPid 'Task failed' 45
         Write-Host 'ACTUAL_MODEL_SELECTION PASS; ACTUAL_DESKTOP_CONSENT_DENIED PASS; no screen approval or inference'
       }
+      if(!$notice){throw 'Actual persisted direct model verified but original visible success notice remains unverified'}
     }
   }finally{
     try{Stop-OwnedApp}finally{if($restoreClipboard){Set-Clipboard -Value ([string]$priorClipboard) -ErrorAction Stop}}
