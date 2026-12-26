@@ -1,0 +1,42 @@
+name: Linux Hyprland safe fallback source checks (test only)
+on:
+  push:
+    branches:
+      - linux-hyprland-safe-failclosed-058
+permissions:
+  contents: read
+jobs:
+  source:
+    if: github.repository == 'Persik1232155/freefall-UI' && github.ref == 'refs/heads/linux-hyprland-safe-failclosed-058'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Verify localized UI source and exact generated catalogs
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$GITHUB_EVENT_NAME" = push
+          test "$(git rev-parse HEAD^)" = a3ca05ad6ffdcf76d73facf161e41de0ac71225d
+          node desktop/build-locales.cjs
+          git diff --exit-code -- desktop/ui/locales
+          node --check desktop/ui/app.js
+          for file in desktop/ui/locales/*.js; do node --check "$file"; done
+      - name: Verify pure Hyprland fail-closed shortcut status
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.101.0 --profile minimal
+          rustc +1.101.0 --edition 2021 --test desktop/src-tauri/src/hyprland_shortcut.rs -o "$RUNNER_TEMP/hyprland-safe-tests"
+          "$RUNNER_TEMP/hyprland-safe-tests"
+          if grep -Eq 'hyprctl|UnixStream|focuswindow|bindd|\.configure\(' desktop/src-tauri/src/hyprland_shortcut.rs; then
+            echo "Unsafe automatic compositor mutation path still present"
+            exit 1
+          fi
+          echo "PASS pure fail-closed status; this is not a native Hyprland or full desktop build"

@@ -734,5 +734,6 @@
   "Provider-reported": "Dilaporkan penyedia",
   "Estimated": "Perkiraan",
   "Some requests have no reported cost.": "Sebagian permintaan tidak memiliki biaya yang dilaporkan.",
-  "API cost only; taxes, subscriptions and external charges are excluded.": "Hanya biaya API; pajak, langganan, dan biaya eksternal tidak termasuk."
+  "API cost only; taxes, subscriptions and external charges are excluded.": "Hanya biaya API; pajak, langganan, dan biaya eksternal tidak termasuk.",
+  "Hyprland global shortcut is not verified. Use the tray or window controls.": "Pintasan global Hyprland belum diverifikasi. Gunakan baki sistem atau kontrol jendela."
 }

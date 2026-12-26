@@ -8,7 +8,7 @@ use crate::runner;
 #[serde(rename_all="camelCase")]
 pub struct HotkeyStatus { pub binding: String, pub registered: bool, pub message: String, pub hyprland: bool }
 #[derive(Default)]
-pub struct DesktopState { launcher: Mutex<crate::launcher_state::LauncherState>, hotkey: Mutex<Option<HotkeyStatus>>, plugin_ready: Mutex<bool>, #[cfg(target_os="linux")] hyprland: Mutex<crate::hyprland_shortcut::Controller> }
+pub struct DesktopState { launcher: Mutex<crate::launcher_state::LauncherState>, hotkey: Mutex<Option<HotkeyStatus>>, plugin_ready: Mutex<bool> }
 
 fn shortcut(binding: &str) -> Option<Shortcut> {
     match binding {
@@ -46,8 +46,6 @@ pub(crate) fn show_launcher(app:&AppHandle){
     set_overlay(app,true,true,"idle");
     let _=app.emit_to("overlay","freefall:launcher-open",current);
     let _=app.emit_to("main","freefall:launcher-open",current);
-    #[cfg(target_os="linux")]
-    if crate::hyprland_shortcut::available(){std::thread::spawn(crate::hyprland_shortcut::focus_launcher);}
 }
 fn shortcut_pressed(app: &AppHandle) {
     let mut launcher=launcher_guard(app);
@@ -134,10 +132,7 @@ fn shortcut_pressed_x11(app:&AppHandle,key:u32){
 pub fn has_global_shortcut(app: &AppHandle) -> bool {
     app.state::<DesktopState>().hotkey.lock().unwrap_or_else(|e|e.into_inner()).as_ref().is_some_and(|s|s.registered)
 }
-pub fn shutdown(app: &AppHandle) {
-    #[cfg(target_os="linux")]
-    app.state::<DesktopState>().hyprland.lock().unwrap_or_else(|e|e.into_inner()).clear();
-}
+pub fn shutdown(_app: &AppHandle) {}
 fn active_overlay_kind(app:&AppHandle)->&'static str{let launcher=launcher_guard(app);if launcher.current().is_some()&&!launcher.pending()&&!launcher.closing()&&launcher.active_run().is_some_and(|id|runner::ghost_permitted(&app.state::<runner::RunnerState>(),id)){"next"}else{"active"}}
 fn overlay_dimensions(kind:&str)->Option<(f64,f64)>{match kind{"active"=>Some((540.0,64.0)),"next"=>Some((540.0,154.0)),"idle"=>Some((540.0,118.0)),"medium"=>Some((540.0,146.0)),"large"=>Some((540.0,180.0)),"question"=>Some((540.0,408.0)),_=>None}}
 fn overlay_position(app:&AppHandle,kind:&str,current:bool){
@@ -253,22 +248,8 @@ pub fn configure_shortcut(app: AppHandle, state: State<'_,DesktopState>, binding
     if !matches!(binding.as_str(),"ctrl-space"|"ctrl-shift-space"|"off") {return Err("Choose a supported shortcut.".into());}
     #[cfg(target_os="linux")]
     if wayland() && crate::hyprland_shortcut::available() {
-        let mut controller=state.hyprland.lock().unwrap_or_else(|e|e.into_inner());
-        let (registered,message)=if binding=="off" {
-            controller.clear();(false,"Global shortcut disabled.".to_string())
-        } else if allow_hyprland!=Some(true) {
-            controller.clear();(false,"Enable the shortcut for this Hyprland session.".into())
-        } else {
-            let handle=app.clone();
-            match controller.configure(&binding,move || {
-                let app=handle.clone();
-                let _=handle.run_on_main_thread(move || shortcut_pressed(&app));
-            }) {
-                Ok(())=>(true,"Hyprland shortcut registered. Press again to stop an active task.".into()),
-                Err(error)=>(false,error),
-            }
-        };
-        let result=HotkeyStatus{binding,registered,message,hyprland:true};*state.hotkey.lock().unwrap_or_else(|e|e.into_inner())=Some(result.clone());return Ok(result)
+        let (registered,message)=crate::hyprland_shortcut::status(&binding,allow_hyprland);
+        let result=HotkeyStatus{binding,registered,message:message.into(),hyprland:true};*state.hotkey.lock().unwrap_or_else(|e|e.into_inner())=Some(result.clone());return Ok(result)
     }
     let ready=*state.plugin_ready.lock().unwrap_or_else(|e|e.into_inner());
     let previous=state.hotkey.lock().unwrap_or_else(|e|e.into_inner()).clone();

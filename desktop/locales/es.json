@@ -734,5 +734,6 @@
   "Provider-reported": "Declarado por el proveedor",
   "Estimated": "Estimado",
   "Some requests have no reported cost.": "Algunas solicitudes no tienen coste declarado.",
-  "API cost only; taxes, subscriptions and external charges are excluded.": "Solo costes de API; no incluye impuestos, suscripciones ni cargos externos."
+  "API cost only; taxes, subscriptions and external charges are excluded.": "Solo costes de API; no incluye impuestos, suscripciones ni cargos externos.",
+  "Hyprland global shortcut is not verified. Use the tray or window controls.": "El atajo global de Hyprland no está verificado. Usa la bandeja o los controles de ventana."
 }

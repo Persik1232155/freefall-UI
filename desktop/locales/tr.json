@@ -734,5 +734,6 @@
   "Provider-reported": "Sağlayıcının bildirdiği",
   "Estimated": "Tahmini",
   "Some requests have no reported cost.": "Bazı isteklerin maliyeti bildirilmedi.",
-  "API cost only; taxes, subscriptions and external charges are excluded.": "Yalnızca API maliyeti; vergiler, abonelikler ve harici ücretler dahil değildir."
+  "API cost only; taxes, subscriptions and external charges are excluded.": "Yalnızca API maliyeti; vergiler, abonelikler ve harici ücretler dahil değildir.",
+  "Hyprland global shortcut is not verified. Use the tray or window controls.": "Hyprland genel kısayolu doğrulanmadı. Sistem tepsisini veya pencere denetimlerini kullanın."
 }

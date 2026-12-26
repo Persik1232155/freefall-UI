@@ -734,5 +734,6 @@
   "Provider-reported": "По данным провайдера",
   "Estimated": "Оценка",
   "Some requests have no reported cost.": "Для некоторых запросов стоимость не сообщена.",
-  "API cost only; taxes, subscriptions and external charges are excluded.": "Только расходы на API; налоги, подписки и внешние расходы не включены."
+  "API cost only; taxes, subscriptions and external charges are excluded.": "Только расходы на API; налоги, подписки и внешние расходы не включены.",
+  "Hyprland global shortcut is not verified. Use the tray or window controls.": "Глобальное сочетание клавиш Hyprland не проверено. Используйте трей или кнопки окна."
 }

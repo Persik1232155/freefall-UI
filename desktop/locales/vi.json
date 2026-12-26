@@ -734,5 +734,6 @@
   "Provider-reported": "Do nhà cung cấp báo cáo",
   "Estimated": "Ước tính",
   "Some requests have no reported cost.": "Một số yêu cầu không có chi phí được báo cáo.",
-  "API cost only; taxes, subscriptions and external charges are excluded.": "Chỉ tính chi phí API; không bao gồm thuế, đăng ký và phí bên ngoài."
+  "API cost only; taxes, subscriptions and external charges are excluded.": "Chỉ tính chi phí API; không bao gồm thuế, đăng ký và phí bên ngoài.",
+  "Hyprland global shortcut is not verified. Use the tray or window controls.": "Phím tắt toàn cục Hyprland chưa được xác minh. Hãy dùng khay hệ thống hoặc nút điều khiển cửa sổ."
 }
