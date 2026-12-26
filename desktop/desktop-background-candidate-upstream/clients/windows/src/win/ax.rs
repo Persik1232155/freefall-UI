@@ -398,4 +398,3 @@ impl Accessibility for WinAx {
         Ok(act.via())
     }
 }
-

@@ -19,11 +19,11 @@
   "clients/protocol/tests/spec.rs": "579c87cd40709eec7f7168ac174fb2e5e4a0068d7d2aa502b46340b6e7eaef80",
   "clients/windows/Cargo.toml": "f7f83b068e6fa651396589fbef9cf2b04a2665480eb85b3db9bcd8baf179db9d",
   "clients/windows/src/frame.rs": "18c1454511f0e100125c487165484a5817f7fdcaf5eee49f3657a27236b8b9af",
-  "clients/windows/src/lib.rs": "bbd65ce309b01f59d9b86dbfe4d10c76416eabada379119a1cf4acf1536cb691",
-  "clients/windows/src/win/ax.rs": "da464a0a23a49311cd277eef74ef20d620828c81bbf4b14b778a1caee67d5f20",
-  "clients/windows/src/win/capture.rs": "a8a30e4cc334f3bfb0f1bf79f3bd79b00d9684d8867858072df4f16a5c0cb385",
+  "clients/windows/src/lib.rs": "ee00cf12d313ec03a02804011a8482040ea3509ba07af8ee3788f7afa6f8af86",
+  "clients/windows/src/win/ax.rs": "e50d9a18e7744af9ee8cf75b341dc0a55491bd4cda8c40fd380199302ddd3b00",
+  "clients/windows/src/win/capture.rs": "5d98d6b36efd7cb55b372c7f6de86915e4f60ddc489ddb298b67f2e978147b1d",
   "clients/windows/src/win/desktop_scope.rs": "464ba3715390f2d5fe9d77532e2aeba5cba2c08b186721de340e71ea71492f73",
-  "clients/windows/src/win/input.rs": "725044ac6125926a55bb94e41ff0629bf08f0de9e845cdcb50ef2098a1ecfc46",
+  "clients/windows/src/win/input.rs": "a2a94607ae2446e2cf10556ead823bf9d17f1b9f3dc0a4a269c46516d75988aa",
   "clients/windows/src/win/mod.rs": "4638ad726c22a2d0c0e1bea526efd724b64f014b16dc3ccf8b041bb2994029e0",
   "protocol/freefall-protocol.v1.json": "1232cd9b0d364f7762dfe6572dec6ce0eba4b5d7bc8c9ce32700f853afcac107"
 }

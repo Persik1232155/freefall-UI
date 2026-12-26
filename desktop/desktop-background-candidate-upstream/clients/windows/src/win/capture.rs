@@ -599,4 +599,3 @@ impl Capture for WinCapture {
         probe::password_manager_windows()
     }
 }
-

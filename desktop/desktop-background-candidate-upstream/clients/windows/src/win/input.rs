@@ -438,4 +438,3 @@ pub fn post_scoped_desktop_pointer(
     }
     result
 }
-
