@@ -26,7 +26,7 @@ jobs:
           if($env:GITHUB_ACTIONS -cne 'true'){throw 'Disposable CI only'}
           $driverPath='desktop/windows-service-probe/uia-driver.ps1'
           $installedPath='desktop/scripts/verify-versioned-windows-installed.ps1'
-          $blobs=@{$driverPath='e61277a266ee77ac74ae6e3e99a0cc24dfde1b65';$installedPath='a8d15d3966a1c581a951d9524e164b353b2fd165'}
+          $blobs=@{$driverPath='e61277a266ee77ac74ae6e3e99a0cc24dfde1b65';$installedPath='dfb186999879453c1464b4d834f6016845b54473'}
           foreach($path in $blobs.Keys){
             if((git rev-parse "HEAD:$path") -cne $blobs[$path] -or $LASTEXITCODE){throw 'Exact receipt fixture source mismatch'}
             $tokens=$null;$errors=$null

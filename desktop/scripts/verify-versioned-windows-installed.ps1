@@ -175,22 +175,27 @@ function ReadIntegrityReceipt([int]$TargetPid) {
   if((Get-Clipboard -Raw -ErrorAction Stop) -cne $sentinel){throw 'Could not establish exact synthetic clipboard sentinel'}
   Click $TargetPid 'Copy report' 'copy-diagnostics'
   $deadline=(Get-Date).AddSeconds(15)
+  $lastInvalid=$null
   while((Get-Date) -lt $deadline){
-    $raw=Get-Clipboard -Raw -ErrorAction Stop
+    try{$raw=Get-Clipboard -Raw -ErrorAction Stop}catch{$lastInvalid='Fresh sanitized diagnostics report invalid';Start-Sleep -Milliseconds 250;continue}
     if($raw -cne $sentinel){
-      if($null -eq $raw -or $raw -isnot [string] -or $raw.Length -gt 16384){throw 'Fresh sanitized diagnostics report invalid'}
+      if($null -eq $raw -or $raw -isnot [string]){$lastInvalid='Fresh sanitized diagnostics report invalid';Start-Sleep -Milliseconds 250;continue}
+      if($raw.Length -gt 16384){throw 'Fresh sanitized diagnostics report invalid'}
       $lines=@($raw -split '\r?\n')
-      if($lines.Count -lt 3 -or $lines[0] -cne 'Freefall Desktop 0.5.8'){throw 'Fresh sanitized diagnostics report identity mismatch'}
+      if($lines.Count -lt 3 -or $lines[0] -cne 'Freefall Desktop 0.5.8'){$lastInvalid='Fresh sanitized diagnostics report identity mismatch';Start-Sleep -Milliseconds 250;continue}
       $states=@($lines|Where-Object {$_.StartsWith('Integrity: ',[StringComparison]::Ordinal)})
       $reasons=@($lines|Where-Object {$_.StartsWith('Integrity reason: ',[StringComparison]::Ordinal)})
-      if($states.Count -ne 1 -or $reasons.Count -ne 1){throw 'Fresh diagnostics integrity receipt ambiguous'}
+      if($states.Count -gt 1 -or $reasons.Count -gt 1){throw 'Fresh diagnostics integrity receipt ambiguous'}
+      if($states.Count -ne 1 -or $reasons.Count -ne 1){$lastInvalid='Fresh diagnostics integrity receipt ambiguous';Start-Sleep -Milliseconds 250;continue}
       $state=$states[0].Substring(11)
       $code=$reasons[0].Substring(18)
       if($state -cnotin @('not checked','checking','verified','failed') -or $code -cnotin @('unknown','verified','runtime_reparse','runtime_unexpected_files','runtime_file_count','runtime_hash_mismatch','runtime_inaccessible','runtime_manifest_invalid','runtime_changed','runtime_layout_invalid')){throw 'Fresh diagnostics integrity receipt invalid'}
+      if($lastInvalid){Write-Host ('ACTUAL_DIAGNOSTICS_CLIPBOARD_TRANSIENT_RECOVERED category='+$lastInvalid)}
       return [pscustomobject]@{state=$state;code=$code}
     }
     Start-Sleep -Milliseconds 250
   }
+  if($lastInvalid){throw $lastInvalid}
   throw 'Fresh sanitized diagnostics report was not copied'
 }
 function TypeField([int]$TargetPid,[string]$Name,[string]$Id,[string]$Value){
