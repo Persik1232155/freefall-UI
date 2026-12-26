@@ -72,11 +72,18 @@ def assert_frame(xid):
 EXTERNAL = 'Freefall focus external fixture'
 STRIP = 'Freefall focus preflight'
 procs = []
-def launch(args, name):
+def launch(args, name, control=False):
     with (ROOT / name).open('wb') as out:
-        p = subprocess.Popen(args, stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
+        p = subprocess.Popen(args, stdin=subprocess.PIPE if control else subprocess.DEVNULL,
+                             stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
     procs.append(p)
     return p
+
+def stimulus(command):
+    assert command in {'HIDE', 'PASSIVE', 'CANCEL_PASSIVE', 'REPLACE'}
+    assert app.poll() is None and app.stdin is not None
+    app.stdin.write((command + '\n').encode('ascii'))
+    app.stdin.flush()
 
 def external_focus():
     cmd('xdotool', 'mousemove', '--window', str(external), '100', '45', 'click', '1')
@@ -105,13 +112,20 @@ def focus_or_fail(xid, g, text):
     return receipts
 
 def hide_strip():
-    key('ctrl+shift+f7')
+    old_count = log().count('HIDE')
+    stimulus('HIDE')
+    wait(lambda: log().count('HIDE') == old_count + 1, 2, 'fixture HIDE not received')
     wait(lambda: hidden(STRIP), 2, 'strip failed to hide')
 
-def no_passive_focus():
+def no_passive_focus(label, prior_receipts):
     for _ in range(16):
-        assert focused(external), ('passive/stale activation', snapshot(), log())
+        assert focused(external), (label + ' unexpected WM activation', snapshot(), log())
+        assert [v for v in log() if v.startswith(('REQUEST ', 'ALREADY '))] == prior_receipts, log()
         time.sleep(0.05)
+    print(label + '_EXTERNAL_FOCUS_PRESERVED', snapshot(), flush=True)
+
+def discarded(g):
+    return any(v in (f'DISCARD {g}', f'EXPIRE {g}') for v in log())
 
 try:
     wm = wait(lambda: re.search(r'0x[0-9a-fA-F]+', cmd('xprop', '-root', '_NET_SUPPORTING_WM_CHECK')), 10, 'WM missing')
@@ -130,7 +144,7 @@ Gtk.main()
     external = wait(lambda: xid_for(EXTERNAL), 10, 'external missing')
     assert_pid(external, ep)
     assert_frame(external)
-    app = launch([str(BIN)], 'tao.log')
+    app = launch([str(BIN)], 'tao.log', control=True)
     wait(lambda: 'READY' in log(), 10, 'Tao fixture did not register hotkeys')
     assert hidden(STRIP), 'fixture must initially be hidden'
     # Cold open and exact focus/typing. No manual overlay focus fallback.
@@ -149,32 +163,36 @@ Gtk.main()
     g2 = wait(lambda: int(m.group(1)) if (m := last_re(r'OPEN (\d+)')) and int(m.group(1)) > g1 else None, 2, 'new generation missing')
     assert wait(lambda: xid_for(STRIP), 2, 'strip remap failed') == strip
     receipts += focus_or_fail(strip, g2, 'FREEFALL_NATIVE_FOCUS_TWO')
+    assert any(v in (f'REQUEST {g1}', f'REQUEST {g2}') for v in receipts), 'actual user hotkey delayed request mechanism unexercised'
     key('ctrl+shift+space')
     wait(lambda: hidden(STRIP), 2, 'hotkey reclose failed')
     # Passive show: this may expose a pre-existing window-manager focus-on-map issue.
     external_focus()
-    key('ctrl+shift+f8')
-    wait(lambda: 'PASSIVE' in log(), 2, 'passive command not received')
+    prior_receipts = [v for v in log() if v.startswith(('REQUEST ', 'ALREADY '))]
+    stimulus('PASSIVE')
+    wait(lambda: 'PASSIVE' in log(), 2, 'fixture PASSIVE not received')
     assert wait(lambda: xid_for(STRIP), 2, 'passive remap failed') == strip
-    no_passive_focus()
+    no_passive_focus('PASSIVE', prior_receipts)
     hide_strip()
     # Cancel explicit generation before first draw, followed by passive show.
     external_focus()
-    key('ctrl+shift+f9')
+    stimulus('CANCEL_PASSIVE')
     old = generation(r'CANCEL_PASSIVE (\d+)')
     assert old != g2
     assert wait(lambda: xid_for(STRIP), 2, 'cancel passive remap failed') == strip
-    no_passive_focus()
+    no_passive_focus('CANCEL_PASSIVE', prior_receipts)
     assert f'REQUEST {old}' not in log() and f'ALREADY {old}' not in log()
+    wait(lambda: discarded(old), 2, 'cancelled focus handler not discarded or expired')
     hide_strip()
     # Replace an armed old generation with a new explicitly opened generation.
     external_focus()
-    key('ctrl+shift+f10')
+    stimulus('REPLACE')
     m = wait(lambda: last_re(r'REPLACED (\d+) (\d+)'), 2, 'replace command not received')
     stale, fresh = map(int, m.groups())
     assert stale != fresh and stale != old
     assert wait(lambda: xid_for(STRIP), 2, 'replacement remap failed') == strip
     receipts += focus_or_fail(strip, fresh, 'FREEFALL_NATIVE_FOCUS_THREE')
+    wait(lambda: discarded(stale), 2, 'replaced focus handler not discarded or expired')
     assert f'REQUEST {stale}' not in log() and f'ALREADY {stale}' not in log()
     key('ctrl+shift+space')
     wait(lambda: hidden(STRIP), 2, 'final close failed')

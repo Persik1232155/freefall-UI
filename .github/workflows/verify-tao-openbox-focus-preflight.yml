@@ -26,7 +26,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          printf '%s  %s\n' 1fa8cae4ec8e497f7acb538059940f01e9a261337c282beb8be1798dccd6c85a desktop/src-tauri/Cargo.lock 71917d07488c797d082677b7940af1109a69684427adfb87d13e603cfcaf2081 desktop/src-tauri/Cargo.toml 555ec889fcc37b489031f91179181441bb3d5e5f4a1818e6000bc2fbc822ef4d desktop/tests/native-focus-preflight/Cargo.toml b971a3f7a8762766a3d4aa0a46433fd53763442efcd1048854dad8cc47d5011f desktop/tests/native-focus-preflight/src/main.rs 16cd14441d8d834f3445bdf58c80b2d17937dba081b6aa01355ed2bc1bc099b9 desktop/tests/native-focus-preflight/verify.py | sha256sum --strict -c -
+          printf '%s  %s\n' 1fa8cae4ec8e497f7acb538059940f01e9a261337c282beb8be1798dccd6c85a desktop/src-tauri/Cargo.lock 71917d07488c797d082677b7940af1109a69684427adfb87d13e603cfcaf2081 desktop/src-tauri/Cargo.toml 555ec889fcc37b489031f91179181441bb3d5e5f4a1818e6000bc2fbc822ef4d desktop/tests/native-focus-preflight/Cargo.toml 7743725a90268976f21e09815cada09493cd031b36c7dbb5742dd379ee84cdf7 desktop/tests/native-focus-preflight/src/main.rs 875994efefa83aa5182b1fac5f89c85a82c339d05596d1b12176f5c632deeb46 desktop/tests/native-focus-preflight/verify.py | sha256sum --strict -c -
           export CARGO_HOME="$RUNNER_TEMP/tao-focus-cargo"
           export CARGO_TARGET_DIR="$RUNNER_TEMP/tao-focus-target"
           mkdir -p "$CARGO_HOME"

@@ -1,7 +1,10 @@
 use global_hotkey::{hotkey::{Code, HotKey, Modifiers}, GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use gtk::{glib, prelude::*};
-use std::{cell::{Cell, RefCell}, rc::Rc, time::{Duration, Instant}};
+use std::{cell::{Cell, RefCell}, io::{self, BufRead}, rc::Rc, time::{Duration, Instant}};
 use tao::{dpi::{LogicalPosition, LogicalSize}, event::Event, event_loop::{ControlFlow, EventLoopBuilder}, platform::unix::WindowExtUnix, window::{Window, WindowBuilder}};
+
+#[derive(Clone, Copy)]
+enum FixtureEvent { Toggle, Hide, Passive, CancelPassive, Replace }
 
 #[derive(Default)]
 struct State { generation: Cell<u64>, current: Cell<Option<u64>> }
@@ -79,8 +82,9 @@ fn close(w: &Window, state: &State) {
 }
 
 fn main() {
-    let event_loop = EventLoopBuilder::<u32>::with_user_event().build();
+    let event_loop = EventLoopBuilder::<FixtureEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
+    let control = proxy.clone();
     let w = Rc::new(WindowBuilder::new()
         .with_title("Freefall focus preflight")
         .with_inner_size(LogicalSize::new(540, 118))
@@ -98,42 +102,53 @@ fn main() {
     let manager = GlobalHotKeyManager::new().expect("global hotkey manager");
     let mods = Some(Modifiers::CONTROL | Modifiers::SHIFT);
     let normal = HotKey::new(mods, Code::Space);
-    let hide = HotKey::new(mods, Code::F7);
-    let passive = HotKey::new(mods, Code::F8);
-    let cancel = HotKey::new(mods, Code::F9);
-    let replace = HotKey::new(mods, Code::F10);
-    for k in [normal, hide, passive, cancel, replace] {
-        manager.register(k).expect("test hotkey register");
-    }
+    manager.register(normal).expect("actual user hotkey register");
     GlobalHotKeyEvent::set_event_handler(Some(move |event: GlobalHotKeyEvent| {
-        if event.state == HotKeyState::Pressed {
-            let _ = proxy.send_event(event.id);
+        if event.state == HotKeyState::Pressed && event.id == normal.id() {
+            let _ = proxy.send_event(FixtureEvent::Toggle);
         }
     }));
+    std::thread::spawn(move || {
+        for line in io::stdin().lock().lines() {
+            let event = match line.as_deref() {
+                Ok("HIDE") => FixtureEvent::Hide,
+                Ok("PASSIVE") => FixtureEvent::Passive,
+                Ok("CANCEL_PASSIVE") => FixtureEvent::CancelPassive,
+                Ok("REPLACE") => FixtureEvent::Replace,
+                _ => { eprintln!("INVALID_FIXTURE_CONTROL"); break; }
+            };
+            if control.send_event(event).is_err() { break; }
+        }
+    });
     println!("READY");
     event_loop.run(move |event, _, flow| {
         *flow = ControlFlow::Wait;
         let _keep_manager = &manager;
-        if let Event::UserEvent(id) = event {
-            if id == normal.id() {
+        match event {
+            Event::UserEvent(FixtureEvent::Toggle) => {
                 if state.current.get().is_some() { close(&w, &state); }
                 else { open(&w, &state, &entry); }
-            } else if id == hide.id() {
+            }
+            Event::UserEvent(FixtureEvent::Hide) => {
                 close(&w, &state); println!("HIDE");
-            } else if id == passive.id() {
+            }
+            Event::UserEvent(FixtureEvent::Passive) => {
                 assert!(state.current.get().is_none());
                 w.set_visible(true); println!("PASSIVE");
-            } else if id == cancel.id() {
+            }
+            Event::UserEvent(FixtureEvent::CancelPassive) => {
                 let old = open(&w, &state, &entry);
                 close(&w, &state);
                 w.set_visible(true);
                 println!("CANCEL_PASSIVE {old}");
-            } else if id == replace.id() {
+            }
+            Event::UserEvent(FixtureEvent::Replace) => {
                 let old = open(&w, &state, &entry);
                 close(&w, &state);
                 let new = open(&w, &state, &entry);
                 println!("REPLACED {old} {new}");
             }
+            _ => {}
         }
     });
 }
