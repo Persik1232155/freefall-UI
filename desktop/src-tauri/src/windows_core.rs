@@ -40,6 +40,23 @@ pub fn integrity_reason(message:&str)->&'static str{
     }
 }
 
+pub fn installed_verification_exit()->i32 {
+    match verify_installed() {
+        Ok(())=>0,
+        Err(message)=>match integrity_reason(&message) {
+            "runtime_reparse"=>11,
+            "runtime_unexpected_files"=>12,
+            "runtime_file_count"=>13,
+            "runtime_hash_mismatch"=>14,
+            "runtime_inaccessible"=>15,
+            "runtime_manifest_invalid"=>16,
+            "runtime_changed"=>17,
+            "runtime_layout_invalid"=>18,
+            _=>19,
+        }
+    }
+}
+
 fn safe_metadata(path: &Path) -> Result<fs::Metadata, String> {
     let metadata = fs::symlink_metadata(path).map_err(|e| if e.kind()==std::io::ErrorKind::NotFound{"Windows runtime contains a missing path."}else{"Windows runtime is inaccessible."})?;
     #[cfg(windows)]

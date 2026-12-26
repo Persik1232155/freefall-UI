@@ -33,7 +33,10 @@ ef,er,ei=inventory(expected/'resources/core'/leaf)
 af,ar,ai=inventory(installed/'resources/core'/leaf)
 assert not er and not ei and tree(ef)==fields['Windows core tree SHA-256'] and len(ef)==int(fields['Windows core files'])
 missing=sorted(ef.keys()-af.keys());extra=sorted(af.keys()-ef.keys());changed=sorted(p for p in ef.keys()&af.keys() if ef[p]!=af[p])
-same_shell=hashlib.sha256((expected/'freefall-desktop.exe').read_bytes()).digest()==hashlib.sha256((installed/'freefall-desktop.exe').read_bytes()).digest()
-same_manifest=(expected/'resources/core/CORE-BUILD.txt').read_bytes()==(installed/'resources/core/CORE-BUILD.txt').read_bytes() and (expected/'resources/core/WINDOWS-CORE-SHA256').read_bytes()==(installed/'resources/core/WINDOWS-CORE-SHA256').read_bytes()
+def same_bytes(relative):
+    try:return (expected/relative).read_bytes()==(installed/relative).read_bytes()
+    except OSError:return False
+same_shell=same_bytes('freefall-desktop.exe')
+same_manifest=same_bytes('resources/core/CORE-BUILD.txt') and same_bytes('resources/core/WINDOWS-CORE-SHA256')
 result=dict(ok=not(missing or extra or changed or ar or ai) and same_shell and same_manifest,shell=same_shell,manifest=same_manifest,expected_count=len(ef),actual_count=len(af),expected_tree=tree(ef),actual_tree=tree(af),missing_count=len(missing),extra_count=len(extra),changed_count=len(changed),reparse_count=len(ar),inaccessible_count=len(ai),missing=missing[:12],extra=extra[:12],changed=changed[:12],reparse=ar[:12],inaccessible=ai[:12])
 print(json.dumps(result,sort_keys=True))

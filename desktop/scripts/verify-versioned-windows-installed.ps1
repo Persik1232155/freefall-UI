@@ -69,7 +69,17 @@ function Install([string]$installer,[string]$label,[bool]$expectFailure=$false) 
   if(!$p.WaitForExit(180000)){if($p.Path -ieq $installer){Stop-Process -Id $p.Id -Force};throw 'Owned installer timeout'}
   Write-Host ('INSTALLER_EXIT '+$label+' '+$p.ExitCode)
   if($expectFailure){if($p.ExitCode -ne 42){throw 'Installer did not report exact postinstall integrity refusal'};return}
-  if($p.ExitCode -ne 0){throw ('Owned installer exit '+$p.ExitCode)}
+  if($p.ExitCode -ne 0){
+    if($installer -ieq $NewInstaller){
+      try{Inspect ('refused-'+$label) $NewExpected}catch{Write-Host 'REFUSED_INSTALL_LAYOUT incomplete'}
+      $exe=Join-Path $actual 'freefall-desktop.exe'
+      if(Test-Path -LiteralPath $exe -PathType Leaf){
+        $q=Start-Process -FilePath $exe -ArgumentList '--verify-installed-runtime' -WorkingDirectory $actual -PassThru
+        if($q.WaitForExit(60000)){Write-Host ('REFUSED_INSTALL_NATIVE exit='+$q.ExitCode)}else{Stop-Process -Id $q.Id -Force;Write-Host 'REFUSED_INSTALL_NATIVE timeout'}
+      }else{Write-Host 'REFUSED_INSTALL_NATIVE shell_missing'}
+    }
+    throw ('Owned installer exit '+$p.ExitCode)
+  }
   if(!(Test-Path -LiteralPath (Join-Path $actual 'freefall-desktop.exe') -PathType Leaf)){throw 'Installer did not create exact fixture app'}
 }
 function Uninstall {
@@ -90,12 +100,12 @@ function Inspect([string]$label,[string]$expected) {
   Write-Host ('INSTALLED_LAYOUT '+$label+' '+($r|ConvertTo-Json -Compress -Depth 4))
   if(!$r.ok){throw ('Installed exact payload mismatch '+$label)}
 }
-function NativeVerify([string]$label,[bool]$expectedOk) {
+function NativeVerify([string]$label,[bool]$expectedOk,[int]$reasonCode=0) {
   $exe=Join-Path $actual 'freefall-desktop.exe'
   $p=Start-Process -FilePath $exe -ArgumentList '--verify-installed-runtime' -WorkingDirectory $actual -PassThru
   if(!$p.WaitForExit(60000)){Stop-Process -Id $p.Id -Force;throw 'Installed native verification timed out'}
   Write-Host ('INSTALLED_NATIVE_VERIFY '+$label+' exit='+$p.ExitCode)
-  if(($expectedOk -and $p.ExitCode -ne 0) -or (!$expectedOk -and $p.ExitCode -ne 2)){throw ('Unexpected actual native integrity result '+$label)}
+  if(($expectedOk -and $p.ExitCode -ne 0) -or (!$expectedOk -and ($reasonCode -notin @(11,12,13,14,15,16,17,18,19) -or $p.ExitCode -ne $reasonCode))){throw ('Unexpected actual native integrity result '+$label)}
 }
 function Snapshot([int]$TargetPid) {
   $snap=& powershell.exe -NoProfile -File $tool -TargetPid $TargetPid -Operation snapshot 2>$null
@@ -186,6 +196,12 @@ function ActualUI([string]$label,[string]$expectedReason='',[bool]$model=$false)
   }finally{Stop-OwnedApp}
 }
 try{
+  Install $NewInstaller 'clean'
+  Inspect 'clean-before' $NewExpected
+  NativeVerify 'clean' $true
+  ActualUI 'clean'
+  Inspect 'clean-after' $NewExpected
+  Uninstall
   Install $OldInstaller 'prior-before-uninstall-race'
   try{Inspect 'prior-before-uninstall-race' $OldExpected}catch{Write-Host 'PRIOR_LAYOUT_INCOMPLETE continuing trusted new installer verification'}
   Stop-OwnedApp
@@ -204,16 +220,14 @@ try{
   NativeVerify 'after-prior-uninstall-completion' $true
   Inspect 'after-prior-uninstall-completion' $NewExpected
   Uninstall
-  Install $NewInstaller 'clean'
-  Inspect 'clean-before' $NewExpected
-  NativeVerify 'clean' $true
-  ActualUI 'clean'
-  Inspect 'clean-after' $NewExpected
+  Install $NewInstaller 'after-race-clean'
+  NativeVerify 'after-race-clean' $true
+  Inspect 'after-race-clean' $NewExpected
   $dll=Join-Path $core $expectedDll
   if(!(Test-Path -LiteralPath $dll -PathType Leaf)){throw 'Expected pywin32 DLL absent in clean new install'}
   $backup=Join-Path $rootPath 'held-pywintypes.dll'
   Move-Item -LiteralPath $dll -Destination $backup
-  NativeVerify 'missing-dll' $false
+  NativeVerify 'missing-dll' $false 13
   ActualUI 'missing-dll' 'runtime_file_count'
   Install $NewInstaller 'repair-missing-dll'
   if((Get-FileHash -LiteralPath $dll -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $backup -Algorithm SHA256).Hash){throw 'Trusted installer did not restore exact missing DLL'}
@@ -221,7 +235,7 @@ try{
   Inspect 'repair-missing-dll' $NewExpected
   $extra=Join-Path $core 'freefall-synthetic-extra.fixture'
   [IO.File]::WriteAllText($extra,'owned synthetic unexpected file')
-  NativeVerify 'unexpected-file' $false
+  NativeVerify 'unexpected-file' $false 12
   ActualUI 'unexpected-file' 'runtime_unexpected_files'
   Install $NewInstaller 'reject-existing-extra' $true
   if(!(Test-Path -LiteralPath $extra -PathType Leaf)){throw 'Installer deleted an unowned unexpected file'}
@@ -232,7 +246,7 @@ try{
   $original=[IO.File]::ReadAllBytes($module)
   try {
     [IO.File]::AppendAllText($module,"`n# synthetic byte mismatch`n")
-    NativeVerify 'hash-mismatch' $false
+    NativeVerify 'hash-mismatch' $false 14
     ActualUI 'hash-mismatch' 'runtime_hash_mismatch'
   }finally{[IO.File]::WriteAllBytes($module,$original)}
   NativeVerify 'restored-exact-module' $true
@@ -240,7 +254,7 @@ try{
   $junction=Join-Path $core 'freefall-synthetic-junction'
   New-Item -ItemType Junction -Path $junction -Target $target|Out-Null
   try {
-    NativeVerify 'reparse-point' $false
+    NativeVerify 'reparse-point' $false 11
     ActualUI 'reparse-point' 'runtime_reparse'
   }finally{
     & cmd.exe /d /c rmdir "$junction"

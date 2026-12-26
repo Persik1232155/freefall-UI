@@ -248,6 +248,10 @@ jobs:
           $candidate="$env:RUNNER_TEMP/freefall-windows-candidate"
           $new=(Resolve-Path -LiteralPath (Join-Path $candidate 'Freefall-Desktop-0.5.8-integrity-repair-DEV-windows-x86_64-setup.exe')).Path
           $newSha=(Get-FileHash -LiteralPath $new -Algorithm SHA256).Hash.ToLowerInvariant()
+          $pre=Start-Process -FilePath $newApps[0].FullName -ArgumentList '--verify-installed-runtime' -WorkingDirectory $newApps[0].Directory.FullName -PassThru
+          if(!$pre.WaitForExit(60000)){Stop-Process -Id $pre.Id -Force;throw 'Exact extracted native verifier timeout'}
+          Write-Host ('EXTRACTED_NATIVE_VERIFY exit='+$pre.ExitCode)
+          if($pre.ExitCode -ne 0){throw 'Exact new compiled runtime verifier rejected extracted payload'}
           & desktop/scripts/verify-versioned-windows-installed.ps1 -Root $root -OldInstaller $old -NewInstaller $new -OldExpected $oldApps[0].Directory.FullName -NewExpected $newApps[0].Directory.FullName
           if($LASTEXITCODE){exit $LASTEXITCODE}
           if((Get-FileHash -LiteralPath $new -Algorithm SHA256).Hash.ToLowerInvariant() -cne $newSha){throw 'Exact package bytes changed during installed verification'}
