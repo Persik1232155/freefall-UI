@@ -13,18 +13,41 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 11e85306a2f25a12cb6ce85b54e0286552c63ed5
+          path: base-source
+          persist-credentials: false
       - name: Install signed distribution desktop fixture tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends xvfb openbox at-spi2-core dbus-x11 python3-gi gir1.2-gtk-3.0 python3-pil x11-utils xdotool
+          sudo apt-get install -y --no-install-recommends xvfb openbox at-spi2-core dbus-x11 python3-gi gir1.2-gtk-3.0 python3-pil x11-utils xdotool xauth
           dpkg-query -W xvfb openbox at-spi2-core python3-gi gir1.2-gtk-3.0
       - name: Verify exact prototype source and compile tests
         shell: bash
         run: |
           set -euo pipefail
-          upstream=desktop/desktop-background-linux-candidate-upstream
-          printf '%s  %s\n' 13c8030a4e0841015935cd01826eb74fac686b480fe64ab8b8ded513b995f4cd "$upstream/clients/linux/src/x11.rs" | sha256sum --strict -c -
-          printf '%s  %s\n' f6bf87e0a48daf24e6db25e1fa3e984dc2c466d80ca463def5ef3fee8200fed6 "$upstream/clients/linux/src/desktop_scope.rs" | sha256sum --strict -c -
+          overlay="$PWD/desktop/desktop-background-linux-candidate-upstream"
+          base="$PWD/base-source/desktop"
+          upstream="$RUNNER_TEMP/wm-core"
+          test "$(git -C "$PWD/base-source" rev-parse HEAD)" = 11e85306a2f25a12cb6ce85b54e0286552c63ed5
+          rustup toolchain install 1.101.0 --profile minimal
+          rustup default 1.101.0
+          rustc --version | grep -F 'rustc 1.101.0 '
+          git -c advice.detachedHead=false clone --depth=1 --branch v0.3.1 https://github.com/walidboulanouar/freefall.git "$upstream"
+          test "$(git -C "$upstream" rev-parse HEAD)" = 88520b21c6afdb85ad616d3486ca6cf988a40eeb
+          printf '%s  %s\n' 78e954c5a5ab084f900990597c459eeaf43274da5607acd8d3d4ad1dabe197d6 "$base/core-patches/upstream-no-time-limit.patch" 2603c509aa9976cc85dbe51ad4b0a7d631ebd11d6ac6a43132012ba0bb05f597 "$base/core-patches/upstream-ghost-client.patch" b7e869a41530ac922804fed31ccd2cc0cdeedf76fac2e88301fe204f8ec5c1c8 "$base/core-patches/upstream-fresh-consent.patch" 8d4b00c810cff7f7771f58a5531f6ecd690dc393448143b09c824d57174bbc36 "$base/core-patches/upstream-desktop-background-server.patch" ea0fd32d67937536dcbf4985d81a137dacb96b0589f2290f978a1dcb03aa0ac54 "$base/core-patches/upstream-desktop-background-test-host.patch" e6cd5377a55f0f1f139293e5e74f22c3ef0cdee7d65d716375bbf209acb3a2d2 "$base/desktop-background-linux-candidate-upstream/manifest.json" | sha256sum --strict -c -
+          for p in upstream-no-time-limit.patch upstream-ghost-client.patch upstream-fresh-consent.patch upstream-desktop-background-server.patch upstream-desktop-background-test-host.patch; do
+            git -C "$upstream" apply --check "$base/core-patches/$p"
+            git -C "$upstream" apply "$base/core-patches/$p"
+          done
+          python3 "$base/scripts/apply-linux-desktop-background.py" "$upstream"
+          git -C "$upstream" diff --check
+          git -C "$upstream" diff --exit-code -- clients/Cargo.lock
+          printf '%s  %s\n' 3d740287577f38fef4d68f9d01568c24730de705c496410a5590ccc53227b7bc "$upstream/clients/linux/src/x11.rs" 94cc1e2e8fb8a61e20399bed07a8d862867d64daea10d863fd089900cfe351ee "$upstream/clients/linux/src/desktop_scope.rs" 7a37315fcb5307e699cee614a6a12d4f61ee2e7834520bed79393f28ef381d35 "$upstream/clients/core/src/desktop_observation.rs" 9196bf72d36e841aad59c3d02072488baeb70059ea927b859861ebda6d61aa48 "$upstream/clients/core/src/session.rs" | sha256sum --strict -c -
+          for p in clients/linux/src/x11.rs clients/linux/src/desktop_scope.rs clients/linux/tests/desktop_wm_masks.rs clients/linux/tests/desktop_wm_native.rs; do cp "$overlay/$p" "$upstream/$p"; done
+          printf '%s  %s\n' 13c8030a4e0841015935cd01826eb74fac686b480fe64ab8b8ded513b995f4cd "$upstream/clients/linux/src/x11.rs" f6bf87e0a48daf24e6db25e1fa3e984dc2c466d80ca463def5ef3fee8200fed6 "$upstream/clients/linux/src/desktop_scope.rs" 84e276027a5373953733b54a3f1d21b534e84508ad759d8b13b2be5985b45d75 "$upstream/clients/linux/tests/desktop_wm_masks.rs" b27e5e4a598c0ce01a4dd68d49778359ea36b6762a6291092b056ab8fd13f49d "$upstream/clients/linux/tests/desktop_wm_native.rs" | sha256sum --strict -c -
+          git -C "$upstream" diff --exit-code -- clients/Cargo.lock
           cargo fetch --locked --manifest-path "$upstream/clients/Cargo.toml" --target x86_64-unknown-linux-gnu
           cargo test --locked --offline --manifest-path "$upstream/clients/Cargo.toml" -p freefall-linux --test desktop_wm_masks
           cargo test --locked --offline --manifest-path "$upstream/clients/Cargo.toml" -p freefall-linux --test desktop_wm_native --no-run
@@ -43,4 +66,4 @@ jobs:
           trap cleanup EXIT
           mkdir -p "$scratch/home" "$scratch/runtime"
           chmod 700 "$scratch/runtime"
-          env -i HOME="$scratch/home" XDG_RUNTIME_DIR="$scratch/runtime" PATH="$PATH" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" LANG=C.UTF-8 LC_ALL=C.UTF-8 dbus-run-session -- xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp +extension Composite +extension RANDR' bash "$PWD/desktop/scripts/native-wm-prototype/run.sh" "$PWD/desktop/scripts/native-wm-prototype" "$PWD/desktop/desktop-background-linux-candidate-upstream" "$scratch"
+          env -i HOME="$scratch/home" XDG_RUNTIME_DIR="$scratch/runtime" PATH="$PATH" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" LANG=C.UTF-8 LC_ALL=C.UTF-8 dbus-run-session -- xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp +extension Composite +extension RANDR +extension DAMAGE +extension X-Resource' bash "$PWD/desktop/scripts/native-wm-prototype/run.sh" "$PWD/desktop/scripts/native-wm-prototype" "$RUNNER_TEMP/wm-core" "$scratch"
