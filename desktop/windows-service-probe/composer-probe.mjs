@@ -3,6 +3,7 @@ import {spawn,spawnSync} from 'node:child_process';
 import {once} from 'node:events';
 import {mkdir,readFile} from 'node:fs/promises';
 import path from 'node:path';
+import {terminalUiEvidence} from './terminal-ui-evidence.mjs';
 assert.equal(process.platform,'win32');assert.equal(process.env.GITHUB_ACTIONS,'true');assert.equal(process.env.FREEFALL_CI_LOOPBACK_GUARD,'1');
 const host=path.resolve(process.argv[2]),editorExe=path.resolve(process.argv[3]),root=path.resolve(process.argv[4]);await mkdir(root,{recursive:true});
 const env={...process.env,GITHUB_ACTIONS:'true',FREEFALL_CI_LOOPBACK_GUARD:'1',FREEFALL_HOST_PROBE:'1',FREEFALL_FIXTURE_ROOT:root};
@@ -25,11 +26,12 @@ function projection(snap,dom){
  const [x,y,w,h]=snap.bounds,[vw,vh]=dom.viewport,scaleX=w/vw,scaleY=h/vh;
  function mapped(box){if(!box)return null;return [x+box[0]*scaleX,y+box[1]*scaleY,box[2]*scaleX,box[3]*scaleY].map(Math.round)}
  function overlap(a,b){if(!a||!b)return false;const ax=a[0]+a[2]/2,ay=a[1]+a[3]/2;return ax>=b[0]-8&&ax<=b[0]+b[2]+8&&ay>=b[1]-8&&ay<=b[1]+b[3]+8}
- const footer=mapped(dom.footerRect),badge=mapped(dom.badgeRect),items=snap.controls.filter(v=>['Stopped','Error','Stopping','Running','Engine available · idle'].includes(v.Name)||v.Id==='footer-status'||v.Id==='stop-task').map(v=>({name:v.Name,id:v.Id,type:v.Type,bounds:v.Bounds,enabled:v.Enabled,footerHit:overlap(v.Bounds,footer),badgeHit:overlap(v.Bounds,badge)}));
+ const idle=name=>typeof name==='string'&&name.length<=32&&name.startsWith('Engine available')&&name.endsWith('idle');
+ const footer=mapped(dom.footerRect),badge=mapped(dom.badgeRect),items=snap.controls.filter(v=>['Stopped','Error','Stopping','Running'].includes(v.Name)||idle(v.Name)||v.Id==='footer-status'||v.Id==='stop-task').map(v=>({name:v.Name,id:v.Id,type:v.Type,bounds:v.Bounds,enabled:v.Enabled,footerHit:overlap(v.Bounds,footer),badgeHit:overlap(v.Bounds,badge)}));
  const legacy=snap.controls.some(v=>v.Id==='footer-status'&&v.Name==='Stopped')&&snap.controls.some(v=>v.Id!=='footer-status'&&v.Name==='Stopped');
- const actualFooter=items.some(v=>v.name===dom.footer&&v.footerHit);
+ const actualFooter=items.some(v=>(v.name===dom.footer||dom.footer==='Engine available · idle'&&idle(v.name))&&v.footerHit);
  const actualBadge=items.some(v=>v.name===dom.badge&&v.badgeHit);
- return {mockOnly:true,rootBounds:snap.bounds,viewport:dom.viewport,footer:dom.footer,footerRect:footer,badge:dom.badge,badgeRect:badge,items,legacyStoppedPredicate:legacy,actualFooter,actualBadge,terminal:dom.mockTerminal};
+ const nativeEvidence=terminalUiEvidence(snap,dom.mockTerminal.status);return {mockOnly:true,nativeEvidence,rootBounds:snap.bounds,viewport:dom.viewport,footer:dom.footer,footerRect:footer,badge:dom.badge,badgeRect:badge,items,legacyStoppedPredicate:legacy,actualFooter,actualBadge,terminal:dom.mockTerminal};
 }
 try{
  await eventually(async()=>{let x=await state();return x.ready;},'exact real UI loaded',30000);
@@ -45,7 +47,7 @@ try{
   await eventually(async()=>{const x=await state();return x.mockRunning&&x.starts===index+1&&x.badge==='Running';},'mock native Running projection');
   await click('Stop','Button','exact','stop-task');
   const dom=await eventually(async()=>{const x=await state();return !x.mockRunning&&x.mockTerminal?.status===outcome&&x.badge===(outcome==='stopped'?'Stopped':'Error')?x:false;},'exact UI terminal projection');
-  await wait(400);const result=projection(snapshot(),dom);console.log('Actual native WebView2 terminal projection '+JSON.stringify(result));assert(dom.mockOnly&&result.actualBadge&&result.actualFooter,'Exact independently rendered DOM status and footer not accessible by native geometry');assert.equal(await readFile(editorFile,'utf8'),'');
+  await wait(400);const result=projection(snapshot(),dom);console.log('Actual native WebView2 terminal projection '+JSON.stringify(result));assert(dom.mockOnly&&result.actualBadge&&result.actualFooter&&result.nativeEvidence.ok,'Exact independently rendered DOM status and footer not accessible by native geometry');assert.equal(await readFile(editorFile,'utf8'),'');
   if(outcome==='stopped')assert.equal(dom.footer,'Stopped');else assert.equal(dom.footer,'Engine available · idle');
  }
  console.log('PASS actual WebView2 terminal projection with synthetic native events only, no original engine, model or action; native status geometry observed independently');

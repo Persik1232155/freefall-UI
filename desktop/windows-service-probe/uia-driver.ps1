@@ -20,6 +20,7 @@ using System.Text;
 using System.Runtime.InteropServices;
 public static class NativeFixtureFocus {
  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+ [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr h);
  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
  [StructLayout(LayoutKind.Sequential)] public struct Bounds {public int L,T,R,B;}
@@ -195,7 +196,7 @@ if ($Operation -eq 'core-diagnostic') {
 $elements=Elements
 if ($Operation -eq 'snapshot') {
   $safe=@($elements | Select-Object Name,Id,Type,Enabled,Toggle,Bounds)
-  [pscustomobject]@{window=$root.Current.Name;bounds=@([int]$root.Current.BoundingRectangle.X,[int]$root.Current.BoundingRectangle.Y,[int]$root.Current.BoundingRectangle.Width,[int]$root.Current.BoundingRectangle.Height);controls=$safe} | ConvertTo-Json -Depth 5 -Compress
+  [pscustomobject]@{window=$root.Current.Name;dpi=[NativeFixtureFocus]::GetDpiForWindow($hwnd);bounds=@([int]$root.Current.BoundingRectangle.X,[int]$root.Current.BoundingRectangle.Y,[int]$root.Current.BoundingRectangle.Width,[int]$root.Current.BoundingRectangle.Height);controls=$safe} | ConvertTo-Json -Depth 5 -Compress
   exit 0
 }
 if($Operation -eq 'focus-evidence'){
