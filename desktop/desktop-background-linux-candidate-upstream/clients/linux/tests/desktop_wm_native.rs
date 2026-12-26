@@ -114,12 +114,25 @@ fn genuine_reparented_wm_pixels_actions_focus(){
     assert_eq!(first.windows.iter().filter(|w|w.eligible).map(|w|w.id).collect::<std::collections::BTreeSet<_>>(),ids.map(u64::from).into_iter().collect(),"only actual two clients may be eligible");
     let foreign=conn.generate_id().unwrap();
     let offset=(r[1].x-f[1].x,r[1].y-f[1].y);
-    conn.create_window(x11rb::COPY_DEPTH_FROM_PARENT,foreign,frames[1],offset.0.try_into().unwrap(),offset.1.try_into().unwrap(),r[1].w.try_into().unwrap(),r[1].h.try_into().unwrap(),0,WindowClass::INPUT_OUTPUT,screen.root_visual,&CreateWindowAux::new().background_pixel(0xff00ff)).unwrap().check().unwrap();
+    conn.create_window(x11rb::COPY_DEPTH_FROM_PARENT,foreign,frames[1],offset.0.try_into().unwrap(),offset.1.try_into().unwrap(),r[1].w.try_into().unwrap(),r[1].h.try_into().unwrap(),0,WindowClass::INPUT_OUTPUT,screen.root_visual,&CreateWindowAux::new().override_redirect(1).background_pixel(0xff00ff)).unwrap().check().unwrap();
     conn.map_window(foreign).unwrap().check().unwrap();
-    conn.configure_window(foreign,&ConfigureWindowAux::new().sibling(ids[1]).stack_mode(StackMode::ABOVE)).unwrap().check().unwrap();
     conn.sync().unwrap();
-    for mode in [StackMode::ABOVE,StackMode::BELOW]{
-        conn.configure_window(foreign,&ConfigureWindowAux::new().sibling(ids[1]).stack_mode(mode)).unwrap().check().unwrap();conn.sync().unwrap();
+    assert_eq!(rect(&conn,foreign,root),r[1]);
+    assert_eq!(local_pid(&conn,foreign),Some(std::process::id()));
+    for (mode,above) in [(StackMode::ABOVE,true),(StackMode::BELOW,false)]{
+        assert_eq!(conn.query_tree(foreign).unwrap().reply().unwrap().parent,frames[1]);
+        assert_eq!(conn.query_tree(ids[1]).unwrap().reply().unwrap().parent,frames[1]);
+        conn.configure_window(foreign,&ConfigureWindowAux::new().stack_mode(mode)).unwrap().check().unwrap();
+        conn.sync().unwrap();
+        assert_eq!(conn.query_tree(foreign).unwrap().reply().unwrap().parent,frames[1]);
+        assert_eq!(conn.query_tree(ids[1]).unwrap().reply().unwrap().parent,frames[1]);
+        let order=conn.query_tree(frames[1]).unwrap().reply().unwrap().children;
+        assert_eq!(order.iter().filter(|id|**id==foreign).count(),1);
+        assert_eq!(order.iter().filter(|id|**id==ids[1]).count(),1);
+        let foreign_position=order.iter().position(|id|*id==foreign).unwrap();
+        let client_position=order.iter().position(|id|*id==ids[1]).unwrap();
+        assert_eq!(foreign_position>client_position,above);
+        println!("NATIVE_WM_FOREIGN_STACK_PROOF {}",json!({"parent":frames[1],"foreign":foreign,"client":ids[1],"foreign_position":foreign_position,"client_position":client_position,"above":above}));
         let refused=x.desktop_snapshot(1,bounds,&mut src).unwrap();
         assert!(!refused.windows.iter().any(|w|w.id==u64::from(ids[1])&&w.eligible),"foreign overlapping sibling must refuse at either position");
     }
