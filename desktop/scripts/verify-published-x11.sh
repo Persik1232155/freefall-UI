@@ -5,7 +5,7 @@ app="$(realpath "${1:?actual published executable}")"
 phase="${2:?phase}"
 root="$(realpath "${3:?isolated private directory}")"
 archive="${4:--}"
-[[ "$phase" = full || "$phase" = opencode || "$phase" = direct || "$phase" = candidate || "$phase" = launcher || "$phase" = real || "$phase" = arch-first || "$phase" = arch-reinstall ]]
+[[ "$phase" = full || "$phase" = opencode || "$phase" = direct || "$phase" = candidate || "$phase" = ghost || "$phase" = launcher || "$phase" = real || "$phase" = arch-first || "$phase" = arch-reinstall ]]
 test "$(id -u)" != 0 && test -d "$root" && test ! -L "$root" && test "$(stat -c %u "$root")" = "$(id -u)"
 test "$(ip -o link show | wc -l)" = 1 && test -z "$(ip -4 route show default)" && test -z "$(ip -6 route show default)"
 h="$root/home"; mkdir -p "$h"/{config/opencode,data,cache,state,runtime,.local/bin,tmp} "$root/cli"

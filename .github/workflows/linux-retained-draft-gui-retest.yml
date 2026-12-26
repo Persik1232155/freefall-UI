@@ -1,0 +1,54 @@
+name: Exact retained private Linux package native GUI diagnostic retest
+on:
+  push:
+    branches:
+      - linux-retained-draft-gui-retest
+permissions:
+  contents: read
+concurrency:
+  group: linux-retained-draft-gui-${{ github.sha }}
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.repository == 'Persik1232155/freefall-UI' && github.ref == 'refs/heads/linux-retained-draft-gui-retest'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Fetch exact unpublished draft AppImage with existing repo permission and verify all metadata
+        id: fetch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          gh api repos/Persik1232155/freefall-UI/releases/498324406 > "$RUNNER_TEMP/exact-private-draft.json"
+          python3 - "$RUNNER_TEMP/exact-private-draft.json" <<'PY'
+          import json,sys
+          d=json.load(open(sys.argv[1]));assert d['id']==498324406 and d['draft'] is True and d['published_at'] is None and d['target_commitish']=='330fa683c8ce69582ca21ac80dd1c58216bcfb1b' and d['tag_name']=='desktop-v0.5.8-linux-overnight-private-test-51937889315' and d['name']=='[PRIVATE UNVERIFIED TEST] Freefall Desktop 0.5.8 Linux'
+          expected={945998132:('Freefall-Desktop-0.5.8-linux-x86_64-r3.AppImage',276359672,'d6f93e6af539e99ef5a0540c952a962a9e2bb8f104c6a4109fa9b6b96cf8de39'),945999727:('freefall-desktop-bin-0.5.8-3-x86_64.pkg.tar.zst',251962521,'6e1c4e3d7a65e84225fe3e3f2208a03eae55bab1a3a83e0d39cb1228488e1f1b'),946001144:('SHA256SUMS-desktop-0.5.8-r3.txt',228,'2b6377eb5f11644c07c680fab74a618cf370f0ebbd8ecad457784618fe7ccf81'),946001223:('CORE-BUILD-linux.txt',773,'e6e446fc8ac93805bd309be3de0ecccd3b33a35e77515cd791d64b0b0d06f7bf')};actual={a['id']:(a['name'],a['size'],a['digest'].removeprefix('sha256:')) for a in d['assets'] if a['state']=='uploaded'};assert len(d['assets'])==len(actual) and actual==expected
+          PY
+          gh api --method GET repos/Persik1232155/freefall-UI/releases/assets/945998132 -H 'Accept: application/octet-stream' > "$RUNNER_TEMP/retained.AppImage"
+          test "$(stat -c %s "$RUNNER_TEMP/retained.AppImage")" = 276359672
+          printf '%s  %s\n' d6f93e6af539e99ef5a0540c952a962a9e2bb8f104c6a4109fa9b6b96cf8de39 "$RUNNER_TEMP/retained.AppImage" | sha256sum --strict -c -
+          chmod 755 "$RUNNER_TEMP/retained.AppImage"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libdbus-1-dev libpipewire-0.3-dev libx11-dev libxdo-dev xvfb xdotool imagemagick tesseract-ocr tesseract-ocr-eng dbus-x11 xauth iproute2 python3-gi gir1.2-gtk-3.0 at-spi2-core x11-utils xclip xcompmgr fonts-dejavu
+      - name: Actual retained AppImage native two-window actions, genuine ghost paint, capture exclusion, Stop and relaunch
+        if: steps.fetch.conclusion == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$(mktemp -d "$RUNNER_TEMP/retained-ghost.XXXXXXXX")";trap 'rm -rf "$root"' EXIT;chmod 700 "$root"
+          timeout 900 sudo unshare --net --fork -- bash -c 'set -e; ip link set lo up; runuser -u "$1" -- bash "$2" "$3" ghost "$4" -' _ "$(id -un)" "$PWD/desktop/scripts/verify-published-x11.sh" "$RUNNER_TEMP/retained.AppImage" "$root"
+      - name: Independent actual retained AppImage native launcher exact editable geometry and global Stop
+        if: always() && steps.fetch.conclusion == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$(mktemp -d "$RUNNER_TEMP/retained-launcher.XXXXXXXX")";trap 'rm -rf "$root"' EXIT;chmod 700 "$root"
+          timeout 900 sudo unshare --net --fork -- bash -c 'set -e; ip link set lo up; runuser -u "$1" -- bash "$2" "$3" launcher "$4" -' _ "$(id -un)" "$PWD/desktop/scripts/verify-published-x11.sh" "$RUNNER_TEMP/retained.AppImage" "$root"

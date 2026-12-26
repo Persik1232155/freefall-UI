@@ -26,7 +26,7 @@ class Gateway(http.server.BaseHTTPRequestHandler):
    assert state_mode!='deny','provider_before_consent';n=int(self.headers.get('Content-Length','0'));assert 0<n<16*1024*1024
    body=json.loads(self.rfile.read(n));assert self.path=='/v1/chat/completions' and self.headers.get('Authorization')=='Bearer '+key and body['model']==wire and body.get('stream') is True and not body.get('tools')
    decoded=decode_user(body['messages'][-1],require_managed=False);assert decoded['images']>=1
-   if phase in ('candidate','real') and ghost_rects:verify_capture_exclusion(body['messages'][-1],ghost_rects)
+   if phase in ('candidate','ghost','real') and ghost_rects:verify_capture_exclusion(body['messages'][-1],ghost_rects)
    if state_mode=='real':
     assert real_port and len(calls)<3,'bounded_actual_model_request_limit'
     req=urllib.request.Request('http://127.0.0.1:'+str(real_port)+'/v1/chat/completions',data=json.dumps(body).encode(),headers={'Authorization':'Bearer '+key,'Content-Type':'application/json'},method='POST')
@@ -80,12 +80,16 @@ def exact_text(labels,region=(0,0,1240,810),timeout=35):
  wait_for(seen,timeout,'visible_text:'+','.join(labels));print('Actual owned visible text: '+','.join(labels),flush=True)
 def click_label(label,region=(0,0,1240,810),timeout=15):
  pt=ui.actual_hit(label,region,timeout);ui.click(*pt);return pt
-def modal(title,action):
+def modal_point(title,action):
  tc.text([title],timeout=45)
- if action=='Cancel':tc.action('Cancel',(380,100,480,650),timeout=15);return
- try:pt=tc.action_target(action,(380,100,480,650),timeout=5)
- except RuntimeError:pt=tc.primary_after_cancel(tc.action_rect('Cancel',(380,100,480,650)))
- ui.click(*pt);print('Actual modal action '+action+' on '+title,flush=True)
+ if action=='Cancel':return tc.action_target('Cancel',(380,100,480,650),timeout=15)
+ try:return tc.action_target(action,(380,100,480,650),timeout=5)
+ except RuntimeError:return tc.primary_after_cancel(tc.action_rect('Cancel',(380,100,480,650)))
+def modal(title,action):
+ ui.click(*modal_point(title,action));print('Actual modal action '+action+' on '+title,flush=True)
+def accept_and_monitor(mode):
+ global state_mode
+ no_posts();pt=modal_point('Screen sharing consent','Allow this recipient');xd('mousemove',pt[0],pt[1]);monitor=DesktopGhostMonitor(state_files,ghost_rects);baseline=pointer_xy();state_mode=mode;xd('click',1);print('Actual final consent click with native ghost monitor already armed',flush=True);return monitor,baseline
 def cleanup(p):
  if p is None:return
  if p.poll() is None:
@@ -107,7 +111,7 @@ def diag(require_integrity=True):
  click_label('Diagnostics',(0,90,244,695));exact_text(['System check','Bundled Freefall engine','Local health','Engine integrity'])
  if require_integrity:
   click_label('Verify',(235,80,1005,700))
-  success='Bundled runtime integrity verified.' if phase in ('candidate','launcher','real','opencode','arch-first','arch-reinstall') else 'matches its expected SHA-256'
+  success='Bundled runtime integrity verified.' if phase in ('candidate','ghost','launcher','real','opencode','arch-first','arch-reinstall') else 'matches its expected SHA-256'
   try:exact_text([success],timeout=40)
   except RuntimeError:
    categories=['Bundled runtime integrity verified.','Runtime files do not match the verified build.','The runtime cannot be read.','Could not check the bundled core.','The bundled runtime manifest is invalid.']
@@ -187,7 +191,7 @@ def prepare_fixtures():
  for i,name in enumerate(('Fixture A action','Fixture B action')):
   p=subprocess.Popen([sys.executable,str(pathlib.Path(__file__).with_name('verify-published-x11-widget.py')),str(state_files[i]),name,str(50+i*410)],cwd=root,env={**os.environ,'NO_AT_BRIDGE':'0','GTK_A11Y':'atspi'},start_new_session=True);fixtures.append(p)
  wait_for(lambda:all(p.is_file() for p in state_files),20,'two_fixture_files_missing');time.sleep(1);assert all(json.loads(p.read_text())==initial for p in state_files)
- if phase in ('candidate','real'):
+ if phase in ('candidate','ghost','real'):
   for i,name in enumerate(('Fixture A action','Fixture B action')):
    def box():
     a=actual_controls(fixtures[i].pid,[name]);items=[h for h in a['hits'] if h['label']==name and h['enabled'] and h['showing'] and 'Action' in h.get('interfaces',[]) and len(h['rect'])==4 and h['rect'][2]>0 and h['rect'][3]>0];return list({tuple(h['rect']) for h in items})[0] if len({tuple(h['rect']) for h in items})==1 else None
@@ -204,11 +208,14 @@ try:
    (root/'gui-result.json').write_text(json.dumps(proof_data));print('PUBLISHED_OPENCODE_GUI_PASS '+json.dumps(proof_data),flush=True);raise SystemExit(0)
  stage='direct_configuration';fresh();click_label('Use direct model',(235,80,1005,700)) if ui.access(['Use direct model'])['hits'] else None;ui.direct_setup(wire,endpoint,key);click_label('Assistant',(0,90,244,695));paths=list((home/'config').rglob('provider-settings.json'));assert len(paths)==1 and key not in paths[0].read_text();persisted=paths[0].read_bytes();proof_data['directConfigured']=True
  if phase=='real':
-  stage='actual_local_model';start_real_model();prepare_fixtures();fresh();start_task('Use the accessible button named Fixture A action exactly once, then finish. Do not touch Fixture B action.');tc.text(['Desktop control consent'],timeout=50);t=owned();modal('Desktop control consent','Allow desktop control');tc.text(['Screen sharing consent'],timeout=50);no_posts();state_mode='real';modal('Screen sharing consent','Allow this recipient');ghost=DesktopGhostMonitor(state_files,ghost_rects);quiet(t,140);counts=[json.loads(p.read_text())['count'] for p in state_files];actual=[i for i,n in enumerate(counts) if n>0];ghost.finish(actual);fields=diag(False);transport=bool(calls) and any(x['completed'] and x['text_delta'] and x['finish'] and x['images']>=1 for x in calls);result={'actualModel':'Qwen3VL-2B-Instruct-Q4_K_M','transportCompleted':transport,'actualActions':counts,'cursorObserved':sorted(ghost.evidence),'terminal':fields.get('Current task terminal outcome'),'modelTaskPassed':transport and counts==[1,0] and fields.get('Current task terminal outcome')=='exited','errors':errors};print('DESKTOP_ACTUAL_MODEL_RESULT '+json.dumps(result,separators=(',',':')),flush=True);(root/'actual-model-result.json').write_text(json.dumps(result));assert transport,'no_actual_model_inference_completed';raise SystemExit(0)
+  stage='actual_local_model';start_real_model();prepare_fixtures();fresh();start_task('Use the accessible button named Fixture A action exactly once, then finish. Do not touch Fixture B action.');tc.text(['Desktop control consent'],timeout=50);t=owned();modal('Desktop control consent','Allow desktop control');tc.text(['Screen sharing consent'],timeout=50);ghost,_=accept_and_monitor('real');quiet(t,140);counts=[json.loads(p.read_text())['count'] for p in state_files];actual=[i for i,n in enumerate(counts) if n>0];ghost.finish(actual);fields=diag(False);transport=bool(calls) and any(x['completed'] and x['text_delta'] and x['finish'] and x['images']>=1 for x in calls);result={'actualModel':'Qwen3VL-2B-Instruct-Q4_K_M','transportCompleted':transport,'actualActions':counts,'cursorObserved':sorted(ghost.evidence),'terminal':fields.get('Current task terminal outcome'),'modelTaskPassed':transport and counts==[1,0] and fields.get('Current task terminal outcome')=='exited','errors':errors};print('DESKTOP_ACTUAL_MODEL_RESULT '+json.dumps(result,separators=(',',':')),flush=True);(root/'actual-model-result.json').write_text(json.dumps(result));assert transport,'no_actual_model_inference_completed';raise SystemExit(0)
  stage='desktop_scope_refusal';start_task('Synthetic scope refusal. Do not act.');tc.text(['Desktop control consent'],timeout=50);t=owned();modal('Desktop control consent','Cancel');quiet(t);no_posts();assert diag(False).get('Task active')=='no';proof_data['scopeRefusal']=True
- stage='recipient_refusal';fresh();start_task('Synthetic screen refusal. Do not act.');tc.text(['Desktop control consent'],timeout=50);t=owned();modal('Desktop control consent','Allow desktop control');tc.text(['Screen sharing consent'],timeout=50);no_posts();modal('Screen sharing consent','Cancel');quiet(t);no_posts();fields=diag(False);assert fields.get('Task active')=='no';assert phase not in ('candidate','real','launcher') or fields.get('Current task terminal outcome')=='stopped';proof_data['recipientRefusal']=True
+ stage='recipient_refusal';fresh();start_task('Synthetic screen refusal. Do not act.');tc.text(['Desktop control consent'],timeout=50);t=owned();modal('Desktop control consent','Allow desktop control');tc.text(['Screen sharing consent'],timeout=50);no_posts();modal('Screen sharing consent','Cancel');quiet(t);no_posts();fields=diag(False);assert fields.get('Task active')=='no';assert phase not in ('candidate','ghost','real','launcher') or fields.get('Current task terminal outcome')=='stopped';proof_data['recipientRefusal']=True
  if phase!='launcher':
-  stage='two_window_action';prepare_fixtures();fresh();start_task('Click Fixture A action exactly once, then Fixture B action exactly once, then stop.');tc.text(['Desktop control consent'],timeout=50);t=owned();modal('Desktop control consent','Allow desktop control');tc.text(['Screen sharing consent'],timeout=50);state_mode='action';modal('Screen sharing consent','Allow this recipient');pointer=pointer_xy();ghost=DesktopGhostMonitor(state_files,ghost_rects) if phase=='candidate' else None;quiet(t,75);
+  stage='two_window_action';prepare_fixtures();fresh();start_task('Click Fixture A action exactly once, then Fixture B action exactly once, then stop.');tc.text(['Desktop control consent'],timeout=50);t=owned();modal('Desktop control consent','Allow desktop control');tc.text(['Screen sharing consent'],timeout=50)
+  if phase in ('candidate','ghost'):ghost,pointer=accept_and_monitor('action')
+  else:state_mode='action';modal('Screen sharing consent','Allow this recipient');pointer=pointer_xy();ghost=None
+  quiet(t,75);
   if ghost:ghost.finish([0,1]);proof_data['nativeGhost']=True
   assert all(json.loads(p.read_text())=={'count':1} for p in state_files) and not errors and 3<=len(calls)<=12 and calls[-1]['stage']=='done' and {x['stage'] for x in calls}=={'Fixture A action','Fixture B action','done'};assert pointer_xy()==pointer,'physical_pointer_moved';fields=diag(False);assert fields.get('Current task terminal outcome')=='exited' and fields.get('Task active')=='no';proof_data['twoWindowAction']=True
  else:prepare_fixtures()
@@ -234,7 +241,23 @@ try:
    wait_for(visible,45,'native_launcher_disclosure_missing:'+','.join(labels));assert main_hidden();print('Actual owned strip disclosure '+','.join(labels),flush=True)
   def strip_action(label):
    pt=tc.action_target(label,strip_region(),timeout=15);ui.click(*pt);assert main_hidden()
-  tc.input('Your task','Synthetic launcher held request. Do not act.',15);xd('key','--clearmodifiers','Return');strip_text(['Start task?','Whole-desktop background control','Entire screen']);strip_action('Start task');strip_text(['Desktop control consent']);t=owned();strip_action('Allow desktop control');strip_text(['Screen sharing consent']);no_posts();state_mode='hold';strip_action('Allow this recipient');assert held.wait(25);assert main_hidden();state_mode='deny';calls.clear();held.clear();peer_closed.clear();xd('key','--clearmodifiers','ctrl+shift+space');assert peer_closed.wait(10);quiet(t);wait_for(lambda:not launcher_window(),15,'launcher_not_hidden_after_stop');assert main_hidden() and len(calls)==1 and not errors and all(json.loads(p.read_text())=={'count':expected_count} for p in state_files);proof_data['launcherGlobalStop']=True;print('DESKTOP_LAUNCHER_GLOBAL_STOP_PASS',flush=True)
+  def strip_input(value):
+   labels=['Your task','Start','Configure model','Open Freefall','Close','Waiting for a task','Screen access is off'];deadline=time.monotonic()+15;last=None
+   while time.monotonic()<deadline:
+    x,y,w,h=strip_region();a=actual_controls(pid,labels,expected_values={'Your task':value});hits=[e for e in a['hits'] if e['label']=='Your task' and e['enabled'] and e['showing'] and (e['editable'] or 'EditableText' in e.get('interfaces',[])) and len(e['rect'])==4 and e['rect'][2]>0 and e['rect'][3]>0 and x<=e['rect'][0]+e['rect'][2]//2<x+w and y<=e['rect'][1]+e['rect'][3]//2<y+h]
+    evidence={'region':(x,y,w,h),'focus':xd('getwindowfocus','-f'),'roots':a['owned_access_roots'],'matches':a['hits']}
+    if evidence!=last:print('ACTUAL_LAUNCHER_ACCESSIBILITY '+json.dumps(evidence,separators=(',',':')),flush=True);last=evidence
+    if len({tuple(e['rect']) for e in hits})==1:
+     e=hits[0];ui.click(e['rect'][0]+e['rect'][2]//2,e['rect'][1]+e['rect'][3]//2);xd('key','--clearmodifiers','ctrl+a');xd('type','--clearmodifiers','--delay','1',value)
+     for _ in range(10):
+      a=actual_controls(pid,['Your task'],expected_values={'Your task':value});ok=[e for e in a['hits'] if e.get('focused') and e.get('value_exact') and e.get('showing') and x<=e['rect'][0]+e['rect'][2]//2<x+w and y<=e['rect'][1]+e['rect'][3]//2<y+h]
+      if len(ok)==1:print('ACTUAL_LAUNCHER_EXACT_INPUT_READBACK_PASS',flush=True);return
+      time.sleep(.2)
+     raise RuntimeError('Actual strip input did not retain expected synthetic text')
+    time.sleep(.25)
+   reg=strip_region();print('ACTUAL_LAUNCHER_VISUAL_LABELS '+json.dumps({k:ui.hits(k,reg) for k in ['Waiting for a task','Screen access is off','Configure model','Freefall','Ask Freefall to do something']},separators=(',',':')),flush=True)
+   raise RuntimeError('Actual strip exact editable input unavailable in owned native geometry')
+  strip_input('Synthetic launcher held request. Do not act.');xd('key','--clearmodifiers','Return');strip_text(['Start task?','Whole-desktop background control','Entire screen']);strip_action('Start task');strip_text(['Desktop control consent']);t=owned();strip_action('Allow desktop control');strip_text(['Screen sharing consent']);no_posts();state_mode='hold';strip_action('Allow this recipient');assert held.wait(25);assert main_hidden();xd('key','--clearmodifiers','ctrl+shift+space');assert peer_closed.wait(10);quiet(t);wait_for(lambda:not launcher_window(),15,'launcher_not_hidden_after_stop');assert main_hidden() and len(calls)==1 and not errors and all(json.loads(p.read_text())=={'count':expected_count} for p in state_files);proof_data['launcherGlobalStop']=True;print('DESKTOP_LAUNCHER_GLOBAL_STOP_PASS',flush=True)
  stage='relaunch';cleanup(app);app=None;start_app();assert paths[0].read_bytes()==persisted and key not in paths[0].read_text();diag();proof_data['relaunch']=True;(root/'gui-result.json').write_text(json.dumps(proof_data));print('PUBLISHED_LINUX_FULL_GUI_PASS '+json.dumps(proof_data,separators=(',',':')),flush=True)
 except Exception as e:
  print('PUBLISHED_LINUX_GUI_FAILURE '+json.dumps({'phase':phase,'stage':stage,'category':type(e).__name__,'reason':str(e)[:180],'partial':proof_data,'provider_requests':len(calls),'gateway_errors':errors[:4]},separators=(',',':')),flush=True)
