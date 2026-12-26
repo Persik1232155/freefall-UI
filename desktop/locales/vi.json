@@ -702,5 +702,7 @@
   "Windows uses the topmost visible app with this executable name. Close other instances first.": "Windows dùng ứng dụng đang hiển thị trên cùng có tên tệp thực thi này. Hãy đóng các phiên bản khác trước.",
   "Use the app executable name on Windows, not a PID (for example notepad.exe).": "Trên Windows, hãy dùng tên tệp thực thi của ứng dụng, không dùng PID (ví dụ notepad.exe).",
   "Screenshot width is managed by the original Windows engine.": "Chiều rộng ảnh chụp màn hình do bộ máy Windows gốc quản lý.",
-  "Stopped": "Đã dừng"
+  "Stopped": "Đã dừng",
+  "One-app background control is not verified on macOS yet. No task can start.": "Tính năng điều khiển một ứng dụng trong nền chưa được xác minh trên macOS. Không thể bắt đầu tác vụ.",
+  "macOS verification pending": "macOS: chưa xác minh"
 }

@@ -84,6 +84,9 @@ pub struct EngineStatus {
     diagnostic: Option<&'static str>,
     last_terminal_run_id: Option<u64>,
     last_terminal_status: Option<&'static str>,
+    one_app_background_available: bool,
+    desktop_background_available: bool,
+    one_app_reason: &'static str,
 }
 
 #[derive(Clone, Serialize)]
@@ -196,12 +199,15 @@ pub fn engine_status(app: AppHandle, state: State<'_, RunnerState>) -> EngineSta
         diagnostic: guard.last_diagnostic.map(|d| d.message),
         last_terminal_run_id: guard.last_terminal.map(|t| t.run_id),
         last_terminal_status: guard.last_terminal.map(|t| t.status),
+        one_app_background_available: false,
+        desktop_background_available: false,
+        one_app_reason: "mac_native_verification_pending",
         message: if !available {
             "The upstream engine is not bundled for this platform."
         } else if active.is_some() {
             "A Freefall session is active."
         } else {
-            "Freefall is installed. Screen access is off until you start a task."
+            "One-app background control is not verified on macOS yet. No task can start."
         }.into(),
     }
 }
@@ -497,6 +503,8 @@ fn await_remote_consent(app:&AppHandle,state:&RunnerState,id:u64,challenge:&'sta
 
 #[tauri::command]
 pub async fn start_task(app: AppHandle, state: State<'_, RunnerState>, request: TaskRequest) -> Result<StartResult, String> {
+    const MAC_NATIVE_TASKS_VERIFIED: bool = false;
+    if !MAC_NATIVE_TASKS_VERIFIED {return Err("One-app background control is not verified on macOS yet. No task can start.".into());}
     valid_request(&request)?;
     let path = engine_path(&app)?;
     let (bridge,provider_env)=if let Some(selection)=request.open_code_service_selection_id.as_deref(){

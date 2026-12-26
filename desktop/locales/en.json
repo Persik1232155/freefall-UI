@@ -702,5 +702,7 @@
   "Windows uses the topmost visible app with this executable name. Close other instances first.": "Windows uses the topmost visible app with this executable name. Close other instances first.",
   "Use the app executable name on Windows, not a PID (for example notepad.exe).": "Use the app executable name on Windows, not a PID (for example notepad.exe).",
   "Screenshot width is managed by the original Windows engine.": "Screenshot width is managed by the original Windows engine.",
-  "Stopped": "Stopped"
+  "Stopped": "Stopped",
+  "One-app background control is not verified on macOS yet. No task can start.": "One-app background control is not verified on macOS yet. No task can start.",
+  "macOS verification pending": "macOS verification pending"
 }

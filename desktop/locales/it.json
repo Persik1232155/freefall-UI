@@ -702,5 +702,7 @@
   "Windows uses the topmost visible app with this executable name. Close other instances first.": "Windows usa l’app visibile in primo piano con questo nome di eseguibile. Chiudi prima le altre istanze.",
   "Use the app executable name on Windows, not a PID (for example notepad.exe).": "Su Windows usa il nome dell’eseguibile dell’app, non un PID (per esempio notepad.exe).",
   "Screenshot width is managed by the original Windows engine.": "La larghezza delle schermate è gestita dal motore Windows originale.",
-  "Stopped": "Interrotto"
+  "Stopped": "Interrotto",
+  "One-app background control is not verified on macOS yet. No task can start.": "Il controllo in background di una sola app non è ancora verificato su macOS. Non è possibile avviare attività.",
+  "macOS verification pending": "macOS: verifica in sospeso"
 }

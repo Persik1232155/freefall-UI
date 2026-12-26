@@ -702,5 +702,7 @@
   "Windows uses the topmost visible app with this executable name. Close other instances first.": "Windows memakai aplikasi terlihat teratas dengan nama berkas eksekusi ini. Tutup instans lain terlebih dahulu.",
   "Use the app executable name on Windows, not a PID (for example notepad.exe).": "Di Windows, gunakan nama berkas eksekusi aplikasi, bukan PID (misalnya notepad.exe).",
   "Screenshot width is managed by the original Windows engine.": "Lebar tangkapan layar diatur oleh mesin Windows asli.",
-  "Stopped": "Dihentikan"
+  "Stopped": "Dihentikan",
+  "One-app background control is not verified on macOS yet. No task can start.": "Kontrol latar belakang untuk satu aplikasi belum diverifikasi di macOS. Tugas belum dapat dimulai.",
+  "macOS verification pending": "macOS: verifikasi tertunda"
 }

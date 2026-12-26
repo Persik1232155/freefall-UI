@@ -32,6 +32,8 @@ mod desktop_shell;
 #[cfg(target_os = "macos")]
 #[path = "desktop_shell_macos.rs"]
 mod desktop_shell;
+#[cfg(target_os = "macos")]
+mod launcher_state;
 #[cfg(target_os = "linux")]
 mod ghost_cursor;
 #[cfg(windows)]
@@ -97,13 +99,23 @@ fn main() {
     #[cfg(target_os = "macos")]
     let builder = {
         let smoke = std::env::args().skip(1).any(|a| a == "--desktop-ui-test");
+        let loaded = std::sync::Arc::new(std::sync::atomic::AtomicU8::new(0));
         builder.on_page_load(move |webview, payload| {
-            if !smoke || webview.label() != "main" || !matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) { return; }
+            if !smoke || !matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) { return; }
             let app = webview.app_handle().clone();
+            let (bit, script) = match webview.label() {
+                "main" => (1, format!("Boolean(window.__TAURI__?.core?.invoke && typeof APP_VERSION !== 'undefined' && APP_VERSION === '{}' && Object.keys(window.FreefallTranslations || {{}}).length === 10 && document.querySelector('#platform-label') && document.querySelector('[data-nav=task]') && typeof macStageBlocked === 'function' && macStageBlocked() && document.querySelector('#start-task')?.disabled)", env!("CARGO_PKG_VERSION"))),
+                "overlay" => (2, "Boolean(window.__TAURI__?.core?.invoke && Object.keys(window.FreefallTranslations || {}).length === 10 && typeof opened === 'function' && document.querySelector('#send')?.disabled && document.querySelector('#session-status') && !document.querySelector('#consent'))".to_owned()),
+                _ => return,
+            };
             if payload.url().scheme() != "tauri" || payload.url().host_str() != Some("localhost") { app.exit(1); return; }
             let end = app.clone();
-            let script = format!("Boolean(window.__TAURI__?.core?.invoke && typeof APP_VERSION !== 'undefined' && APP_VERSION === '{}' && Object.keys(window.FreefallTranslations || {}).length === 10 && document.querySelector('#platform-label') && document.querySelector('[data-nav=task]'))", env!("CARGO_PKG_VERSION"));
-            if webview.eval_with_callback(&script, move |result| { end.exit(if result.trim() == "true" { 0 } else { 1 }); }).is_err() { app.exit(1); }
+            let checks = loaded.clone();
+            if webview.eval_with_callback(&script, move |result| {
+                if result.trim() != "true" { end.exit(1); return; }
+                let previous = checks.fetch_or(bit, std::sync::atomic::Ordering::SeqCst);
+                if (previous | bit) == 3 { end.exit(0); }
+            }).is_err() { app.exit(1); }
         })
     };
     let app = builder
@@ -116,7 +128,11 @@ fn main() {
             providers::codex_status, providers::codex_login, providers::cancel_codex_login,
             runner::engine_status, runner::verify_engine_integrity, runner::opencode_bridge_status, runner::start_task, runner::stop_task, runner::answer_consent,
             local_export::export_local_file,
-            desktop_shell::reveal_main, desktop_shell::hide_overlay, desktop_shell::stop_active, desktop_shell::configure_shortcut
+            desktop_shell::reveal_main, desktop_shell::hide_overlay, desktop_shell::stop_active, desktop_shell::configure_shortcut,
+            #[cfg(target_os="macos")] desktop_shell::mac_launcher_sync,
+            #[cfg(target_os="macos")] desktop_shell::mac_launcher_publish,
+            #[cfg(target_os="macos")] desktop_shell::mac_launcher_close,
+            #[cfg(target_os="macos")] desktop_shell::mac_launcher_open_main
         ])
         .setup(|app| {
             desktop_shell::initialize(app);
@@ -124,18 +140,28 @@ fn main() {
             let show = MenuItem::with_id(app, "show", "Open Freefall", true, None::<&str>)?;
             let stop = MenuItem::with_id(app, "stop", "Stop active task", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+            #[cfg(target_os="macos")]
+            let command = MenuItem::with_id(app, "command", "Open command strip", true, None::<&str>)?;
+            #[cfg(target_os="macos")]
+            let menu = Menu::with_items(app, &[&command, &show, &stop, &quit])?;
+            #[cfg(not(target_os="macos"))]
             let menu = Menu::with_items(app, &[&show, &stop, &quit])?;
             let mut tray = TrayIconBuilder::with_id("freefall")
                 .tooltip("Freefall Desktop · no automatic screen capture")
                 .menu(&menu)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "show" => desktop_shell::show_main(app),
+                    #[cfg(target_os="macos")]
+                    "command" => desktop_shell::show_launcher(app),
                     "stop" => runner::shutdown(&app.state::<runner::RunnerState>()),
                     "quit" => { runner::shutdown(&app.state::<runner::RunnerState>()); app.exit(0); }
                     _ => {}
                 })
                 .on_tray_icon_event(|tray,event| {
                     if let TrayIconEvent::Click{button:MouseButton::Left,button_state:MouseButtonState::Up,..}=event {
+                        #[cfg(target_os="macos")]
+                        desktop_shell::show_launcher(tray.app_handle());
+                        #[cfg(not(target_os="macos"))]
                         desktop_shell::show_main(tray.app_handle());
                     }
                 });
@@ -151,6 +177,8 @@ fn main() {
                     if runner::is_running(&app.state::<runner::RunnerState>()) { let _=window.set_focus(); }
                     else if desktop_shell::has_global_shortcut(app) { let _=window.hide(); } else { app.exit(0); }
                 }
+                #[cfg(target_os="macos")]
+                if window.label()=="overlay" {desktop_shell::close_launcher(app);}
             }
         })
         .build(tauri::generate_context!())

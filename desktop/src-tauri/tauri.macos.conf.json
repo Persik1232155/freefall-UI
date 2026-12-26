@@ -1,4 +1,32 @@
 {
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Freefall",
+        "width": 1240,
+        "height": 810,
+        "minWidth": 740,
+        "minHeight": 580,
+        "decorations": false,
+        "center": true,
+        "resizable": true
+      },
+      {
+        "label": "overlay",
+        "title": "Freefall command strip",
+        "url": "mac-launcher.html",
+        "width": 540,
+        "height": 118,
+        "visible": false,
+        "decorations": false,
+        "resizable": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "focus": false
+      }
+    ]
+  },
   "bundle": {
     "targets": [
       "app"
