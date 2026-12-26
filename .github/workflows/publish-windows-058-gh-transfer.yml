@@ -1,0 +1,343 @@
+name: Attach exact verified Windows 0.5.8 assets
+
+on:
+  push:
+    branches:
+      - publish-windows-058-gh-transfer
+    paths:
+      - '.github/workflows/publish-windows-058-gh-transfer.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-windows-058-gh-transfer
+  cancel-in-progress: false
+
+jobs:
+  transfer:
+    if: github.repository == 'Persik1232155/freefall-UI' && github.ref == 'refs/heads/publish-windows-058-gh-transfer'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Verify all private package bytes and transfer only approved public Windows assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLISH_MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          import re
+          import struct
+          import subprocess
+          import tempfile
+          from pathlib import Path
+          from urllib.parse import quote
+          
+          REPO = "Persik1232155/freefall-UI"
+          BRANCH = "publish-windows-058-gh-transfer"
+          TOP = "repos/" + REPO + "/"
+          PRIVATE = 498090352
+          PUBLIC = 498083120
+          TAG = "desktop-v0.5.8-fresh-consent"
+          LINUX_SOURCE = "a2dcdbbd2774f3554827726cd74b85bc0cad952e"
+          WIN_SOURCE = "917f2e4978dbeba6f0a0e6024bd09f4cb4a2f78d"
+          WIN_PRODUCT = "c3ec08181b1a21c6545613e5b40204ad20aad97f"
+          WIN_RUN = 51903555026
+          WIN_JOB = 160472370126
+          PRIVATE_TAG = "untagged-77ef2ebcffc5c4b49cde"
+          PRIVATE_NAME = "Freefall Desktop 0.5.8 Windows EXE verified candidate (private)"
+          OLD_NAME = "Freefall Desktop 0.5.8 (Linux)"
+          NEW_NAME = "Freefall Desktop 0.5.8"
+          PUBLISHED_AT = "2026-12-26T05:46:28Z"
+          EXE = "Freefall-Desktop-0.5.8-windows-x86_64-setup.exe"
+          SUMS = "SHA256SUMS-windows-0.5.8.txt"
+          PROOF = "WINDOWS-VERIFICATION.txt"
+          CORE = "CORE-BUILD-windows.txt"
+          MANIFEST = "opencode-companion.manifest"
+          TRANSFER = (SUMS, PROOF, EXE)
+          NATIVE_SHA = "beaf1bbbece0ecdf6696edf0b694f24a33c2be12a42d3de0a1d9a1fca04aa491"
+          NSS_LINE = "PASS exact compiled NSIS binary with sole official NSS token replacement, offset 13285634 packaged SHA256 " + NATIVE_SHA
+          MESSAGE = f"Attach exact Windows 0.5.8 assets using GitHub CLI from draft {PRIVATE} to release {PUBLIC}"
+          STEPS = [
+              "Set up job",
+              "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+              "Run actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+              "Stage verified runtime on Windows",
+              "Rebuild official upstream client and brain with exact timer, observer and fresh consent patches",
+              "Prepare hash-pinned Windows OpenCode resource",
+              "Compile native process containment and ACL fixtures",
+              "Verify official Node and OpenCode CLI archives",
+              "Real isolated OpenCode 2.6.7 service and cleanup",
+              "Actual Windows legacy selected connection in private owned 2.6.7 profile",
+              "Native Windows tests (offline fixtures)",
+              "Package actual Tauri app",
+              "Verify NSIS package payload and exact Tauri bundle token",
+              "Stage integrity-checked Windows EXE as private NOT VERIFIED draft",
+              "Actual packaged NSIS native consent, action, ghost and repeated Stop gates",
+              "Verify exact private draft assets and add successful native proof only",
+              "Remove local package staging",
+              "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+              "Complete job",
+          ]
+          NUMBERS = list(range(1,18)) + [34,35]
+          WIN_ASSETS = {'CORE-BUILD-windows.txt': {'id': 944730740, 'size': 658, 'sha256': '8578fa769b1329bd8bf7d882e283842096d404b273433ee1c3c414b67b77d6e2'}, 'Freefall-Desktop-0.5.8-windows-x86_64-setup.exe': {'id': 944729584, 'size': 168228494, 'sha256': '25a40283923c80820765f45dc4ccff427655431c912a0dad2f2d8cab1a50e54a'}, 'opencode-companion.manifest': {'id': 944730793, 'size': 983317, 'sha256': '9c3696009e2ad1eb991a0cd449d09ae6cb55d7941c957cf3c5b75a06b9f546d2'}, 'SHA256SUMS-windows-0.5.8.txt': {'id': 944730677, 'size': 115, 'sha256': 'f184e27b821184ed72273b8bc50508d1bed5a366aed104d67485372029c6814a'}, 'WINDOWS-VERIFICATION.txt': {'id': 944756783, 'size': 1866, 'sha256': 'facbda934c9a08e39e980f43f21b8908cfe12d6b1aeb92c44962f39215032914'}}
+          LINUX_ASSETS = {'Freefall-Desktop-0.5.8-linux-x86_64.AppImage': {'id': 944685072, 'size': 276220408, 'sha256': 'f9803acb1e53b88ba1855625d35cb752f41e74d0d951b47245deef22aa6fab9a'}, 'freefall-desktop-bin-0.5.8-1-x86_64.pkg.tar.zst': {'id': 944686124, 'size': 251852339, 'sha256': '954b30a1c5590d7ab5b7be3aa599a6fbf42056c4ecb2e53c073d2d4aa95d0fad'}, 'FREEFALL-LINUX-VERIFICATION.json': {'id': 944706246, 'size': 2351, 'sha256': '5cf92e8b45bceb19c2be863e1a8844fef1697572d76d451690a442162fd47724'}, 'SHA256SUMS-desktop-0.5.8.txt': {'id': 944688536, 'size': 225, 'sha256': 'bce3881d505c9e79e7d1467eb6ac9af07d7f2cd8222ecebe3a94026158e58ddb'}}
+          PRIVATE_BODY = 'Private verified Windows EXE only staging. Exact product c3ec08181b1a21c6545613e5b40204ad20aad97f; build 917f2e4978dbeba6f0a0e6024bd09f4cb4a2f78d; run 51903555026. Genuine native deterministic scoped action and ghost, fresh original refusal and repeated Stop/Esc/error verified. MSI not included. Real model inference not certified. Do not publish this separate staging draft.'
+          LINUX_BODY = 'Freefall Desktop 0.5.8 — Linux x86_64. AppImage and native Arch/CachyOS package. Verified native mouse/keyboard control and independent virtual cursor, fresh screen-sharing refusal even with remembered consent, Stop and safe same-process restart using deterministic synthetic model transport. Real model coverage remains limited (3 of 12 attempted cases passed; not a full model certification). Windows and macOS builds are not included yet. Checksum and exact verification metadata accompany the installers.'
+          EVIDENCE = ['PASS actual installed Windows WebView2 app using genuine native UIA controls: legacy saved connection, managed 2.6.7 selection, Start, exact native remote sharing consent, refusal, no capture or model call', 'PASS actual Windows app + real core + native private editor action with deterministic loopback mock model, genuine UIA controls and both consents, verified synthetic screenshot pixels and exact independent editor state {"calls":2,"captured":[{"width":778,"height":488,"marker":0.399,"field":0.466,"tools":0,"image":true,"element":{"id":4,"x":389,"y":279,"role":"field"}},{"width":778,"height":488,"marker":0.398,"field":0.461,"tools":0,"image":true}]}', 'Native Windows ghost evidence {"visible":22,"painted":22,"paintErrors":0,"focusErrors":0,"noActivate":22,"exactBand":633,"pairedCorners":1,"pairedChanged":637,"hiddenFrames":1,"hiddenAfter":true,"clickThrough":22,"pointerStable":true,"notFocused":true,"multiple":false,"preConsent":false}', 'PASS actual fresh original consent refused with existing remembered consent unmodified; no request, capture or editor change', 'PASS actual native Windows composer Stop: matching native run, old terminal cleared, peer EOF, quiet, no action and distinct visible Stopped', 'PASS actual native Windows escape Stop: matching native run, old terminal cleared, peer EOF, quiet, no action and distinct visible Stopped', 'PASS actual native Windows invalid DSL terminal Error, no stale Stopped or native side effect']
+          CORE_LINES = ['Core: Freefall v0.3.1+desktop-timer.1', 'Upstream commit: 88520b21c6afdb85ad616d3486ca6cf988a40eeb', 'Timer patch SHA-256: 78e954c5a5ab084f900990597c459eeaf43274da5607acd8d3d4ad1dabe197d6', 'Observer patch SHA-256: 2603c509aa9976cc85dbe51ad4b0a7d631ebd11d6ac6a43132012ba0bb05f597', 'Fresh consent patch SHA-256: b7e869a41530ac922804fed31ccd2cc0cdeedf76fac2e88301fe204f8ec5c1c8', 'Original MSI SHA-256: b77bcde14680b6ed3bdc911cbbb604e88d149e8f4d581507bfbb9a40cf45cddc', 'Windows core tree SHA-256: 81f8859eb8f840507a1935fd4a431c65887b3e087928d97f298d0ef1d44f050a', 'Windows core files: 2541', 'Windows client SHA-256: 2a2a712dc3a3970192063b283e422656e2a9ccd9f21cdefb0fbdbab6cdbd7902']
+          NEW_BODY = LINUX_BODY.replace("Windows and macOS builds are not included yet. ", "") + (
+              "\n\nWindows x86_64 — NSIS EXE installer. The exact packaged native app passed deterministic synthetic-model tests for explicit remote and fresh original screen-sharing refusal (including remembered consent), scoped mouse/keyboard control, independent virtual cursor, Stop, Escape twice, repeated task consent, and an invalid-action error without side effects. "
+              "This is not real-model certification. MSI is not included. The Windows build uses source [`917f2e4`](https://github.com/" + REPO + "/commit/" + WIN_SOURCE + "); "
+              "the release tag continues to identify the tested Linux source. macOS remains pending native verification. "
+              "Windows checksum and native verification metadata accompany the EXE."
+          )
+          UPLOAD_URL = f"https://uploads.github.com/repos/{REPO}/releases/{PUBLIC}/assets"
+          PROOF_LINES = [
+              "Product source: " + WIN_PRODUCT,
+              "Build source: " + WIN_SOURCE,
+              "Run: " + str(WIN_RUN),
+              "NSIS installer SHA256: " + WIN_ASSETS[EXE]["sha256"],
+              "Native app SHA256: " + NATIVE_SHA,
+              "MSI not included in this iteration.",
+              "Deterministic synthetic gateway; real model inference not certified.",
+          ] + EVIDENCE
+          
+          ROOT_REVIEWED_RECEIPT = {'repo': 'Persik1232155/freefall-UI', 'run': 51903555026, 'job': 160472370126, 'build_source': '917f2e4978dbeba6f0a0e6024bd09f4cb4a2f78d', 'product_source': 'c3ec08181b1a21c6545613e5b40204ad20aad97f', 'run_conclusion': 'failure', 'job_conclusion': 'failure', 'steps': [{'number': 1, 'name': 'Set up job', 'conclusion': 'success'}, {'number': 2, 'name': 'Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1', 'conclusion': 'success'}, {'number': 3, 'name': 'Run actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333', 'conclusion': 'success'}, {'number': 4, 'name': 'Stage verified runtime on Windows', 'conclusion': 'success'}, {'number': 5, 'name': 'Rebuild official upstream client and brain with exact timer, observer and fresh consent patches', 'conclusion': 'success'}, {'number': 6, 'name': 'Prepare hash-pinned Windows OpenCode resource', 'conclusion': 'success'}, {'number': 7, 'name': 'Compile native process containment and ACL fixtures', 'conclusion': 'success'}, {'number': 8, 'name': 'Verify official Node and OpenCode CLI archives', 'conclusion': 'success'}, {'number': 9, 'name': 'Real isolated OpenCode 2.6.7 service and cleanup', 'conclusion': 'success'}, {'number': 10, 'name': 'Actual Windows legacy selected connection in private owned 2.6.7 profile', 'conclusion': 'success'}, {'number': 11, 'name': 'Native Windows tests (offline fixtures)', 'conclusion': 'success'}, {'number': 12, 'name': 'Package actual Tauri app', 'conclusion': 'success'}, {'number': 13, 'name': 'Verify NSIS package payload and exact Tauri bundle token', 'conclusion': 'success'}, {'number': 14, 'name': 'Stage integrity-checked Windows EXE as private NOT VERIFIED draft', 'conclusion': 'success'}, {'number': 15, 'name': 'Actual packaged NSIS native consent, action, ghost and repeated Stop gates', 'conclusion': 'success'}, {'number': 16, 'name': 'Verify exact private draft assets and add successful native proof only', 'conclusion': 'failure'}, {'number': 17, 'name': 'Remove local package staging', 'conclusion': 'success'}, {'number': 34, 'name': 'Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1', 'conclusion': 'success'}, {'number': 35, 'name': 'Complete job', 'conclusion': 'success'}], 'verified_native_step': {'number': 15, 'at': '2026-12-26T05:55:10.0612365Z', 'line': 'PASS actual packaged NSIS fresh original refusal and same-app Stop/Escape/Error; scoped action and ghost verified.'}, 'sole_error': {'step': 16, 'at': '2026-12-26T05:55:12.2340733Z', 'line': 'Draft update not verified', 'after_exact_proof_upload': True, 'error_count': 1, 'exit_code': 1}, 'native_pe_attestation': 'PASS exact compiled NSIS binary with sole official NSS token replacement, offset 13285634 packaged SHA256 beaf1bbbece0ecdf6696edf0b694f24a33c2be12a42d3de0a1d9a1fca04aa491', 'proof_asset': 'WINDOWS-VERIFICATION.txt', 'proof_sha256': 'facbda934c9a08e39e980f43f21b8908cfe12d6b1aeb92c44962f39215032914', 'proof_size': 1866, 'proof_lines': ['Product source: c3ec08181b1a21c6545613e5b40204ad20aad97f', 'Build source: 917f2e4978dbeba6f0a0e6024bd09f4cb4a2f78d', 'Run: 51903555026', 'NSIS installer SHA256: 25a40283923c80820765f45dc4ccff427655431c912a0dad2f2d8cab1a50e54a', 'Native app SHA256: beaf1bbbece0ecdf6696edf0b694f24a33c2be12a42d3de0a1d9a1fca04aa491', 'MSI not included in this iteration.', 'Deterministic synthetic gateway; real model inference not certified.', 'PASS actual installed Windows WebView2 app using genuine native UIA controls: legacy saved connection, managed 2.6.7 selection, Start, exact native remote sharing consent, refusal, no capture or model call', 'PASS actual Windows app + real core + native private editor action with deterministic loopback mock model, genuine UIA controls and both consents, verified synthetic screenshot pixels and exact independent editor state {"calls":2,"captured":[{"width":778,"height":488,"marker":0.399,"field":0.466,"tools":0,"image":true,"element":{"id":4,"x":389,"y":279,"role":"field"}},{"width":778,"height":488,"marker":0.398,"field":0.461,"tools":0,"image":true}]}', 'Native Windows ghost evidence {"visible":22,"painted":22,"paintErrors":0,"focusErrors":0,"noActivate":22,"exactBand":633,"pairedCorners":1,"pairedChanged":637,"hiddenFrames":1,"hiddenAfter":true,"clickThrough":22,"pointerStable":true,"notFocused":true,"multiple":false,"preConsent":false}', 'PASS actual fresh original consent refused with existing remembered consent unmodified; no request, capture or editor change', 'PASS actual native Windows composer Stop: matching native run, old terminal cleared, peer EOF, quiet, no action and distinct visible Stopped', 'PASS actual native Windows escape Stop: matching native run, old terminal cleared, peer EOF, quiet, no action and distinct visible Stopped', 'PASS actual native Windows invalid DSL terminal Error, no stale Stopped or native side effect'], 'root_independent_connector_raw_log_review': True, 'private_draft': 498090352, 'private_asset_ids': {'CORE-BUILD-windows.txt': 944730740, 'Freefall-Desktop-0.5.8-windows-x86_64-setup.exe': 944729584, 'opencode-companion.manifest': 944730793, 'SHA256SUMS-windows-0.5.8.txt': 944730677, 'WINDOWS-VERIFICATION.txt': 944756783}, 'public_release': 498083120, 'public_tag': 'desktop-v0.5.8-fresh-consent', 'public_source': 'a2dcdbbd2774f3554827726cd74b85bc0cad952e'}
+          ROOT_RECEIPT_SHA256 = 'a646e4d1eea06167c9112b50938267a2777b3729a3479d14ec086a2eee6f79b5'
+          
+          
+          def require(ok, message):
+              if not ok:
+                  raise RuntimeError(message)
+          
+          
+          def validate_env(env):
+              require(env.get("GITHUB_REPOSITORY") == REPO and env.get("GITHUB_EVENT_NAME") == "push" and env.get("GITHUB_REF") == "refs/heads/" + BRANCH and env.get("PUBLISH_MESSAGE") == MESSAGE, "Unapproved transfer repository/ref/event/commit.")
+          
+          
+          class Api:
+              def request(self, method, path, *, payload=None, output=None, binary=False):
+                  require(path.startswith(TOP), "API escaped exact repository.")
+                  require(method == "GET" or method == "PATCH" and path == TOP + f"releases/{PUBLIC}" and payload == {"name": NEW_NAME, "body": NEW_BODY}, "Unapproved API mutation.")
+                  args = ["gh", "api", "--hostname", "github.com", "--method", method, "-H", "X-GitHub-Api-Version: 2022-11-28", "-H", "Accept: " + ("application/octet-stream" if binary else "application/vnd.github+json"), path]
+                  data = None
+                  if payload is not None:
+                      args += ["--input", "-"]
+                      data = json.dumps(payload, ensure_ascii=False).encode()
+                  try:
+                      if output is None:
+                          result = subprocess.run(args, input=data, capture_output=True, timeout=90, check=False)
+                      else:
+                          with output.open("xb") as file:
+                              result = subprocess.run(args, stdout=file, stderr=subprocess.PIPE, timeout=300, check=False)
+                  except subprocess.TimeoutExpired as exc:
+                      raise RuntimeError("API request timed out; no write retry.") from exc
+                  if result.returncode:
+                      code = re.search(rb"HTTP ([1-5][0-9]{2})", result.stderr)
+                      raise RuntimeError("GitHub API request failed; status " + (code.group(1).decode() if code else "unknown") + "; no write retry.")
+                  if output is None:
+                      return json.loads(result.stdout)
+          
+              def get(self, suffix):
+                  return self.request("GET", TOP + suffix)
+          
+              def download(self, aid, path):
+                  require(aid in {a["id"] for a in WIN_ASSETS.values()}, "Only exact approved private asset IDs may be downloaded.")
+                  self.request("GET", TOP + f"releases/assets/{aid}", output=path, binary=True)
+          
+              def upload(self, name, path):
+                  require(name in TRANSFER and path.name == name and path.is_file(), "Unapproved upload.")
+                  spec = WIN_ASSETS[name]
+                  require(path.stat().st_size == spec["size"] and sha(path) == spec["sha256"], "Verified asset bytes changed before upload.")
+                  url = UPLOAD_URL + "?name=" + quote(name, safe="")
+                  args = ["gh", "api", "--hostname", "github.com", "--method", "POST", "-H", "Accept: application/vnd.github+json", "-H", "Content-Type: application/octet-stream", "-H", "X-GitHub-Api-Version: 2022-11-28", "--input", str(path), url]
+                  try:
+                      result = subprocess.run(args, capture_output=True, timeout=300, check=False)
+                  except subprocess.TimeoutExpired as exc:
+                      raise RuntimeError("Upload outcome uncertain; inspect exact public release; no retry.") from exc
+                  if result.returncode:
+                      status = re.search(rb"HTTP ([1-5][0-9]{2})", result.stderr)
+                      raise RuntimeError("GitHub upload failed; status " + (status.group(1).decode() if status else "unknown") + "; inspect exact public release; no retry.")
+                  return json.loads(result.stdout)
+          
+              def update_notes(self):
+                  return self.request("PATCH", TOP + f"releases/{PUBLIC}", payload={"name": NEW_NAME, "body": NEW_BODY})
+          
+          
+          def verify_run(api):
+              run = api.get(f"actions/runs/{WIN_RUN}")
+              require(run.get("id") == WIN_RUN and run.get("head_sha") == WIN_SOURCE and run.get("run_attempt") == 1 and run.get("status") == "completed" and run.get("conclusion") == "failure" and run.get("repository", {}).get("full_name") == REPO and run.get("head_repository", {}).get("full_name") == REPO, "Exact Windows run identity/conclusion mismatch.")
+              jobs = api.get(f"actions/runs/{WIN_RUN}/jobs?per_page=100")
+              require(jobs.get("total_count") == 1 and len(jobs.get("jobs", [])) == 1 and jobs["jobs"][0].get("id") == WIN_JOB, "Unexpected Windows verification jobs.")
+              job = api.get(f"actions/jobs/{WIN_JOB}")
+              require(job.get("id") == WIN_JOB and job.get("run_id") == WIN_RUN and job.get("head_sha") == WIN_SOURCE and job.get("name") == "windows" and job.get("status") == "completed" and job.get("conclusion") == "failure", "Exact Windows job identity/conclusion mismatch.")
+              steps = job.get("steps", [])
+              require(len(steps) == len(STEPS), "Unexpected verification steps.")
+              for step, number, name in zip(steps, NUMBERS, STEPS):
+                  require(step.get("number") == number and step.get("name") == name and step.get("status") == "completed" and step.get("conclusion") == ("failure" if number == 16 else "success"), "A mandatory native/package gate did not pass or a different step failed.")
+          
+          
+          def verify_root_receipt():
+              r = ROOT_REVIEWED_RECEIPT
+              encoded = json.dumps(r, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+              require(hashlib.sha256(encoded).hexdigest() == ROOT_RECEIPT_SHA256, "Root-reviewed source-job receipt hash changed.")
+              require(r["repo"] == REPO and r["run"] == WIN_RUN and r["job"] == WIN_JOB and r["build_source"] == WIN_SOURCE and r["product_source"] == WIN_PRODUCT and r["run_conclusion"] == r["job_conclusion"] == "failure", "Root-reviewed receipt identity mismatch.")
+              require(r["steps"] == [{"number": n, "name": s, "conclusion": "failure" if n == 16 else "success"} for n, s in zip(NUMBERS, STEPS)], "Root-reviewed exact step receipt mismatch.")
+              require(r["verified_native_step"]["number"] == 15 and r["verified_native_step"]["line"] == "PASS actual packaged NSIS fresh original refusal and same-app Stop/Escape/Error; scoped action and ghost verified.", "Root-reviewed native pass receipt mismatch.")
+              require(r["sole_error"] == {"step": 16, "at": "2026-12-26T05:55:12.2340733Z", "line": "Draft update not verified", "after_exact_proof_upload": True, "error_count": 1, "exit_code": 1}, "Root-reviewed sole metadata failure receipt mismatch.")
+              require(r["native_pe_attestation"] == NSS_LINE and r["proof_asset"] == PROOF and r["proof_lines"] == PROOF_LINES and r["proof_sha256"] == WIN_ASSETS[PROOF]["sha256"] and r["proof_size"] == WIN_ASSETS[PROOF]["size"] and r["root_independent_connector_raw_log_review"] is True, "Root-reviewed exact native evidence mismatch.")
+              proof_bytes = ("\r\n".join(r["proof_lines"]) + "\r\n").encode("utf-8")
+              require(len(proof_bytes) == r["proof_size"] and hashlib.sha256(proof_bytes).hexdigest() == r["proof_sha256"], "Independent exact original proof reconstruction mismatch.")
+              require(r["private_draft"] == PRIVATE and r["private_asset_ids"] == {name: a["id"] for name, a in WIN_ASSETS.items()} and r["public_release"] == PUBLIC and r["public_tag"] == TAG and r["public_source"] == LINUX_SOURCE, "Root-reviewed release identities mismatch.")
+          
+          
+          def verify_logs(text):
+              lines = [re.sub(r"^\S+ ", "", re.sub(r"\x1b\[[0-9;]*m", "", line)).strip() for line in text.splitlines()]
+              require(lines.count("| Draft update not verified") == 1, "Exact known metadata-only failure not attested.")
+              require([line for line in lines if line.startswith("##[error]")] == ["##[error]Process completed with exit code 1."], "Unexpected verification job error.")
+              require(all(lines.count(line) == 1 for line in EVIDENCE + [NSS_LINE, "PASS actual packaged NSIS fresh original refusal and same-app Stop/Escape/Error; scoped action and ghost verified."]), "Actual native safety/package logs not exactly attested.")
+              require(not any(line.startswith("Blocked actual native provider request") for line in lines), "Blocked actual unsafe provider request occurred.")
+              for name in (EXE, SUMS, CORE, MANIFEST):
+                  a = WIN_ASSETS[name]
+                  line = f'PRIVATE_ASSET_ID={a["id"]} NAME={name} SIZE={a["size"]} DIGEST=sha256:{a["sha256"]}'
+                  require(lines.count(line) == 1, "Original exact private asset receipt missing.")
+          
+          
+          def asset_map(rows, expected):
+              require(isinstance(rows, list) and len(rows) == len(expected), "Exact asset count mismatch.")
+              found = {}
+              seen = set()
+              for row in rows:
+                  name, aid = row.get("name"), row.get("id")
+                  require(name in expected and name not in found and type(aid) is int and aid > 0 and aid not in seen, "Unexpected asset identity.")
+                  spec = expected[name]
+                  require(aid == spec["id"] and row.get("state") == "uploaded" and type(row.get("size")) is int and row["size"] == spec["size"] and row.get("digest") == "sha256:" + spec["sha256"], "Unexpected asset ID, state, size or digest.")
+                  found[name] = spec
+                  seen.add(aid)
+              return found
+          
+          
+          def snapshot(api, *, private, expected, updated=False):
+              rid = PRIVATE if private else PUBLIC
+              r = api.get(f"releases/{rid}")
+              require(r.get("id") == rid and r.get("draft") is private and r.get("prerelease") is False and r.get("tag_name") == (PRIVATE_TAG if private else TAG) and r.get("target_commitish") == (WIN_SOURCE if private else LINUX_SOURCE), "Release identity changed.")
+              require(r.get("published_at") == (None if private else PUBLISHED_AT), "Release publication state changed.")
+              require(r.get("name") == (PRIVATE_NAME if private else NEW_NAME if updated else OLD_NAME) and r.get("body") == (PRIVATE_BODY if private else NEW_BODY if updated else LINUX_BODY), "Release name/body changed.")
+              if not private:
+                  require(r.get("upload_url") == UPLOAD_URL + "{?name,label}", "Public upload URL changed.")
+              require(asset_map(r.get("assets"), expected) == asset_map(api.get(f"releases/{rid}/assets?per_page=100"), expected) == expected, "Exact release asset snapshots disagree.")
+              return r
+          
+          
+          def verify_tag(api):
+              ref = api.get("git/ref/tags/" + TAG)
+              require(ref.get("ref") == "refs/tags/" + TAG and ref.get("object", {}).get("type") == "commit" and ref["object"].get("sha") == LINUX_SOURCE, "Public Linux source tag must not change.")
+              r = api.get("releases/tags/" + TAG)
+              require(r.get("id") == PUBLIC and r.get("draft") is False and r.get("tag_name") == TAG and r.get("target_commitish") == LINUX_SOURCE, "Public release-by-tag changed.")
+          
+          
+          def sha(path):
+              with path.open("rb") as f:
+                  return hashlib.file_digest(f, "sha256").hexdigest()
+          
+          
+          def verify_proof_text(text):
+              require(text.splitlines() == PROOF_LINES, "Native proof content differs from exact independently verified synthetic evidence.")
+          
+          
+          def verify_core_text(text):
+              require(text.splitlines() == CORE_LINES, "Private core build provenance differs from exact native logs.")
+          
+          
+          def verify_manifest_text(text):
+              seen = set()
+              for line in text.splitlines():
+                  match = re.fullmatch(r"([0-9a-f]{64})  ([^\\\x00\r\n]+)", line)
+                  require(match is not None, "Invalid companion manifest row.")
+                  rel = match[2]
+                  require(len(rel) <= 512 and all(p not in ("", ".", "..") for p in rel.split("/")) and rel not in seen and ":" not in rel, "Unsafe or duplicate manifest path.")
+                  seen.add(rel)
+              require(len(seen) == 7551 and {"runtime/node.exe", "runtime/opencode.exe", "runtime/LICENSE-Node.js", "LICENSE-OpenCode", "third-party-manifest.json", "companion.mjs", "service-companion.mjs", "portable-profile.mjs", "package-lock.json", "audit.json"} <= seen, "Exact companion manifest inventory incomplete.")
+          
+          
+          def verify_downloads(api, root):
+              for name, spec in WIN_ASSETS.items():
+                  path = root / name
+                  api.download(spec["id"], path)
+                  require(path.is_file() and path.stat().st_size == spec["size"] and sha(path) == spec["sha256"], "Downloaded private asset actual SHA-256/size mismatch.")
+                  print("Verified exact private bytes: " + name + " " + spec["sha256"] + " " + str(spec["size"]), flush=True)
+              require((root / SUMS).read_text(encoding="utf-8-sig").splitlines() == [WIN_ASSETS[EXE]["sha256"] + "  " + EXE], "Windows checksum must name only exact NSIS EXE.")
+              verify_proof_text((root / PROOF).read_text(encoding="utf-8-sig"))
+              verify_core_text((root / CORE).read_text(encoding="utf-8-sig"))
+              verify_manifest_text((root / MANIFEST).read_text(encoding="utf-8-sig"))
+              with (root / EXE).open("rb") as f:
+                  header = f.read(64)
+                  require(len(header) == 64 and header[:2] == b"MZ", "Installer PE header missing.")
+                  offset = struct.unpack_from("<I", header, 60)[0]
+                  require(64 <= offset < 1024 * 1024, "Installer PE header offset invalid.")
+                  f.seek(offset)
+                  require(f.read(4) == b"PE\x00\x00", "Installer PE signature missing.")
+          
+          
+          def execute(api, env, verify_bytes=verify_downloads):
+              validate_env(env)
+              verify_root_receipt()
+              verify_run(api)
+              verify_tag(api)
+              snapshot(api, private=True, expected=WIN_ASSETS)
+              snapshot(api, private=False, expected=LINUX_ASSETS)
+              with tempfile.TemporaryDirectory(prefix="verified-windows-transfer-") as directory:
+                  root = Path(directory)
+                  verify_bytes(api, root)
+                  verify_run(api)
+                  verify_tag(api)
+                  snapshot(api, private=True, expected=WIN_ASSETS)
+                  snapshot(api, private=False, expected=LINUX_ASSETS)
+                  print("All five private bytes, exact native proof, original Linux assets, and pinned independently reviewed sole metadata failure verified; starting authorized transfer.", flush=True)
+                  expected = dict(LINUX_ASSETS)
+                  try:
+                      for name in TRANSFER:
+                          verify_tag(api)
+                          snapshot(api, private=True, expected=WIN_ASSETS)
+                          snapshot(api, private=False, expected=expected)
+                          source = WIN_ASSETS[name]
+                          row = api.upload(name, root / name)
+                          aid = row.get("id")
+                          require(type(aid) is int and aid > 0 and aid not in {a["id"] for a in [*expected.values(), *WIN_ASSETS.values()]}, "New public asset ID invalid.")
+                          spec = dict(source, id=aid)
+                          require(asset_map([row], {name: spec}) == {name: spec}, "Public upload metadata mismatch.")
+                          expected[name] = spec
+                          snapshot(api, private=False, expected=expected)
+                          print("Verified public Windows asset: " + name + " id=" + str(aid) + " sha256=" + source["sha256"] + " bytes=" + str(source["size"]), flush=True)
+                      verify_tag(api)
+                      snapshot(api, private=True, expected=WIN_ASSETS)
+                      snapshot(api, private=False, expected=expected)
+                      response = api.update_notes()
+                      require(response.get("id") == PUBLIC and response.get("draft") is False and response.get("name") == NEW_NAME and response.get("body") == NEW_BODY, "Public notes update not attested.")
+                      verify_tag(api)
+                      snapshot(api, private=True, expected=WIN_ASSETS)
+                      snapshot(api, private=False, expected=expected, updated=True)
+                  except Exception:
+                      try:
+                          current = api.get(f"releases/{PUBLIC}")
+                          known = [{"name": a.get("name"), "id": a.get("id"), "state": a.get("state"), "digest": a.get("digest")} for a in current.get("assets", []) if a.get("name") in set(LINUX_ASSETS) | set(TRANSFER)]
+                          print("Partial or uncertain public state; inspect before any further action. Exact known assets: " + json.dumps(known), flush=True)
+                      except Exception:
+                          print("Public state uncertain; inspect exact release before any further action.", flush=True)
+                      raise
+                  print("VERIFIED WINDOWS ATTACHED to existing Linux release: https://github.com/" + REPO + "/releases/tag/" + TAG, flush=True)
+          
+          
+          if __name__ == "__main__":
+              os.umask(0o077)
+              execute(Api(), os.environ)
+          PY
