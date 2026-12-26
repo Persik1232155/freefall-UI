@@ -1,0 +1,78 @@
+name: Qwen3.5-4B provider-only independent preflights (no release)
+on:
+  push:
+    branches:
+      - verify-qwen35-4b-preflight-058
+    paths:
+      - '.github/workflows/verify-qwen35-4b-preflight-058.yml'
+      - 'desktop/scripts/verify_qwen35_4b_preflight.py'
+      - 'desktop/scripts/test-qwen35-4b-preflight.py'
+permissions:
+  contents: read
+concurrency:
+  group: freefall-qwen35-4b-preflight-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  verify:
+    if: github.repository == 'Persik1232155/freefall-UI' && github.ref == 'refs/heads/verify-qwen35-4b-preflight-058'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Synthetic exact independent UI PNG and SSE oracle regressions
+        shell: bash
+        run: |
+          set -euo pipefail
+          PYTHONDONTWRITEBYTECODE=1 python3 desktop/scripts/test-qwen35-4b-preflight.py
+      - name: Attest effective runner memory cores and disk before fetching assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json,os,pathlib,shutil
+          available=int(next(x.split()[1] for x in open('/proc/meminfo') if x.startswith('MemAvailable:')))*1024
+          cpus=len(os.sched_getaffinity(0))
+          cgroup=pathlib.Path('/sys/fs/cgroup')
+          rel=next((x.split(':',2)[2].strip() for x in open('/proc/self/cgroup') if x.startswith('0::')),None)
+          if rel is not None:
+              path=(cgroup/rel.lstrip('/')).resolve()
+              assert path==cgroup or cgroup in path.parents
+              while True:
+                  m=path/'memory.max';u=path/'memory.current'
+                  if m.is_file() and u.is_file() and m.read_text().strip()!='max':available=min(available,int(m.read_text())-int(u.read_text()))
+                  cpu=path/'cpu.max'
+                  if cpu.is_file():
+                      quota,period=cpu.read_text().split()
+                      if quota!='max':cpus=min(cpus,int(quota)//int(period))
+                  if path==cgroup:break
+                  path=path.parent
+          disk=shutil.disk_usage(os.environ['RUNNER_TEMP']).free
+          print('QWEN35_4B_RESOURCES '+json.dumps({'effective_available_bytes':available,'effective_cpu_cores':cpus,'free_disk_bytes':disk},separators=(',',':')))
+          assert available>=6*1024**3 and cpus>=4 and disk>=5*1024**3,'Required effective resources unavailable; no asset fetch or inference'
+          PY
+      - name: Fetch and verify exact pinned Qwen3.5-4B hybrid runtime assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          assets="$RUNNER_TEMP/freefall-vision-qwen35-4b"
+          mkdir -p "$assets"
+          cd "$assets"
+          curl --fail --location --proto '=https' --tlsv1.2 --retry 1 -o llama.tar.gz https://github.com/ggml-org/llama.cpp/releases/download/b10688/llama-b10688-bin-ubuntu-x64.tar.gz
+          printf '%s  %s\n' 138e6de69f8ef6ce8383e4f7b36911084c0d6014b0a5b9ad6a3c6b1c59b86247 llama.tar.gz | sha256sum --strict -c -
+          tar -xzf llama.tar.gz
+          test -x llama-b10688/llama-server
+          base=https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/951946068e7924e25f038e1eab76cd0f976c2619
+          curl --fail --location --proto '=https' --tlsv1.2 --retry 1 -o Qwen3.5-4B-Q4_K_M.gguf "$base/Qwen3.5-4B-Q4_K_M.gguf"
+          curl --fail --location --proto '=https' --tlsv1.2 --retry 1 -o mmproj-F16.gguf "$base/mmproj-F16.gguf"
+          printf '%s  %s\n' 00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4 Qwen3.5-4B-Q4_K_M.gguf cd88edcf8d031894960bb0c9c5b9b7e1fea6ebee02b9f7ce925a00d12891f864 mmproj-F16.gguf | sha256sum --strict -c -
+      - name: Exactly two authenticated provider-only real PNG preflights stop on first failure
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$(mktemp -d "$RUNNER_TEMP/freefall-qwen35-4b-preflight-XXXXXX")"
+          chmod 700 "$root"
+          trap 'rm -rf -- "$root"' EXIT
+          mkdir -m700 "$root/home"
+          timeout 330 sudo unshare --net --fork -- bash -c 'set -e; ip link set lo up; test "$(ip -o link show | wc -l)" = 1; test -z "$(ip -4 route show default)" && test -z "$(ip -6 route show default)"; runuser -u "$1" -- env -i PATH=/usr/bin:/bin LANG=C.UTF-8 HOME="$2/home" FREEFALL_VERIFY_ROOT="$2" FREEFALL_VISION_ASSETS="$3" /usr/bin/python3 "$4"' _ "$(id -un)" "$root" "$RUNNER_TEMP/freefall-vision-qwen35-4b" "$PWD/desktop/scripts/verify_qwen35_4b_preflight.py"
