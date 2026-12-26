@@ -77,6 +77,8 @@ pub struct TaskRequest {
     use_open_code_key: bool,
     #[serde(default)]
     open_code_service_selection_id: Option<String>,
+    #[serde(default)]
+    launcher_generation: Option<u64>,
 }
 
 #[derive(Serialize)]
@@ -617,7 +619,8 @@ fn await_remote_consent(app:&AppHandle,state:&RunnerState,id:u64,challenge:&'sta
 }
 
 #[tauri::command]
-pub async fn start_task(app: AppHandle, state: State<'_, RunnerState>, request: TaskRequest) -> Result<StartResult, String> {
+pub async fn start_task(app: AppHandle, window:tauri::WebviewWindow, state: State<'_, RunnerState>, request: TaskRequest) -> Result<StartResult, String> {
+    if window.label()!="main"{return Err("Unsupported task window.".into())}
     valid_request(&request)?;
     let path = engine_path(&app)?;
     if request.desktop_background{let reason=desktop_background_status(&app,true);if reason!="ready"{return Err(format!("Desktop background unavailable: {reason}."));}}
@@ -631,16 +634,19 @@ pub async fn start_task(app: AppHandle, state: State<'_, RunnerState>, request: 
             (Some(BackendPlan::SavedKey(bridge_plan(&app,&settings).await?)),Vec::new())
         }else{(None,crate::providers::provider_launch_env(&settings,request.api_key.as_deref())?)}
     };
+    let mut launcher=crate::desktop_shell::launcher_guard(&app);
     let mut guard = state.0.lock().unwrap_or_else(|e| e.into_inner());
     if guard.active.is_some() {
         return Err("A Freefall task is already running; stop it before starting another.".into());
     }
-    guard.next = guard.next.checked_add(1).ok_or("Session counter exhausted; restart Freefall.")?;
-    let id = guard.next;
+    let id=guard.next.checked_add(1).ok_or("Session counter exhausted; restart Freefall.")?;
+    if !launcher.commit_start(request.launcher_generation,id){return Err("The command strip closed or the previous task is still finishing.".into())}
+    guard.next=id;
     guard.last_diagnostic = None;
     guard.last_terminal = None;
     guard.active = Some(Active { id, phase: "starting", stop: false, awaiting_consent: false, #[cfg(windows)] disclosure_seen: false, fresh_core_approved: false, desktop_requested:request.desktop_background, desktop_scope_seen:false, desktop_scope_approved:false, desktop_scope_approved_at:None, desktop_ack_verified:false, pending_native:None, remote_challenge:bridge.as_ref().map(BackendPlan::challenge), remote_consent:RemoteConsent::default(), writer: None, brain_port: None, brain_connection: "starting" });
     drop(guard);
+    drop(launcher);
     let shared = state.inner().clone();
     emit_state(&app, id, "starting", Some(if bridge.is_some(){"Preparing the OpenCode recipient disclosure."}else{"Starting the bundled local engine."}.into()), None);
     thread::spawn(move || {
@@ -672,18 +678,24 @@ pub fn answer_consent(state: State<'_, RunnerState>, run_id: u64, accepted: bool
     }
     if challenge_id.as_deref()!=Some(CORE_CHALLENGE)||active.pending_native!=Some(CORE_CHALLENGE)||active.desktop_requested&&!active.desktop_scope_approved{return Err("No matching Freefall core disclosure.".into());}
     let writer = active.writer.as_ref().ok_or("Freefall input is not available.")?.clone();
-    active.awaiting_consent = false;
-    active.phase = "starting";
     let mut input = writer.lock().unwrap_or_else(|e| e.into_inner());
     let response: &[u8] = if cfg!(windows) { if accepted { b"y\r" } else { b"n\r" } } else if accepted { b"y\n" } else { b"n\n" };
     input.write_all(response)
         .and_then(|_| input.flush())
         .map_err(|_| "Could not send the consent response.".to_string())?;
-    active.fresh_core_approved = accepted;active.pending_native=None;
+    record_core_response(active,accepted);
     Ok(())
 }
 
-fn set_stop(state: &RunnerState, id: Option<u64>) -> Result<u64, String> {
+fn record_core_response(active:&mut Active,accepted:bool){
+    active.awaiting_consent=false;
+    active.fresh_core_approved=accepted;
+    active.pending_native=None;
+    active.phase=if accepted{"starting"}else{"stopping"};
+    if !accepted{active.stop=true;}
+}
+
+pub(crate) fn set_stop(state: &RunnerState, id: Option<u64>) -> Result<u64, String> {
     let mut guard = state.0.lock().unwrap_or_else(|e| e.into_inner());
     let active = guard.active.as_mut().filter(|a| id.is_none_or(|n| n == a.id))
         .ok_or("No matching running Freefall session.")?;
@@ -701,11 +713,13 @@ fn set_stop(state: &RunnerState, id: Option<u64>) -> Result<u64, String> {
 #[tauri::command]
 pub fn stop_task(app: AppHandle, state: State<'_, RunnerState>, run_id: u64) -> Result<(), String> {
     let id = set_stop(state.inner(), Some(run_id))?;
-    emit_state(&app, id, "stopping", Some("Stopping Freefall…".into()), None);
+    emit_stopping(&app,id);
     Ok(())
 }
 
-pub(crate) fn ghost_permitted(state:&RunnerState,id:u64)->bool{state.0.lock().unwrap_or_else(|e|e.into_inner()).active.as_ref().is_some_and(|a|a.id==id&&a.phase=="running"&&!a.stop&&!a.awaiting_consent)}
+pub(crate) fn emit_stopping(app:&AppHandle,id:u64){emit_state(app,id,"stopping",Some("Stopping Freefall…".into()),None);}
+
+pub(crate) fn ghost_permitted(state:&RunnerState,id:u64)->bool{state.0.lock().unwrap_or_else(|e|e.into_inner()).active.as_ref().is_some_and(|a|a.id==id&&a.phase=="running"&&!a.stop&&!a.awaiting_consent&&(!a.desktop_requested||a.desktop_scope_approved&&a.fresh_core_approved&&a.desktop_ack_verified))}
 
 pub fn is_running(state: &RunnerState) -> bool {
     state.0.lock().unwrap_or_else(|e| e.into_inner()).active.is_some()
@@ -713,7 +727,7 @@ pub fn is_running(state: &RunnerState) -> bool {
 
 pub fn stop_active(app: &AppHandle, state: &RunnerState) -> Result<(), String> {
     let id = set_stop(state, None)?;
-    emit_state(app, id, "stopping", Some("Stopping Freefall…".into()), None);
+    emit_stopping(app,id);
     Ok(())
 }
 
@@ -1223,7 +1237,7 @@ mod tests {
 
     use super::*;
     fn request(mode: &str) -> TaskRequest {
-        TaskRequest { text: "--yes; bad".into(), mode: mode.into(), desktop_background:false, private_target: None, seconds: None, max_width: None, api_key: None, use_open_code_key:false,open_code_service_selection_id:None }
+        TaskRequest { text: "--yes; bad".into(), mode: mode.into(), desktop_background:false, private_target: None, seconds: None, max_width: None, api_key: None, use_open_code_key:false,open_code_service_selection_id:None,launcher_generation:None }
     }
     #[test]
     #[cfg(not(windows))]
@@ -1235,6 +1249,43 @@ mod tests {
         let state = RunnerState::default();
         state.0.lock().unwrap().active = Some(Active { id, phase: "running", stop: false, awaiting_consent: false, #[cfg(windows)] disclosure_seen: true, fresh_core_approved: true, desktop_requested:false, desktop_scope_seen:false, desktop_scope_approved:false, desktop_scope_approved_at:None, desktop_ack_verified:false, pending_native:None, remote_challenge: None, remote_consent: RemoteConsent::default(), writer: None, brain_port: None, brain_connection: "reachable" });
         state
+    }
+
+    #[test]
+    fn actual_core_decline_is_stopped_only_after_clean_cleanup(){
+        for (result,expected) in [(Ok(1),"stopped"),(Err("Actual cleanup failed".into()),"error")]{
+            let state=terminal_fixture_state(17);
+            let mut inner=state.0.lock().unwrap();
+            let active=inner.active.as_mut().unwrap();
+            active.awaiting_consent=true;
+            active.pending_native=Some(CORE_CHALLENGE);
+            active.fresh_core_approved=false;
+            record_core_response(active,false);
+            assert!(active.stop&&!active.fresh_core_approved&&!active.awaiting_consent);
+            assert_eq!(active.phase,"stopping");
+            assert_eq!(active.pending_native,None);
+            let event=finish_state(&mut inner,17,result).unwrap();
+            assert_eq!(event.status,expected);
+            assert!(inner.active.is_none());
+        }
+        let state=terminal_fixture_state(18);
+        let mut inner=state.0.lock().unwrap();
+        let active=inner.active.as_mut().unwrap();
+        record_core_response(active,true);
+        assert!(!active.stop&&active.fresh_core_approved);
+        assert_eq!(active.phase,"starting");
+    }
+
+    #[test]
+    fn desktop_ghost_stays_denied_until_all_native_approvals(){
+        let state=terminal_fixture_state(19);
+        {let mut inner=state.0.lock().unwrap();let active=inner.active.as_mut().unwrap();active.desktop_requested=true;active.desktop_scope_approved=false;active.desktop_ack_verified=false;}
+        assert!(!ghost_permitted(&state,19));
+        {let mut inner=state.0.lock().unwrap();let active=inner.active.as_mut().unwrap();active.desktop_scope_approved=true;}
+        assert!(!ghost_permitted(&state,19));
+        {let mut inner=state.0.lock().unwrap();let active=inner.active.as_mut().unwrap();active.desktop_ack_verified=true;}
+        assert!(ghost_permitted(&state,19));
+        assert!(!ghost_permitted(&state,18));
     }
 
     #[test]

@@ -22,10 +22,10 @@
       },
       {
         "label": "overlay",
-        "title": "Freefall activity",
+        "title": "Freefall command strip",
         "url": "overlay.html",
-        "width": 420,
-        "height": 76,
+        "width": 540,
+        "height": 118,
         "visible": false,
         "decorations": false,
         "resizable": false,

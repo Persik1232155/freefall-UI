@@ -4,6 +4,7 @@ mod runner;
 mod bridge_consent;
 mod opencode_bridge;
 mod desktop_shell;
+mod launcher_state;
 mod ghost_cursor;
 #[cfg(target_os = "linux")]
 mod hyprland_shortcut;
@@ -48,27 +49,30 @@ fn main() {
             providers::codex_status, providers::codex_login, providers::cancel_codex_login,
             runner::engine_status, runner::verify_engine_integrity, runner::opencode_bridge_status, runner::start_task, runner::stop_task, runner::answer_consent,
             local_export::export_local_file,
-            desktop_shell::reveal_main, desktop_shell::hide_overlay, desktop_shell::stop_active, desktop_shell::configure_shortcut
+            desktop_shell::reveal_main, desktop_shell::hide_overlay, desktop_shell::configure_shortcut,
+            desktop_shell::launcher_sync, desktop_shell::launcher_publish, desktop_shell::launcher_submit, desktop_shell::launcher_question, desktop_shell::launcher_answer, desktop_shell::launcher_clear_question, desktop_shell::launcher_resize
         ])
         .setup(|app| {
             desktop_shell::initialize(app);
             ghost_cursor::initialize(app);
             let show = MenuItem::with_id(app, "show", "Open Freefall", true, None::<&str>)?;
+            let command = MenuItem::with_id(app, "command", "Open command strip", true, None::<&str>)?;
             let stop = MenuItem::with_id(app, "stop", "Stop active task", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&show, &stop, &quit])?;
+            let menu = Menu::with_items(app, &[&command, &show, &stop, &quit])?;
             let mut tray = TrayIconBuilder::with_id("freefall")
                 .tooltip("Freefall Desktop · no automatic screen capture")
                 .menu(&menu)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "show" => desktop_shell::show_main(app),
+                    "command" => desktop_shell::show_launcher(app),
                     "stop" => runner::shutdown(&app.state::<runner::RunnerState>()),
                     "quit" => { runner::shutdown(&app.state::<runner::RunnerState>()); app.exit(0); }
                     _ => {}
                 })
                 .on_tray_icon_event(|tray,event| {
                     if let TrayIconEvent::Click{button:MouseButton::Left,button_state:MouseButtonState::Up,..}=event {
-                        desktop_shell::show_main(tray.app_handle());
+                        desktop_shell::show_launcher(tray.app_handle());
                     }
                 });
             if let Some(icon) = app.default_window_icon().cloned() { tray = tray.icon(icon); }
@@ -82,7 +86,7 @@ fn main() {
                 if window.label()=="main" {
                     if runner::is_running(&app.state::<runner::RunnerState>()) { let _=window.set_focus(); }
                     else if desktop_shell::has_global_shortcut(app) { let _=window.hide(); } else { app.exit(0); }
-                }
+                } else if window.label()=="overlay" { desktop_shell::request_hide_overlay(app); }
             }
         })
         .build(tauri::generate_context!())
