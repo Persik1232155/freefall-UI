@@ -729,5 +729,15 @@
   "Whole-desktop background control requires exactly one active display. Set Windows to one display, then refresh.": "Tüm masaüstünü arka planda denetlemek için tam bir etkin ekran gerekir. Windows’u tek ekrana ayarlayıp yenileyin.",
   "Screen dimensions could not be verified. Check your Windows display settings, then refresh.": "Ekran boyutları doğrulanamadı. Windows ekran ayarlarını kontrol edip yenileyin.",
   "No eligible ordinary app window is visible. Open the intended app on the active desktop and retry.": "Uygun bir normal uygulama penceresi görünmüyor. İstenen uygulamayı etkin masaüstünde açıp yeniden deneyin.",
-  "Freefall could not verify a stable desktop frame. Keep the intended windows visible and retry.": "Freefall sabit bir masaüstü görüntüsünü doğrulayamadı. İstenen pencereleri görünür tutup tekrar deneyin."
+  "Freefall could not verify a stable desktop frame. Keep the intended windows visible and retry.": "Freefall sabit bir masaüstü görüntüsünü doğrulayamadı. İstenen pencereleri görünür tutup tekrar deneyin.",
+  "The runtime contains a redirected or cloud-linked path. Reinstall in an ordinary local folder.": "Çalışma zamanı yönlendirilmiş veya buluta bağlı bir yol içeriyor. Normal bir yerel klasöre yeniden kurun.",
+  "The runtime contains unexpected files, possibly from an earlier installation. Reinstall the verified build cleanly.": "Çalışma zamanında önceki kurulumdan kalmış olabilecek beklenmeyen dosyalar var. Doğrulanmış sürümü temiz biçimde yeniden kurun.",
+  "The runtime file count is incorrect. Some required files may be missing. Reinstall the verified build.": "Çalışma zamanı dosya sayısı yanlış. Gerekli dosyalar eksik olabilir. Doğrulanmış sürümü yeniden kurun.",
+  "Runtime files do not match the verified build. Reinstall the verified package.": "Çalışma zamanı dosyaları doğrulanmış sürümle eşleşmiyor. Doğrulanmış paketi yeniden kurun.",
+  "The runtime cannot be read. Check normal user access to the local installation folder.": "Çalışma zamanı okunamıyor. Yerel kurulum klasörüne normal kullanıcı erişimini denetleyin.",
+  "The bundled runtime manifest is invalid. Reinstall the verified build.": "Birlikte gelen çalışma zamanı bildirimi geçersiz. Doğrulanmış sürümü yeniden kurun.",
+  "A runtime file changed during verification. Close Freefall and retry after the installation has finished.": "Doğrulama sırasında bir çalışma zamanı dosyası değişti. Freefall’u kapatıp kurulum tamamlandıktan sonra yeniden deneyin.",
+  "The runtime folder layout is invalid. Reinstall the verified build in a normal local folder.": "Çalışma zamanı klasör yapısı geçersiz. Doğrulanmış sürümü normal bir yerel klasöre yeniden kurun.",
+  "Bundled runtime integrity verified.": "Birlikte gelen çalışma zamanı bütünlüğü doğrulandı.",
+  "Verify the bundled runtime against its recorded SHA-256 without executing it.": "Birlikte gelen çalışma zamanını çalıştırmadan kayıtlı SHA-256 değerine göre doğrulayın."
 }

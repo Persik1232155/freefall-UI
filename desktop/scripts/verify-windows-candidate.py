@@ -26,8 +26,11 @@ for line in (candidate/'SHA256SUMS-windows-0.5.8.txt').read_text().splitlines():
     assert pathlib.Path(filename).name == filename
     with (candidate/filename).open('rb') as f:
         assert hashlib.file_digest(f,'sha256').hexdigest() == digest
+leaf='windows-'+fields['Windows core tree SHA-256'][:20]
+assert fields['Windows core resource']==leaf
 for package in (extract/name for name in packages):
-    runtimes = [p for p in package.rglob('windows') if p.is_dir() and p.parent.name=='core' and p.parent.parent.name=='resources']
+    runtimes = [p for p in package.rglob(leaf) if p.is_dir() and p.parent.name=='core' and p.parent.parent.name=='resources']
+    assert not any(p.is_dir() and p.parent.name=='core' and p.parent.parent.name=='resources' for p in package.rglob('windows'))
     assert len(runtimes) == 1
     core = runtimes[0]
     assert prepare.tree_digest(core) == (fields['Windows core tree SHA-256'],int(fields['Windows core files']))

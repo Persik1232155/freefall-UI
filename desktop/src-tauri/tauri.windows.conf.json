@@ -23,7 +23,8 @@
         "silent": false
       },
       "nsis": {
-        "installMode": "currentUser"
+        "installMode": "currentUser",
+        "installerHooks": "windows-integrity-hooks.nsh"
       }
     },
     "useLocalToolsDir": true

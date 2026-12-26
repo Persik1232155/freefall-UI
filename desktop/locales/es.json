@@ -729,5 +729,15 @@
   "Whole-desktop background control requires exactly one active display. Set Windows to one display, then refresh.": "El control de todo el escritorio en segundo plano requiere exactamente una pantalla activa. Configura Windows con una pantalla y actualiza.",
   "Screen dimensions could not be verified. Check your Windows display settings, then refresh.": "No se pudieron verificar las dimensiones de pantalla. Revisa la configuración de pantalla de Windows y actualiza.",
   "No eligible ordinary app window is visible. Open the intended app on the active desktop and retry.": "No hay ninguna ventana de aplicación normal disponible. Abre la aplicación deseada en el escritorio activo y vuelve a intentarlo.",
-  "Freefall could not verify a stable desktop frame. Keep the intended windows visible and retry.": "Freefall no pudo verificar una imagen estable del escritorio. Mantén visibles las ventanas deseadas y vuelve a intentarlo."
+  "Freefall could not verify a stable desktop frame. Keep the intended windows visible and retry.": "Freefall no pudo verificar una imagen estable del escritorio. Mantén visibles las ventanas deseadas y vuelve a intentarlo.",
+  "The runtime contains a redirected or cloud-linked path. Reinstall in an ordinary local folder.": "El entorno contiene una ruta redirigida o vinculada a la nube. Reinstala en una carpeta local normal.",
+  "The runtime contains unexpected files, possibly from an earlier installation. Reinstall the verified build cleanly.": "El entorno contiene archivos inesperados, posiblemente de una instalación anterior. Reinstala limpiamente la versión verificada.",
+  "The runtime file count is incorrect. Some required files may be missing. Reinstall the verified build.": "El número de archivos del entorno es incorrecto. Pueden faltar archivos necesarios. Reinstala la versión verificada.",
+  "Runtime files do not match the verified build. Reinstall the verified package.": "Los archivos del entorno no coinciden con la versión verificada. Reinstala el paquete verificado.",
+  "The runtime cannot be read. Check normal user access to the local installation folder.": "No se puede leer el entorno. Comprueba el acceso de usuario normal a la carpeta local de instalación.",
+  "The bundled runtime manifest is invalid. Reinstall the verified build.": "El manifiesto del entorno incluido no es válido. Reinstala la versión verificada.",
+  "A runtime file changed during verification. Close Freefall and retry after the installation has finished.": "Un archivo del entorno cambió durante la comprobación. Cierra Freefall y vuelve a intentarlo cuando termine la instalación.",
+  "The runtime folder layout is invalid. Reinstall the verified build in a normal local folder.": "La estructura de carpetas del entorno no es válida. Reinstala la versión verificada en una carpeta local normal.",
+  "Bundled runtime integrity verified.": "Integridad del entorno incluido verificada.",
+  "Verify the bundled runtime against its recorded SHA-256 without executing it.": "Verifica el entorno incluido con su SHA-256 registrado sin ejecutarlo."
 }

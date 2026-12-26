@@ -144,7 +144,7 @@ fn engine_path(app: &AppHandle) -> Result<PathBuf, String> {
 #[cfg(windows)]
 fn engine_path(app: &AppHandle) -> Result<PathBuf, String> {
     if !cfg!(target_arch = "x86_64") { return Err("This build needs the Windows x64 runtime.".into()); }
-    app.path().resolve(crate::windows_core::RESOURCE, tauri::path::BaseDirectory::Resource)
+    app.path().resolve(crate::windows_core::resource_relative()?, tauri::path::BaseDirectory::Resource)
         .map_err(|_| "The bundled Windows runtime could not be located.".into())
 }
 
@@ -181,18 +181,26 @@ fn verify_engine(path: &Path) -> Result<(), String> {
 pub struct IntegrityResult {
     ok: bool,
     message: String,
+    code: String,
+}
+
+fn integrity_failure_code(message:&str)->&'static str{
+    #[cfg(windows)]
+    { crate::windows_core::integrity_reason(message) }
+    #[cfg(not(windows))]
+    { let _=message; "runtime_integrity" }
 }
 
 #[tauri::command]
 pub async fn verify_engine_integrity(app: AppHandle) -> IntegrityResult {
     let path = match engine_path(&app) {
         Ok(path) => path,
-        Err(message) => return IntegrityResult { ok: false, message },
+        Err(message) => return IntegrityResult { ok: false, message, code:"runtime_inaccessible".into() },
     };
     match tauri::async_runtime::spawn_blocking(move || verify_engine(&path)).await {
-        Ok(Ok(())) => IntegrityResult { ok: true, message: format!("Bundled Freefall {} matches its expected SHA-256.", VERSION) },
-        Ok(Err(message)) => IntegrityResult { ok: false, message },
-        Err(_) => IntegrityResult { ok: false, message: "The engine integrity check did not complete.".into() },
+        Ok(Ok(())) => IntegrityResult { ok: true, message: format!("Bundled Freefall {} matches its expected SHA-256.", VERSION), code:"ready".into() },
+        Ok(Err(message)) => IntegrityResult { ok: false, code:integrity_failure_code(&message).into(), message },
+        Err(_) => IntegrityResult { ok: false, message: "The engine integrity check did not complete.".into(), code:"runtime_inaccessible".into() },
     }
 }
 
@@ -224,7 +232,7 @@ fn desktop_background_probe(path:&Path)->&'static str{
     use std::os::windows::process::CommandExt;
     if option_env!("FREEFALL_DESKTOP_BACKGROUND_CANDIDATE")!=Some("1"){return "unsupported_build"}
     if !path.is_dir(){return "runtime_missing"}
-    if verify_engine(path).is_err(){return "runtime_integrity"}
+    if let Err(message)=verify_engine(path){return crate::windows_core::integrity_reason(&message)}
     let client=path.join(crate::windows_core::CLIENT);
     let mut command=Command::new(&client);command.arg("--desktop-status").env_clear().stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).creation_flags(0x08000000);
     if let Some(parent)=client.parent(){command.current_dir(parent);}

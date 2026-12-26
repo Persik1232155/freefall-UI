@@ -729,5 +729,15 @@
   "Whole-desktop background control requires exactly one active display. Set Windows to one display, then refresh.": "Для фонового управления всем рабочим столом нужен ровно один активный дисплей. Выберите один дисплей в Windows и обновите проверку.",
   "Screen dimensions could not be verified. Check your Windows display settings, then refresh.": "Не удалось проверить размеры экрана. Проверьте параметры дисплея Windows и обновите проверку.",
   "No eligible ordinary app window is visible. Open the intended app on the active desktop and retry.": "Не видно подходящих обычных окон приложений. Откройте нужное приложение на активном рабочем столе и повторите попытку.",
-  "Freefall could not verify a stable desktop frame. Keep the intended windows visible and retry.": "Freefall не удалось проверить стабильность кадра рабочего стола. Оставьте нужные окна видимыми и повторите попытку."
+  "Freefall could not verify a stable desktop frame. Keep the intended windows visible and retry.": "Freefall не удалось проверить стабильность кадра рабочего стола. Оставьте нужные окна видимыми и повторите попытку.",
+  "The runtime contains a redirected or cloud-linked path. Reinstall in an ordinary local folder.": "Компоненты приложения находятся по перенаправленному пути или в облачной папке. Переустановите в обычную локальную папку.",
+  "The runtime contains unexpected files, possibly from an earlier installation. Reinstall the verified build cleanly.": "Обнаружены посторонние файлы компонентов, возможно от предыдущей установки. Выполните чистую переустановку проверенной сборки.",
+  "The runtime file count is incorrect. Some required files may be missing. Reinstall the verified build.": "Количество файлов компонентов не совпадает с ожидаемым. Возможно, часть файлов отсутствует. Переустановите проверенную сборку.",
+  "Runtime files do not match the verified build. Reinstall the verified package.": "Файлы компонентов не совпадают с проверенной сборкой. Переустановите проверенный пакет.",
+  "The runtime cannot be read. Check normal user access to the local installation folder.": "Не удалось прочитать компоненты приложения. Проверьте обычный пользовательский доступ к локальной папке установки.",
+  "The bundled runtime manifest is invalid. Reinstall the verified build.": "Манифест встроенных компонентов недействителен. Переустановите проверенную сборку.",
+  "A runtime file changed during verification. Close Freefall and retry after the installation has finished.": "Файл компонента изменился во время проверки. Закройте Freefall и повторите после завершения установки.",
+  "The runtime folder layout is invalid. Reinstall the verified build in a normal local folder.": "Структура папки компонентов неверна. Переустановите проверенную сборку в обычную локальную папку.",
+  "Bundled runtime integrity verified.": "Целостность встроенных компонентов подтверждена.",
+  "Verify the bundled runtime against its recorded SHA-256 without executing it.": "Проверьте встроенные компоненты по сохранённой контрольной сумме SHA-256 без их запуска."
 }

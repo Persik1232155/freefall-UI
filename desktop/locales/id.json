@@ -729,5 +729,15 @@
   "Whole-desktop background control requires exactly one active display. Set Windows to one display, then refresh.": "Kendali seluruh desktop di latar belakang memerlukan tepat satu layar aktif. Atur Windows ke satu layar lalu segarkan.",
   "Screen dimensions could not be verified. Check your Windows display settings, then refresh.": "Dimensi layar tidak dapat diverifikasi. Periksa pengaturan layar Windows lalu segarkan.",
   "No eligible ordinary app window is visible. Open the intended app on the active desktop and retry.": "Tidak ada jendela aplikasi biasa yang memenuhi syarat. Buka aplikasi yang dituju di desktop aktif lalu coba lagi.",
-  "Freefall could not verify a stable desktop frame. Keep the intended windows visible and retry.": "Freefall tidak dapat memverifikasi bingkai desktop yang stabil. Pastikan jendela yang dituju terlihat lalu coba lagi."
+  "Freefall could not verify a stable desktop frame. Keep the intended windows visible and retry.": "Freefall tidak dapat memverifikasi bingkai desktop yang stabil. Pastikan jendela yang dituju terlihat lalu coba lagi.",
+  "The runtime contains a redirected or cloud-linked path. Reinstall in an ordinary local folder.": "Runtime berisi jalur yang dialihkan atau terhubung ke cloud. Instal ulang ke folder lokal biasa.",
+  "The runtime contains unexpected files, possibly from an earlier installation. Reinstall the verified build cleanly.": "Runtime berisi berkas tak terduga, mungkin dari instalasi sebelumnya. Instal ulang build terverifikasi secara bersih.",
+  "The runtime file count is incorrect. Some required files may be missing. Reinstall the verified build.": "Jumlah berkas runtime tidak sesuai. Berkas yang diperlukan mungkin hilang. Instal ulang build terverifikasi.",
+  "Runtime files do not match the verified build. Reinstall the verified package.": "Berkas runtime tidak cocok dengan build terverifikasi. Instal ulang paket terverifikasi.",
+  "The runtime cannot be read. Check normal user access to the local installation folder.": "Runtime tidak dapat dibaca. Periksa akses pengguna normal ke folder instalasi lokal.",
+  "The bundled runtime manifest is invalid. Reinstall the verified build.": "Manifest runtime bawaan tidak valid. Instal ulang build terverifikasi.",
+  "A runtime file changed during verification. Close Freefall and retry after the installation has finished.": "Berkas runtime berubah selama verifikasi. Tutup Freefall dan coba lagi setelah instalasi selesai.",
+  "The runtime folder layout is invalid. Reinstall the verified build in a normal local folder.": "Struktur folder runtime tidak valid. Instal ulang build terverifikasi di folder lokal biasa.",
+  "Bundled runtime integrity verified.": "Integritas runtime bawaan terverifikasi.",
+  "Verify the bundled runtime against its recorded SHA-256 without executing it.": "Verifikasi runtime bawaan berdasarkan SHA-256 yang tercatat tanpa menjalankannya."
 }

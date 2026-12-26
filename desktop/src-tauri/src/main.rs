@@ -31,6 +31,10 @@ fn windows_runtime_available() -> bool {
 
 fn main() {
     #[cfg(windows)]
+    if std::env::args_os().skip(1).eq(std::iter::once(std::ffi::OsString::from("--verify-installed-runtime"))) {
+        std::process::exit(if windows_core::verify_installed().is_ok(){0}else{2});
+    }
+    #[cfg(windows)]
     if windows_service_process::is_supervisor() { std::process::exit(if windows_service_process::supervisor().is_ok(){0}else{1}); }
     #[cfg(windows)]
     if !windows_runtime_available() { return; }

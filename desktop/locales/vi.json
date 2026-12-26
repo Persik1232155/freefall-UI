@@ -729,5 +729,15 @@
   "Whole-desktop background control requires exactly one active display. Set Windows to one display, then refresh.": "Điều khiển toàn bộ màn hình nền trong nền cần đúng một màn hình đang hoạt động. Chọn một màn hình trong Windows rồi làm mới.",
   "Screen dimensions could not be verified. Check your Windows display settings, then refresh.": "Không xác minh được kích thước màn hình. Hãy kiểm tra cài đặt màn hình Windows rồi làm mới.",
   "No eligible ordinary app window is visible. Open the intended app on the active desktop and retry.": "Không thấy cửa sổ ứng dụng thông thường phù hợp. Hãy mở ứng dụng cần dùng trên màn hình nền đang hoạt động rồi thử lại.",
-  "Freefall could not verify a stable desktop frame. Keep the intended windows visible and retry.": "Freefall không xác minh được khung hình màn hình nền ổn định. Hãy giữ các cửa sổ cần dùng hiển thị rồi thử lại."
+  "Freefall could not verify a stable desktop frame. Keep the intended windows visible and retry.": "Freefall không xác minh được khung hình màn hình nền ổn định. Hãy giữ các cửa sổ cần dùng hiển thị rồi thử lại.",
+  "The runtime contains a redirected or cloud-linked path. Reinstall in an ordinary local folder.": "Thành phần chạy chứa đường dẫn chuyển hướng hoặc liên kết đám mây. Hãy cài lại vào thư mục cục bộ thông thường.",
+  "The runtime contains unexpected files, possibly from an earlier installation. Reinstall the verified build cleanly.": "Thành phần chạy chứa tệp bất ngờ, có thể từ lần cài trước. Hãy cài mới sạch bản dựng đã xác minh.",
+  "The runtime file count is incorrect. Some required files may be missing. Reinstall the verified build.": "Số lượng tệp thành phần chạy không đúng. Có thể thiếu tệp cần thiết. Hãy cài lại bản dựng đã xác minh.",
+  "Runtime files do not match the verified build. Reinstall the verified package.": "Tệp thành phần chạy không khớp bản dựng đã xác minh. Hãy cài lại gói đã xác minh.",
+  "The runtime cannot be read. Check normal user access to the local installation folder.": "Không đọc được thành phần chạy. Hãy kiểm tra quyền truy cập người dùng thông thường vào thư mục cài đặt cục bộ.",
+  "The bundled runtime manifest is invalid. Reinstall the verified build.": "Bản kê thành phần chạy đi kèm không hợp lệ. Hãy cài lại bản dựng đã xác minh.",
+  "A runtime file changed during verification. Close Freefall and retry after the installation has finished.": "Tệp thành phần chạy đã thay đổi khi xác minh. Hãy đóng Freefall rồi thử lại sau khi cài đặt hoàn tất.",
+  "The runtime folder layout is invalid. Reinstall the verified build in a normal local folder.": "Cấu trúc thư mục thành phần chạy không hợp lệ. Hãy cài lại bản dựng đã xác minh vào thư mục cục bộ thông thường.",
+  "Bundled runtime integrity verified.": "Đã xác minh tính toàn vẹn thành phần chạy đi kèm.",
+  "Verify the bundled runtime against its recorded SHA-256 without executing it.": "Xác minh thành phần chạy đi kèm bằng SHA-256 đã ghi mà không thực thi."
 }

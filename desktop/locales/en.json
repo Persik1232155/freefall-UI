@@ -729,5 +729,15 @@
   "Whole-desktop background control requires exactly one active display. Set Windows to one display, then refresh.": "Whole-desktop background control requires exactly one active display. Set Windows to one display, then refresh.",
   "Screen dimensions could not be verified. Check your Windows display settings, then refresh.": "Screen dimensions could not be verified. Check your Windows display settings, then refresh.",
   "No eligible ordinary app window is visible. Open the intended app on the active desktop and retry.": "No eligible ordinary app window is visible. Open the intended app on the active desktop and retry.",
-  "Freefall could not verify a stable desktop frame. Keep the intended windows visible and retry.": "Freefall could not verify a stable desktop frame. Keep the intended windows visible and retry."
+  "Freefall could not verify a stable desktop frame. Keep the intended windows visible and retry.": "Freefall could not verify a stable desktop frame. Keep the intended windows visible and retry.",
+  "The runtime contains a redirected or cloud-linked path. Reinstall in an ordinary local folder.": "The runtime contains a redirected or cloud-linked path. Reinstall in an ordinary local folder.",
+  "The runtime contains unexpected files, possibly from an earlier installation. Reinstall the verified build cleanly.": "The runtime contains unexpected files, possibly from an earlier installation. Reinstall the verified build cleanly.",
+  "The runtime file count is incorrect. Some required files may be missing. Reinstall the verified build.": "The runtime file count is incorrect. Some required files may be missing. Reinstall the verified build.",
+  "Runtime files do not match the verified build. Reinstall the verified package.": "Runtime files do not match the verified build. Reinstall the verified package.",
+  "The runtime cannot be read. Check normal user access to the local installation folder.": "The runtime cannot be read. Check normal user access to the local installation folder.",
+  "The bundled runtime manifest is invalid. Reinstall the verified build.": "The bundled runtime manifest is invalid. Reinstall the verified build.",
+  "A runtime file changed during verification. Close Freefall and retry after the installation has finished.": "A runtime file changed during verification. Close Freefall and retry after the installation has finished.",
+  "The runtime folder layout is invalid. Reinstall the verified build in a normal local folder.": "The runtime folder layout is invalid. Reinstall the verified build in a normal local folder.",
+  "Bundled runtime integrity verified.": "Bundled runtime integrity verified.",
+  "Verify the bundled runtime against its recorded SHA-256 without executing it.": "Verify the bundled runtime against its recorded SHA-256 without executing it."
 }
