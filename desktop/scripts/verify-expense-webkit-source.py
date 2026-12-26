@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Source-renderer accessibility probe. Real GTK WebKit, synthetic IPC only."""
-import json,os,pathlib,re,select,signal,subprocess,sys,time,unicodedata
+import csv,io,itertools,json,os,pathlib,re,select,signal,subprocess,sys,time,unicodedata
 from gi.repository import Gio,GLib
 import verify_native_accessibility as access
 
@@ -76,11 +76,75 @@ def norm_ocr(s):return ''.join(c for c in unicodedata.normalize('NFKC',s).casefo
 def within(rect,outer):
  x,y,w,h=rect;a,b,c,d=outer;return w>0 and h>0 and a<=x and b<=y and x+w<=a+c and y+h<=b+d
 def center(rect):x,y,w,h=rect;return x+w//2,y+h//2
-def ocr(rect,lang):
- x,y,w,h=rect;assert within(rect,(0,0,W,H))
- png=subprocess.check_output(['import','-window','root','-crop',f'{w}x{h}+{x}+{y}','+repage','-resize','300%','-colorspace','gray','png:-'],timeout=15)
- value=subprocess.check_output(['tesseract','stdin','stdout','-l',lang,'--psm','6'],input=png,stderr=subprocess.DEVNULL,timeout=15).decode()
- return norm_ocr(value)
+def disjoint(a,b):
+ x,y,w,h=a;i,j,u,v=b;return x+w<=i or i+u<=x or y+h<=j or j+v<=y
+def merge_hits(dst,src):
+ for rect in src:
+  x,y=center(rect)
+  if not any(not disjoint(rect,q) and abs(x-center(q)[0])<=8 and abs(y-center(q)[1])<=8 for q in dst):dst.append(rect)
+def ocr_matches(root,region,lang,names,modes=(6,11)):
+ x,y,w,h=region;assert within(region,(0,0,W,H))
+ png=subprocess.check_output(['convert','-','-crop',f'{w}x{h}+{x}+{y}','+repage','-resize','300%','-colorspace','gray','-contrast-stretch','1%x1%','png:-'],input=root,timeout=15)
+ phrases={name:norm_ocr(name) for name in names};found={name:[] for name in names};ocr_lang=lang if lang=='eng' else lang+'+eng'
+ for mode in modes:
+  raw=subprocess.check_output(['tesseract','stdin','stdout','-l',ocr_lang,'--psm',str(mode),'tsv'],input=png,stderr=subprocess.DEVNULL,timeout=20).decode()
+  lines={}
+  for row in csv.DictReader(io.StringIO(raw),delimiter='\t'):
+   if row.get('text','').strip() and row.get('level')=='5':
+    lines.setdefault(tuple(row[k] for k in ('block_num','par_num','line_num')),[]).append(row)
+  for line in lines.values():
+   for a in range(len(line)):
+    for name,needle in phrases.items():
+     text=''
+     for b in range(a,min(a+16,len(line))):
+      text+=norm_ocr(line[b]['text'])
+      if not text or not needle.startswith(text):break
+      if text==needle:
+       nodes=line[a:b+1];left=min(int(n['left']) for n in nodes);top=min(int(n['top']) for n in nodes);right=max(int(n['left'])+int(n['width']) for n in nodes);bottom=max(int(n['top'])+int(n['height']) for n in nodes)
+       rect=(x+left//3,y+top//3,(right+2)//3-left//3,(bottom+2)//3-top//3)
+       if within(rect,region):merge_hits(found[name],[rect])
+       break
+ return found
+def visual_pairs(found,names,groups,values):
+ evidence=[];painted=[]
+ for i,(group,status) in enumerate(zip(groups,values)):
+  vx,vy=center(status);gx,gy,gw,gh=group
+  vals=[r for r in found[names[2]] if within((center(r)[0],center(r)[1],1,1),status)]
+  captions=[r for r in found[names[i]] if gx-8<=center(r)[0]<gx+gw+8 and 0<vy-center(r)[1]<=70 and abs(vx-center(r)[0])<=90 and disjoint(r,status)]
+  evidence.append({'group':i,'captionMatch':len(captions)==1,'valueMatch':len(vals)==1,'captionRects':captions,'valueRects':vals})
+  if len(captions)==len(vals)==1:painted.extend((captions[0],vals[0]))
+ ok=len(painted)==4 and all(disjoint(a,b) for a,b in itertools.combinations(painted,2))
+ return ok,evidence
+def check_painted_cost(locale,stage,lang,names,groups,values,region):
+ print('SOURCE_WEBKIT_COST_GEOMETRY '+json.dumps({'locale':locale,'stage':stage,'ownedGroupRects':groups,'distinctValueRects':values,'rootRegion':region},separators=(',',':')),flush=True)
+ assert disjoint(*groups) and disjoint(*values),'source_AX_groups_or_values_overlap'
+ root=subprocess.check_output(['import','-window','root','png:-'],timeout=15)
+ found=ocr_matches(root,region,lang,names);ok,evidence=visual_pairs(found,names,groups,values)
+ report={'locale':locale,'stage':stage,'ownedGroupRects':groups,'distinctValueRects':values,'rootRegion':region,'rootPairs':evidence,'rootNonoverlap':ok,'recognizedExpectedRects':[found[name] for name in names]}
+ print('SOURCE_WEBKIT_COST_OCR_OBSERVATION '+json.dumps(report,separators=(',',':')),flush=True)
+ if ok:return
+ # Second bounded pass: crop around the independently named groups and their status rects,
+ # including a fixed 70px above the value for a caption not included in AX extents.
+ rx,ry,rw,rh=region;boxes=[]
+ for group,status in zip(groups,values):
+  x,y,w,h=group;a,b,c,d=status
+  l=max(rx,min(x,a)-12);t=max(ry,min(y,b-70));r=min(rx+rw,max(x+w,a+c)+12);bottom=min(ry+rh,max(y+h,b+d)+8)
+  boxes.append((l,t,r-l,bottom-t))
+ if all(within(box,region) for box in boxes) and disjoint(*boxes):
+  for i,box in enumerate(boxes):
+   partial=ocr_matches(root,box,lang,[names[i],names[2]])
+   for name,rects in partial.items():merge_hits(found[name],rects)
+  ok,evidence=visual_pairs(found,names,groups,values)
+  if not ok:
+   # Last bounded single-line fallback, anchored to the observed value and disjoint from it.
+   for i,box in enumerate(boxes):
+    x,y,w,h=box;a,b,c,d=values[i]
+    for name,crop in ((names[i],(x,y,w,b-y)),(names[2],(x,b,w,d))):
+     if within(crop,box):
+      partial=ocr_matches(root,crop,lang,[name],modes=(7,));merge_hits(found[name],partial[name])
+   ok,evidence=visual_pairs(found,names,groups,values)
+ print('SOURCE_WEBKIT_COST_OCR_FALLBACK '+json.dumps({'locale':locale,'stage':stage,'fallbackRegions':boxes,'pairs':evidence,'nonoverlap':ok,'recognizedExpectedRects':[found[name] for name in names]},separators=(',',':')),flush=True)
+ assert ok,'source_group_OCR_mismatch:'+stage
 def drive(locale):
  labels=json.loads((LOCALE/(locale+'.json')).read_text());lang=LANGS[locale]
  translate=lambda k:labels[k]
@@ -133,8 +197,7 @@ def drive(locale):
     if len(set(pairs))!=2:return None
     return g,pairs
    groups,values=wait(observable,'source_owned_cost_groups_missing:'+stage,30)
-   for i,group in enumerate(groups):
-    text=ocr(group,lang);assert norm_ocr(names[i]) in text and norm_ocr(value) in text,'source_group_OCR_mismatch:'+stage
+   check_painted_cost(locale,stage,lang,names,groups,values,region)
    print('SOURCE_WEBKIT_COST_AX_PASS '+json.dumps({'locale':locale,'stage':stage,'ownedGroupRects':groups,'distinctValueRects':values,'exactUnicodeNames':True,'independentOCR':True},separators=(',',':')),flush=True)
   def start(run):
    prompt='Synthetic expense task '+str(run)
