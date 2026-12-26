@@ -214,6 +214,7 @@ pub struct Client<T: Transport> {
     desktop_table: Option<String>,
     desktop_task_sent: bool,
     desktop_force_frame: bool,
+    desktop_visual_fault: bool,
 }
 
 impl<T: Transport> Client<T> {
@@ -250,6 +251,7 @@ impl<T: Transport> Client<T> {
             desktop_table: None,
             desktop_task_sent: false,
             desktop_force_frame: true,
+            desktop_visual_fault: false,
         }
     }
 
@@ -260,7 +262,7 @@ impl<T: Transport> Client<T> {
     }
     pub fn desktop_run_id(&self)->Option<u64>{self.desktop.as_ref().map(DesktopSession::run_id)}
     fn desktop_now(&self)->u64{self.started.elapsed().as_millis().min(u128::from(u64::MAX))as u64}
-    fn desktop_revoke(&mut self){if let Some(d)=self.desktop.as_mut(){d.revoke()}self.desktop_table=None;self.desktop_force_frame=true;}
+    fn desktop_revoke(&mut self){if let Some(d)=self.desktop.as_mut(){d.revoke()}if let Some(g)=self.ghost.as_mut(){g.invalidate()}self.desktop_table=None;self.desktop_force_frame=true;}
     pub fn approve_desktop_recipients(&mut self,approval:FreshDesktopRecipients,timeout:Duration)->Result<(),String>{
         let event=self.desktop.as_mut().ok_or("desktop_scope_not_requested")?.request_ack(approval)?;
         self.send(ev::DESKTOP_CONSENT,&event)?;
@@ -382,7 +384,7 @@ impl<T: Transport> Client<T> {
         Err(format!("{NOT_OURS} (no session.created from the brain)"))
     }
 
-    pub(crate) fn enable_ghost(&mut self){if self.cfg.owner_token.is_some()&&self.session.is_some()&&self.cfg.mode!=Mode::Drive&&self.cfg.scope.binding().is_some(){self.ghost=crate::ghost::Observer::from_env(self.cfg.platform.as_deref());}}
+    pub(crate) fn enable_ghost(&mut self){let desktop=self.cfg.platform.as_deref()==Some("linux")&&self.desktop.as_ref().is_some_and(DesktopSession::permitted);if self.cfg.owner_token.is_some()&&self.session.is_some()&&self.cfg.mode!=Mode::Drive&&(self.cfg.scope.binding().is_some()||desktop){self.ghost=crate::ghost::Observer::from_env(self.cfg.platform.as_deref());}}
 
     pub fn send_text(&mut self, text: &str) -> Result<(), String> {
         if let Some(d)=self.desktop.as_ref(){if !d.permitted()||d.observation().is_none()||self.desktop_task_sent||self.stopped{return Err("desktop_consent_or_frame_required".into())}self.desktop_task_sent=true;}
@@ -462,6 +464,7 @@ impl<T: Transport> Client<T> {
     }
 
     fn capture_desktop_once(&mut self,force:bool)->Result<bool,String>{
+        if self.desktop_visual_fault{return Err("desktop_visual_unverified".into())}
         if self.stopped||!self.desktop.as_ref().is_some_and(DesktopSession::permitted){return Err("desktop_consent_required".into())}
         if self.poll_user()?!=Decision::Ignore||self.stopped{return Err("desktop_scope_revoked".into())}
         self.b.capture.refresh();let display=self.cfg.scope.display();let bounds=self.b.capture.display_bounds(display).ok_or("unknown display")?;
@@ -542,7 +545,7 @@ impl<T: Transport> Client<T> {
             if let BrainEvent::DesktopConsentAccepted(consent)=event{self.desktop.as_mut().ok_or("desktop_scope_not_requested")?.accept_ack(env.session.as_deref().ok_or("desktop_session_mismatch")?,consent)?;return Ok(Some(BrainEvent::DesktopConsentAccepted(consent)))}
             if !self.desktop.as_ref().is_some_and(DesktopSession::permitted)&&matches!(event,BrainEvent::Commands(_)|BrainEvent::ConfirmRequest(_)|BrainEvent::AxQuery(_)){self.desktop_revoke();return Err("desktop_consent_required".into())}
         }
-        if matches!(&event,BrainEvent::Other(kind) if kind=="computer.safety.started"||kind=="computer.safety.finished"){if let Some(g)=self.ghost.as_mut(){g.envelope(&text,self.session.as_deref());}}
+        if self.desktop.is_none()&&matches!(&event,BrainEvent::Other(kind) if kind=="computer.safety.started"||kind=="computer.safety.finished"){if let Some(g)=self.ghost.as_mut(){g.envelope(&text,self.session.as_deref());}}
         self.handle(&event)?;
         Ok(Some(event))
     }
@@ -671,7 +674,27 @@ impl<T: Transport> Client<T> {
         }
     }
 
+    fn desktop_visual(&mut self,c:&WireCommand,sequence:u32,display:u32,mapping:Mapping,expected:&crate::desktop_scope::DesktopSnapshot,target:crate::desktop_scope::DesktopTarget,point:(f64,f64)){
+        if self.ghost.is_none()||self.stopped||!self.desktop.as_ref().is_some_and(DesktopSession::permitted){return}
+        let Ok(live)=self.b.capture.desktop_snapshot(display,mapping.region)else{return};if &live!=expected{return}
+        if !self.ghost.as_mut().is_some_and(|g|g.desktop_applied(c,sequence,display,mapping,&live,target,point,self.b.probe.as_ref())){return}
+        let display_until=Instant::now()+Duration::from_millis(900);
+        while Instant::now()<display_until{
+            if !matches!(self.poll_user(),Ok(Decision::Ignore))||self.stopped||!self.desktop.as_ref().is_some_and(DesktopSession::permitted){self.desktop_revoke();return}
+            std::thread::sleep(display_until.saturating_duration_since(Instant::now()).min(Duration::from_millis(25)));
+        }
+        let Some(sequence)=self.ghost.as_mut().and_then(|g|g.desktop_clear())else{self.desktop_visual_fault=true;return};
+        let deadline=Instant::now()+Duration::from_millis(400);
+        while Instant::now()<deadline{
+            if !matches!(self.poll_user(),Ok(Decision::Ignore))||self.stopped||!self.desktop.as_ref().is_some_and(DesktopSession::permitted){self.desktop_revoke();return}
+            if self.ghost.as_ref().is_some_and(|g|g.desktop_hidden(sequence)){return}
+            std::thread::sleep(deadline.saturating_duration_since(Instant::now()).min(Duration::from_millis(25)));
+        }
+        self.desktop_visual_fault=true;
+    }
+
     fn run_desktop(&mut self,c:&WireCommand,line:&Line)->Result<Value,String>{
+        if self.desktop_visual_fault{return Err("desktop_visual_unverified".into())}
         if self.stopped||!self.desktop_task_sent||!self.desktop.as_ref().is_some_and(DesktopSession::permitted){return Err("desktop_consent_required".into())}
         if c.mode!=Some(Mode::Background){return Err("desktop_action_unsupported".into())}
         let sequence=c.frame_seq.ok_or("stale_target")?;
@@ -708,7 +731,7 @@ impl<T: Transport> Client<T> {
                 self.b.ax.act_desktop(&ticket,&current,&action,mapping,&expected)
             })();self.desktop_force_frame=true;
             let completed=self.desktop.as_mut().ok_or("desktop_scope_not_requested")?.finish_dispatch(ticket,posted.is_ok());
-            let via=posted?;completed?;return Ok(json!({"via":via}))
+            let via=posted?;completed?;self.desktop_visual(c,sequence,display,mapping,&expected,entry.target,center);return Ok(json!({"via":via}))
         }
         let events=plan::plan(line,&mapping)?;
         let kind=match line{Line::Click{..}=>DesktopActionKind::Click,Line::Scroll{..}=>DesktopActionKind::Scroll,Line::Type{text} if !text.is_empty()&&text.chars().count()<=128&&!text.chars().any(|c|c.is_control())=>DesktopActionKind::Keyboard,_=>return Err("desktop_action_unsupported".into())};
@@ -737,6 +760,7 @@ impl<T: Transport> Client<T> {
                 let now=self.desktop_now();let _=self.desktop.as_mut().ok_or("desktop_scope_not_requested")?.attest_keyboard_focus(sequence,focus,&live,self.b.probe.as_ref(),now);
             }
         }
+        if kind!=DesktopActionKind::Keyboard{if let Some(point)=points.last().copied(){self.desktop_visual(c,sequence,display,mapping,&expected,target,point);}}
         Ok(json!({"via":via}))
     }
 

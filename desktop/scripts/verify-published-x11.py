@@ -1,0 +1,237 @@
+import os,sys,pathlib,subprocess,time,socket,urllib.request,json,base64,secrets,threading,http.server,re,select,signal
+from urllib.parse import quote
+from verify_direct_ui import DirectUI
+from verify_task_controls import TaskControls
+from verify_native_accessibility import actual_controls,actual_visible_text,descendants
+from verify_owned_task import OwnedTask
+from verify_prompt_envelope import decode_user,fixture_rows
+from verify_desktop_ghost_live import DesktopGhostMonitor,verify_capture_exclusion
+from gi.repository import Gio,GLib
+root=pathlib.Path(os.environ['FREEFALL_VERIFY_ROOT']);home=pathlib.Path(os.environ['HOME']);assert home==root/'home' and os.geteuid()!=0 and os.environ.get('DISPLAY')
+assert {l.split(':',1)[0].strip() for l in pathlib.Path('/proc/net/dev').read_text().splitlines()[2:] if ':' in l}=={'lo'}
+assert all(l.split()[0]=='lo' for l in pathlib.Path('/proc/net/route').read_text().splitlines()[1:] if l.strip())
+proof=root/'proof';proof.mkdir(exist_ok=True);(home/'Downloads').mkdir(exist_ok=True,mode=0o700)
+(home/'config/user-dirs.dirs').write_text('XDG_DOWNLOAD_DIR="$HOME/Downloads"\n')
+session=Gio.bus_get_sync(Gio.BusType.SESSION,None)
+session.call_sync('org.a11y.Bus','/org/a11y/bus','org.freedesktop.DBus.Properties','Set',GLib.Variant('(ssv)',('org.a11y.Status','IsEnabled',GLib.Variant('b',True))),None,Gio.DBusCallFlags.NONE,4000,None)
+app_path=os.environ['FREEFALL_VERIFY_APP'];phase=os.environ.get('FREEFALL_VERIFY_PHASE','full');wire='freefall-local-vision' if phase=='real' else 'synthetic-migrated-vision';alias='migration-fixture/claude-fable-5-1@default';key='synthetic-fixture-key';endpoint='http://127.0.0.1:18085/v1'
+calls=[];errors=[];real_proc=None;real_port=None;held=threading.Event();peer_closed=threading.Event();state_mode='deny';ghost_rects=[];state_files=[root/'a.json',root/'b.json'];initial={'count':0}
+class Gateway(http.server.BaseHTTPRequestHandler):
+ def log_message(self,*a):pass
+ def do_GET(self):
+  if self.path!='/v1/models' or self.headers.get('Authorization')!='Bearer '+key:return self.send_error(404)
+  self.send_response(200);self.send_header('Content-Type','application/json');self.end_headers();self.wfile.write(json.dumps({'data':[{'id':wire}]}).encode())
+ def do_POST(self):
+  try:
+   assert state_mode!='deny','provider_before_consent';n=int(self.headers.get('Content-Length','0'));assert 0<n<16*1024*1024
+   body=json.loads(self.rfile.read(n));assert self.path=='/v1/chat/completions' and self.headers.get('Authorization')=='Bearer '+key and body['model']==wire and body.get('stream') is True and not body.get('tools')
+   decoded=decode_user(body['messages'][-1],require_managed=False);assert decoded['images']>=1
+   if phase in ('candidate','real') and ghost_rects:verify_capture_exclusion(body['messages'][-1],ghost_rects)
+   if state_mode=='real':
+    assert real_port and len(calls)<3,'bounded_actual_model_request_limit'
+    req=urllib.request.Request('http://127.0.0.1:'+str(real_port)+'/v1/chat/completions',data=json.dumps(body).encode(),headers={'Authorization':'Bearer '+key,'Content-Type':'application/json'},method='POST')
+    receipt={'stage':'real','images':decoded['images'],'completed':False,'text_delta':False,'finish':False};calls.append(receipt)
+    with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req,timeout=60) as response:
+     assert response.status==200;self.send_response(200);self.send_header('Content-Type','text/event-stream');self.end_headers()
+     for line in response:
+      assert len(line)<=2*1024*1024
+      if line.startswith(b'data: '):
+       raw=line[6:].strip()
+       if raw==b'[DONE]':receipt['completed']=True
+       elif raw:
+        event=json.loads(raw);choices=event.get('choices') or []
+        for choice in choices:
+         receipt['text_delta']|=bool((choice.get('delta') or {}).get('content'));receipt['finish']|=choice.get('finish_reason') is not None
+      self.wfile.write(line);self.wfile.flush()
+    print('ACTUAL_LOCAL_MODEL_RECEIPT '+json.dumps(receipt,separators=(',',':')),flush=True);return
+   if state_mode=='hold':
+    calls.append({'stage':'hold','images':decoded['images']});held.set();end=time.monotonic()+35
+    while time.monotonic()<end:
+     try:r,_,_=select.select([self.connection],[],[],.05);closed=bool(r and self.connection.recv(1,socket.MSG_PEEK|socket.MSG_DONTWAIT)==b'')
+     except (ConnectionResetError,BrokenPipeError,OSError):closed=True
+     if closed:peer_closed.set();return
+    raise RuntimeError('held_peer_not_closed')
+   assert state_mode=='action';rows=fixture_rows(decoded['text']);counts=[json.loads(p.read_text())['count'] for p in state_files];assert all(c in (0,1) for c in counts)
+   if counts==[1,1]:out='done "Two synthetic fixtures verified"\n';verb='done'
+   else:
+    name='Fixture A action' if counts[0]==0 else 'Fixture B action';hits=[r for r in rows if r['role']=='button' and r['name']==name];assert len(hits)==1,'missing_exact_fixture_id';out=f"press #{hits[0]['id']}\n";verb=name
+   calls.append({'stage':verb,'images':decoded['images']});self.send_response(200);self.send_header('Content-Type','text/event-stream');self.end_headers()
+   for delta,reason in [({'role':'assistant','content':out},None),({},'stop')]:self.wfile.write(('data: '+json.dumps({'id':'synthetic','object':'chat.completion.chunk','created':0,'model':wire,'choices':[{'index':0,'delta':delta,'finish_reason':reason}]})+'\n\n').encode());self.wfile.flush()
+   self.wfile.write(b'data: [DONE]\n\n');self.wfile.flush()
+  except Exception as e:
+   errors.append(type(e).__name__+':'+str(e)[:80]);self.send_error(400,'Synthetic fixture rejected')
+server=http.server.ThreadingHTTPServer(('127.0.0.1',18085),Gateway);threading.Thread(target=server.serve_forever,daemon=True).start()
+app=None;wid=None;pid=None;ui=None;tc=None;fixtures=[];proof_data={};stage='setup'
+def command(*args,**kw):return subprocess.run(args,check=True,timeout=35,**kw)
+def xd(*args):return command('xdotool',*map(str,args),stdout=subprocess.PIPE,text=True).stdout.strip()
+def wait_for(fn,timeout=30,message='bounded condition unavailable'):
+ end=time.monotonic()+timeout
+ while time.monotonic()<end:
+  try:
+   r=fn()
+   if r:return r
+  except (subprocess.CalledProcessError,IndexError,ValueError,GLib.Error):pass
+  time.sleep(.25)
+ raise RuntimeError(message)
+def exact_text(labels,region=(0,0,1240,810),timeout=35):
+ def seen():
+  if app.poll() is not None:raise RuntimeError('app_exited')
+  a=actual_visible_text(pid,labels,region);return a['owned_access_roots']>0 and all(a['matches'].values())
+ wait_for(seen,timeout,'visible_text:'+','.join(labels));print('Actual owned visible text: '+','.join(labels),flush=True)
+def click_label(label,region=(0,0,1240,810),timeout=15):
+ pt=ui.actual_hit(label,region,timeout);ui.click(*pt);return pt
+def modal(title,action):
+ tc.text([title],timeout=45)
+ if action=='Cancel':tc.action('Cancel',(380,100,480,650),timeout=15);return
+ try:pt=tc.action_target(action,(380,100,480,650),timeout=5)
+ except RuntimeError:pt=tc.primary_after_cancel(tc.action_rect('Cancel',(380,100,480,650)))
+ ui.click(*pt);print('Actual modal action '+action+' on '+title,flush=True)
+def cleanup(p):
+ if p is None:return
+ if p.poll() is None:
+  try:os.killpg(p.pid,signal.SIGTERM)
+  except ProcessLookupError:pass
+  try:p.wait(7)
+  except subprocess.TimeoutExpired:os.killpg(p.pid,signal.SIGKILL);p.wait(5)
+def start_app():
+ global app,wid,pid,ui,tc
+ with (proof/'app.log').open('ab') as log:app=subprocess.Popen([app_path],cwd=root,stdout=log,stderr=subprocess.STDOUT,start_new_session=True)
+ def find():
+  cand=xd('search','--onlyvisible','--name','^(Freefall|Freefall Desktop)$').split()
+  for w in cand[::-1]:
+   props=command('xprop','-id',w,'_NET_WM_PID',stdout=subprocess.PIPE,text=True).stdout;m=re.search(r'= (\d+)',props)
+   if m and int(m[1]) in descendants(app.pid):return w,int(m[1])
+ wid,pid=wait_for(find,80,'published_launch_window_unavailable');xd('windowmap',wid);xd('windowraise',wid);xd('windowmove',wid,0,0);xd('windowsize',wid,1240,810);xd('windowfocus',wid);ui=DirectUI(proof,pid);tc=TaskControls(ui);time.sleep(2)
+ exact_text(['Assistant','New task'],timeout=60);print('PUBLISHED_NATIVE_LAUNCH_PASS '+json.dumps({'window_pid':pid,'installed':phase.startswith('arch'),'actual_owned_window':True}),flush=True)
+def diag(require_integrity=True):
+ click_label('Diagnostics',(0,90,244,695));exact_text(['System check','Bundled Freefall engine','Local health','Engine integrity'])
+ if require_integrity:click_label('Verify',(235,80,1005,700));exact_text(['matches its expected SHA-256'],timeout=40)
+ click_label('Copy report',(235,0,1005,90));text=wait_for(lambda:ui.clipboard() if 'Freefall Desktop 0.5.8' in ui.clipboard() else None,10,'diagnostic_report_unavailable')
+ if require_integrity:assert 'Integrity: verified' in text
+ assert 'Core: available' in text and 'Display: x11' in text and 'Display available: yes' in text and key not in text
+ fields={k:v for k,v in (line.split(': ',1) for line in text.splitlines() if ': ' in line) if k in ('Task active','Current task run','Current task terminal run','Current task terminal outcome','Integrity','Model configured','Global shortcut registered')};print('PUBLISHED_DIAGNOSTICS_PASS '+json.dumps(fields),flush=True)
+ click_label('Assistant',(0,90,244,695));return fields
+def fresh():
+ xd('key','--clearmodifiers','ctrl+n');exact_text(['Assistant'])
+def start_task(prompt,model_expected=None):
+ tc.input('Your task',prompt,timeout=15);xd('key','--clearmodifiers','ctrl+Return');tc.text(['Start task?','Whole-desktop background control','Entire screen'],timeout=40)
+ if model_expected:tc.text([model_expected],timeout=15)
+ tc.start_action();print('Actual composer accepted explicit visible Start',flush=True)
+def owned():
+ t=OwnedTask(pid);wait_for(lambda:(s:=t.poll())['observed_both'] and s['live_brain'] and s['live_client'],24,'owned_original_brain_client_not_attested');return t
+def quiet(t,timeout=60):wait_for(lambda:t.poll()['quiet_after_both'],timeout,'owned_task_did_not_quiet')
+def pointer_xy():return tuple((k,v) for line in xd('getmouselocation','--shell').splitlines() if '=' in line for k,v in [line.split('=',1)] if k in ('X','Y'))
+def no_posts():assert not calls and not errors,'unexpected_provider_requests'
+def setup_opencode():
+ cli=home/'.local/bin/opencode';assert cli.is_file() and '2.6.7' in subprocess.check_output([str(cli),'--version'],text=True)
+ cfg=home/'config/opencode/opencode.json';model={'modelID':wire,'package':'@opencode/ai/providers/openai-compatible','name':'Synthetic migration vision','type':'chat','capabilities':{'tools':True,'input':['text','image'],'output':['text'],'temperature':False},'limit':{'context':16384,'output':512}}
+ conf={'model':alias,'automations':False,'snapshots':False,'plugins':[],'providers':{'migration-fixture':{'name':'Synthetic migration gateway','package':'@opencode/ai/providers/openai-compatible','env':['SYNTH_FIXTURE_KEY'],'settings':{'baseURL':endpoint},'models':{'claude-fable-5-1@default':model}}}}
+ cfg.write_text(json.dumps(conf));cfg.chmod(0o600);project=home/'project';project.mkdir(exist_ok=True);pw=secrets.token_urlsafe(32);port=18096;auth='Basic '+base64.b64encode(('opencode:'+pw).encode()).decode();op=urllib.request.build_opener(urllib.request.ProxyHandler({}));q='?location[directory]='+quote(str(project),safe='')
+ def req(method,path,body=None):
+  x=urllib.request.Request('http://127.0.0.1:'+str(port)+path,data=None if body is None else json.dumps(body).encode(),headers={'Authorization':auth,'Content-Type':'application/json'},method=method)
+  with op.open(x,timeout=4) as f:
+   raw=f.read();return json.loads(raw) if raw else None
+ p=subprocess.Popen([str(cli),'serve','--hostname','127.0.0.1','--port',str(port),'--log-level','none'],cwd=project,env={**os.environ,'OPENCODE_SERVER_PASSWORD':pw},stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
+ try:
+  for _ in range(100):
+   try:
+    if req('GET','/api/info')['version']=='2.6.7':break
+   except Exception:time.sleep(.2)
+  else:raise RuntimeError('official_synthetic_service_unavailable')
+  for _ in range(50):
+   try:req('GET','/api/integration/migration-fixture'+q);break
+   except Exception:time.sleep(.2)
+  else:raise RuntimeError('synthetic_integration_unavailable')
+  req('POST','/api/integration/migration-fixture/connect/key'+q,{'key':key,'label':'Synthetic local test credential'});assert req('GET','/api/integration/migration-fixture'+q)['data']['connections'][0]['method']=='key'
+ finally:cleanup(p)
+ db=home/'data/opencode/opencode.db'
+ if db.is_file():db.chmod(0o600)
+def opencode_select():
+ click_label('OpenCode sync',(0,90,244,695));exact_text(['Enable synchronization']);click_label('Enable synchronization',(235,80,1005,700));modal('Connect OpenCode','Connect OpenCode');exact_text(['OpenCode connected'],timeout=75)
+ click_label('Assistant',(0,90,244,695))
+ def model_button():
+  a=ui.access(['Select model','OpenCode',alias]);hits=[h for h in a['hits'] if 'Action' in h.get('interfaces',[]) and h['enabled'] and h['showing'] and len(h['rect'])==4 and h['rect'][2]>0 and h['rect'][3]>0 and 235<=h['rect'][0]+h['rect'][2]//2<1240 and 0<=h['rect'][1]+h['rect'][3]//2<810]
+  unique={tuple(h['rect']):h for h in hits};ordered=sorted(unique.values(),key=lambda h:h['rect'][1]+h['rect'][3]//2)
+  if len(ordered)==1 or len(ordered)==2 and ordered[1]['rect'][1]>ordered[0]['rect'][1]+ordered[0]['rect'][3]:
+   h=ordered[-1];print('Synthetic exact composer model control '+json.dumps({'label':h['label'],'role':h['role'],'rect':h['rect'],'matching_actions':len(ordered)}),flush=True);return (h['rect'][0]+h['rect'][2]//2,h['rect'][1]+h['rect'][3]//2)
+  return None
+ try:pt=wait_for(model_button,10,'owned_model_picker_button_unavailable')
+ except RuntimeError:
+  a=ui.access(['Select model','OpenCode',alias]);print('Synthetic model control evidence '+json.dumps(a),flush=True);raise
+ ui.click(*pt);tc.input('Search models or providers','Synthetic migration vision',timeout=15);exact_text(['Synthetic migration vision',alias],timeout=45);xd('key','Return');exact_text([alias],timeout=60);print('PUBLISHED_OPENCODE_MODEL_SELECTION_PASS '+json.dumps({'exact_synthetic_reference':True,'actual_owned_picker':True,'installed_version':'2.6.7'}),flush=True)
+def start_real_model():
+ global real_proc,real_port
+ import hashlib
+ assets=pathlib.Path(os.environ['FREEFALL_VISION_ASSETS']);runtime=assets/'llama-b10688';model=assets/'Qwen3VL-2B-Instruct-Q4_K_M.gguf';projector=assets/'mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf'
+ for f,size,sha in ((model,1107409952,'089d75c52f4b7ffc56ba998ffc50aae89fcafc755f9e7208aacca281dca6c2ae'),(projector,445053216,'f9a68fabba69c3b81e153367b2c7521030b0fa8bb0de400c9599c8e6725f9c82')):
+  assert f.is_file() and not f.is_symlink() and f.stat().st_size==size
+  with f.open('rb') as reader:assert hashlib.file_digest(reader,'sha256').hexdigest()==sha
+ with socket.socket() as sock:sock.bind(('127.0.0.1',0));real_port=sock.getsockname()[1]
+ k=root/'local-test-model.key';k.write_text(key);k.chmod(0o600)
+ args=[str(runtime/'llama-server'),'-m',str(model),'--mmproj',str(projector),'--alias',wire,'--host','127.0.0.1','--port',str(real_port),'--api-key-file',str(k),'--offline','--no-webui','--no-agent','--no-webui-mcp-proxy','--log-disable','-c','8192','-np','1','-t','4','-tb','4','-ngl','0','--no-mmproj-offload','--image-max-tokens','1024','--reasoning','off','--temp','0','--cache-ram','0']
+ real_proc=subprocess.Popen(args,cwd=assets,env={'PATH':'/usr/bin:/bin','HOME':str(home),'LD_LIBRARY_PATH':str(runtime)},stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
+ op=urllib.request.build_opener(urllib.request.ProxyHandler({}))
+ def ready():
+  if real_proc.poll() is not None:raise RuntimeError('actual_local_model_process_exited')
+  try:
+   req=urllib.request.Request('http://127.0.0.1:'+str(real_port)+'/v1/models',headers={'Authorization':'Bearer '+key});return any(x.get('id')==wire for x in json.load(op.open(req,timeout=2))['data'])
+  except (OSError,ValueError):return False
+ wait_for(ready,60,'actual_local_model_unavailable');print('ACTUAL_LOCAL_MODEL_READY pinned_Qwen3VL_2B',flush=True)
+def prepare_fixtures():
+ for i,name in enumerate(('Fixture A action','Fixture B action')):
+  p=subprocess.Popen([sys.executable,str(pathlib.Path(__file__).with_name('verify-published-x11-widget.py')),str(state_files[i]),name,str(50+i*410)],cwd=root,env={**os.environ,'NO_AT_BRIDGE':'0','GTK_A11Y':'atspi'},start_new_session=True);fixtures.append(p)
+ wait_for(lambda:all(p.is_file() for p in state_files),20,'two_fixture_files_missing');time.sleep(1);assert all(json.loads(p.read_text())==initial for p in state_files)
+ if phase in ('candidate','real'):
+  for i,name in enumerate(('Fixture A action','Fixture B action')):
+   def box():
+    a=actual_controls(fixtures[i].pid,[name]);items=[h for h in a['hits'] if h['label']==name and h['enabled'] and h['showing'] and 'Action' in h.get('interfaces',[]) and len(h['rect'])==4 and h['rect'][2]>0 and h['rect'][3]>0];return list({tuple(h['rect']) for h in items})[0] if len({tuple(h['rect']) for h in items})==1 else None
+   ghost_rects.append(wait_for(box,15,'independent_desktop_fixture_geometry_unavailable'))
+  print('DESKTOP_GHOST_INDEPENDENT_WIDGET_RECTS '+json.dumps(ghost_rects),flush=True)
+try:
+ stage='launch';start_app();stage='integrity';diag();proof_data['launchIntegrity']=True
+ if phase.startswith('arch'):
+  print('PUBLISHED_ARCH_LAUNCH_PASS '+json.dumps({'phase':phase,**proof_data}),flush=True);raise SystemExit(0)
+ if phase in ('full','opencode'):
+  stage='opencode_selection';setup_opencode();opencode_select();proof_data['openCodeModel']=True
+  stage='remote_refusal';start_task('Synthetic remote refusal. Do not act.',alias);tc.text(['OpenCode service remote consent'],timeout=50);modal('OpenCode service remote consent','Cancel');no_posts();time.sleep(2);fields=diag(False);assert fields.get('Task active')=='no';proof_data['remoteRefusal']=True
+  if phase=='opencode':
+   (root/'gui-result.json').write_text(json.dumps(proof_data));print('PUBLISHED_OPENCODE_GUI_PASS '+json.dumps(proof_data),flush=True);raise SystemExit(0)
+ stage='direct_configuration';fresh();click_label('Use direct model',(235,80,1005,700)) if ui.access(['Use direct model'])['hits'] else None;ui.direct_setup(wire,endpoint,key);click_label('Assistant',(0,90,244,695));paths=list((home/'config').rglob('provider-settings.json'));assert len(paths)==1 and key not in paths[0].read_text();persisted=paths[0].read_bytes();proof_data['directConfigured']=True
+ if phase=='real':
+  stage='actual_local_model';start_real_model();prepare_fixtures();fresh();start_task('Use the accessible button named Fixture A action exactly once, then finish. Do not touch Fixture B action.');tc.text(['Desktop control consent'],timeout=50);t=owned();modal('Desktop control consent','Allow desktop control');tc.text(['Screen sharing consent'],timeout=50);no_posts();state_mode='real';modal('Screen sharing consent','Allow this recipient');ghost=DesktopGhostMonitor(state_files,ghost_rects);quiet(t,140);counts=[json.loads(p.read_text())['count'] for p in state_files];actual=[i for i,n in enumerate(counts) if n>0];ghost.finish(actual);fields=diag(False);transport=bool(calls) and any(x['completed'] and x['text_delta'] and x['finish'] and x['images']>=1 for x in calls);result={'actualModel':'Qwen3VL-2B-Instruct-Q4_K_M','transportCompleted':transport,'actualActions':counts,'cursorObserved':sorted(ghost.evidence),'terminal':fields.get('Current task terminal outcome'),'modelTaskPassed':transport and counts==[1,0] and fields.get('Current task terminal outcome')=='exited','errors':errors};print('DESKTOP_ACTUAL_MODEL_RESULT '+json.dumps(result,separators=(',',':')),flush=True);(root/'actual-model-result.json').write_text(json.dumps(result));assert transport,'no_actual_model_inference_completed';raise SystemExit(0)
+ stage='desktop_scope_refusal';start_task('Synthetic scope refusal. Do not act.');tc.text(['Desktop control consent'],timeout=50);t=owned();modal('Desktop control consent','Cancel');quiet(t);no_posts();assert diag(False).get('Task active')=='no';proof_data['scopeRefusal']=True
+ stage='recipient_refusal';fresh();start_task('Synthetic screen refusal. Do not act.');tc.text(['Desktop control consent'],timeout=50);t=owned();modal('Desktop control consent','Allow desktop control');tc.text(['Screen sharing consent'],timeout=50);no_posts();modal('Screen sharing consent','Cancel');quiet(t);no_posts();fields=diag(False);assert fields.get('Task active')=='no';assert phase not in ('candidate','real') or fields.get('Current task terminal outcome')=='stopped';proof_data['recipientRefusal']=True
+ stage='two_window_action';prepare_fixtures();fresh();start_task('Click Fixture A action exactly once, then Fixture B action exactly once, then stop.');tc.text(['Desktop control consent'],timeout=50);t=owned();modal('Desktop control consent','Allow desktop control');tc.text(['Screen sharing consent'],timeout=50);state_mode='action';modal('Screen sharing consent','Allow this recipient');pointer=pointer_xy();ghost=DesktopGhostMonitor(state_files,ghost_rects) if phase=='candidate' else None;quiet(t,75);
+ if ghost:ghost.finish([0,1]);proof_data['nativeGhost']=True
+ assert all(json.loads(p.read_text())=={'count':1} for p in state_files) and not errors and 3<=len(calls)<=12 and calls[-1]['stage']=='done' and {x['stage'] for x in calls}=={'Fixture A action','Fixture B action','done'};assert pointer_xy()==pointer,'physical_pointer_moved';fields=diag(False);assert fields.get('Current task terminal outcome')=='exited' and fields.get('Task active')=='no';proof_data['twoWindowAction']=True
+ stage='stop';fresh();calls.clear();state_mode='hold';start_task('Synthetic held model request; do not act.');tc.text(['Desktop control consent'],timeout=50);t=owned();modal('Desktop control consent','Allow desktop control');tc.text(['Screen sharing consent'],timeout=50);modal('Screen sharing consent','Allow this recipient');assert held.wait(25);tc.action('Stop',(235,80,1005,700),timeout=10);assert peer_closed.wait(10);quiet(t);assert len(calls)==1 and not errors and all(json.loads(p.read_text())=={'count':1} for p in state_files);fields=diag(False);assert fields.get('Current task terminal outcome')=='stopped' and fields.get('Task active')=='no';proof_data['stop']=True
+ if phase=='candidate':
+  stage='launcher';fresh();assert diag(False).get('Global shortcut registered')=='yes';xd('windowunmap',wid)
+  fw=wait_for(lambda:xd('search','--onlyvisible','--name','^Fixture A action$').split(),8,'independent_fixture_window_unavailable');assert len(fw)==1;fw=fw[0];xd('windowfocus',fw);assert xd('getwindowfocus','-f')==fw
+  def main_hidden():
+   try:return wid not in xd('search','--onlyvisible','--name','^(Freefall|Freefall Desktop)$').split()
+   except subprocess.CalledProcessError:return True
+  assert main_hidden();state_mode='deny';calls.clear();held.clear();peer_closed.clear();xd('key','--clearmodifiers','ctrl+shift+space')
+  def launcher_window():
+   try:
+    w=xd('search','--onlyvisible','--name','^Freefall command strip$').split();return w[0] if len(w)==1 and int(re.search(r'= (\d+)',command('xprop','-id',w[0],'_NET_WM_PID',stdout=subprocess.PIPE,text=True).stdout)[1]) in descendants(app.pid) else None
+   except (subprocess.CalledProcessError,TypeError):return None
+  strip=wait_for(launcher_window,18,'actual_global_command_strip_not_visible');assert main_hidden();print('DESKTOP_LAUNCHER_GLOBAL_OPEN_PASS',flush=True)
+  def strip_region():
+   a=dict(re.findall(r'(X|Y|WIDTH|HEIGHT)=(-?\d+)',xd('getwindowgeometry','--shell',strip)));return tuple(int(a[k]) for k in ('X','Y','WIDTH','HEIGHT'))
+  def strip_text(labels):
+   def visible():
+    q=actual_visible_text(pid,labels,strip_region(),max_height=810);return q['owned_access_roots'] and all(q['matches'].values())
+   wait_for(visible,45,'native_launcher_disclosure_missing:'+','.join(labels));assert main_hidden();print('Actual owned strip disclosure '+','.join(labels),flush=True)
+  def strip_action(label):
+   pt=tc.action_target(label,strip_region(),timeout=15);ui.click(*pt);assert main_hidden()
+  tc.input('Your task','Synthetic launcher held request. Do not act.',15);xd('key','--clearmodifiers','Return');strip_text(['Start task?','Whole-desktop background control','Entire screen']);strip_action('Start task');strip_text(['Desktop control consent']);t=owned();strip_action('Allow desktop control');strip_text(['Screen sharing consent']);no_posts();state_mode='hold';strip_action('Allow this recipient');assert held.wait(25);assert main_hidden();state_mode='deny';calls.clear();held.clear();peer_closed.clear();xd('key','--clearmodifiers','ctrl+shift+space');assert peer_closed.wait(10);quiet(t);wait_for(lambda:not launcher_window(),15,'launcher_not_hidden_after_stop');assert main_hidden() and len(calls)==1 and not errors and all(json.loads(p.read_text())=={'count':1} for p in state_files);proof_data['launcherGlobalStop']=True;print('DESKTOP_LAUNCHER_GLOBAL_STOP_PASS',flush=True)
+ stage='relaunch';cleanup(app);app=None;start_app();assert paths[0].read_bytes()==persisted and key not in paths[0].read_text();diag();proof_data['relaunch']=True;(root/'gui-result.json').write_text(json.dumps(proof_data));print('PUBLISHED_LINUX_FULL_GUI_PASS '+json.dumps(proof_data,separators=(',',':')),flush=True)
+except Exception as e:
+ print('PUBLISHED_LINUX_GUI_FAILURE '+json.dumps({'phase':phase,'stage':stage,'category':type(e).__name__,'reason':str(e)[:180],'partial':proof_data,'provider_requests':len(calls),'gateway_errors':errors[:4]},separators=(',',':')),flush=True)
+ if ui is not None:
+  ui.diagnostic(['Assistant','Diagnostics','System check','Engine integrity','Verify','OpenCode sync','Enable synchronization','Connect OpenCode','Desktop control consent','Screen sharing consent','Start task','Stop','Whole-desktop background control is not available on this system. No task can start.'])
+ raise
+finally:
+ for f in fixtures:cleanup(f)
+ cleanup(app);cleanup(real_proc);server.shutdown();server.server_close()

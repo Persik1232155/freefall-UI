@@ -572,14 +572,20 @@ pub fn answer_consent(state: State<'_, RunnerState>, run_id: u64, accepted: bool
     }
     if challenge_id.as_deref()!=Some(CORE_CHALLENGE)||active.pending_native!=Some(CORE_CHALLENGE)||active.desktop_requested&&!active.desktop_scope_approved{return Err("No matching Freefall core disclosure.".into());}
     let writer = active.writer.as_ref().ok_or("Freefall input is not available.")?.clone();
-    active.awaiting_consent = false;
-    active.phase = "starting";
     let mut input = writer.lock().unwrap_or_else(|e| e.into_inner());
     input.write_all(if accepted { b"y\n" } else { b"n\n" })
         .and_then(|_| input.flush())
         .map_err(|_| "Could not send the consent response.".to_string())?;
-    active.fresh_core_approved = accepted;active.pending_native=None;
+    record_core_response(active,accepted);
     Ok(())
+}
+
+fn record_core_response(active:&mut Active,accepted:bool){
+    active.awaiting_consent=false;
+    active.fresh_core_approved=accepted;
+    active.pending_native=None;
+    active.phase=if accepted{"starting"}else{"stopping"};
+    if !accepted{active.stop=true;}
 }
 
 fn set_stop(state: &RunnerState, id: Option<u64>) -> Result<u64, String> {
@@ -604,7 +610,7 @@ pub fn stop_task(app: AppHandle, state: State<'_, RunnerState>, run_id: u64) -> 
     Ok(())
 }
 
-pub(crate) fn ghost_permitted(state:&RunnerState,id:u64)->bool{state.0.lock().unwrap_or_else(|e|e.into_inner()).active.as_ref().is_some_and(|a|a.id==id&&a.phase=="running"&&!a.stop&&!a.awaiting_consent)}
+pub(crate) fn ghost_permitted(state:&RunnerState,id:u64)->bool{state.0.lock().unwrap_or_else(|e|e.into_inner()).active.as_ref().is_some_and(|a|a.id==id&&a.phase=="running"&&!a.stop&&!a.awaiting_consent&&(!a.desktop_requested||a.desktop_scope_approved&&a.fresh_core_approved&&a.desktop_ack_verified))}
 
 pub fn is_running(state: &RunnerState) -> bool {
     state.0.lock().unwrap_or_else(|e| e.into_inner()).active.is_some()
@@ -879,7 +885,7 @@ fn run(
         ("FREEFALL_OWNER_BRAIN".into(), brain_url.clone()),
         ("FREEFALL_DESKTOP_FRESH_CONSENT".into(), "1".into()),
     ]);
-    let _ghost=crate::ghost_cursor::GhostRun::start(app,state,id,request.private_target.as_deref().is_some_and(|s|!s.trim().is_empty())).map(|(guard,env)|{client_env.extend(env);guard});
+    let _ghost=crate::ghost_cursor::GhostRun::start(app,state,id,(request.desktop_background||request.private_target.as_deref().is_some_and(|s|!s.trim().is_empty()))).map(|(guard,env)|{client_env.extend(env);guard});
     let brain_env = owned_brain_env(&request, provider_env, token);
     let mut brain = start_brain(path, addr, &config.0, &brain_env)?;
     drop(brain_env);
@@ -1122,6 +1128,31 @@ mod tests {
         assert!(!update_phase(&state, 16, "running", false));
         assert!(update_phase(&state, 17, "running", false));
     }
+    #[test]
+    fn explicit_core_recipient_denial_is_stopped_after_cleanup_and_never_approved(){
+        for (result,expected) in [(Ok(1),"stopped"),(Err("Actual cleanup failed".into()),"error")]{
+            let state=ghost_fixture_state(17);
+            let mut inner=state.0.lock().unwrap();
+            let active=inner.active.as_mut().unwrap();
+            active.awaiting_consent=true;
+            active.pending_native=Some(CORE_CHALLENGE);
+            active.fresh_core_approved=false;
+            record_core_response(active,false);
+            assert!(active.stop&&!active.fresh_core_approved&&!active.awaiting_consent);
+            assert_eq!(active.phase,"stopping");
+            assert_eq!(active.pending_native,None);
+            let event=finish_state(&mut inner,17,result).unwrap();
+            assert_eq!(event.status,expected);
+            assert!(inner.active.is_none());
+        }
+        let state=ghost_fixture_state(18);
+        let mut inner=state.0.lock().unwrap();
+        let active=inner.active.as_mut().unwrap();
+        record_core_response(active,true);
+        assert!(!active.stop&&active.fresh_core_approved);
+        assert_eq!(active.phase,"starting");
+    }
+
     #[test]
     fn diagnostics_are_static_and_hide_sensitive_details() {
         let d = classify_failure("error: invalid_api_key sk-secret at https://private.invalid/path").unwrap();

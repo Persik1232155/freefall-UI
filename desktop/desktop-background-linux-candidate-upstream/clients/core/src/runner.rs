@@ -317,6 +317,7 @@ pub fn run_with_output(
             let approval=gate.check_fresh_desktop(run_id,&created.session,&recipients,&mut output)?;
             c.approve_desktop_recipients(approval,Duration::from_secs(5))?;
             output("desktop background consent verified: this owned session".into());
+            if verified&&!a.fake{c.enable_ghost();}
         }else{gate.check(&recipients, &mut output)?;if verified&&!a.fake{c.enable_ghost();}}
     }else if a.desktop_run.is_some(){return Err("desktop_scope_not_approved".into())}
     let sent = c.capture_once()?;

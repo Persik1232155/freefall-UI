@@ -1,0 +1,192 @@
+name: Linux overnight native package and interaction verification
+on:
+  push:
+    branches:
+      - linux-overnight-native-verify
+permissions:
+  contents: read
+concurrency:
+  group: linux-overnight-native-${{ github.sha }}
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.repository == 'Persik1232155/freefall-UI' && github.ref == 'refs/heads/linux-overnight-native-verify'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Verify source and signed native dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          printf '%s  %s\n' 8a4028774ed1ba881592789b2ba3cbceed5e18ad96aca7ef9f45cffd1a4c61af desktop/desktop-background-linux-candidate-upstream/manifest.json | sha256sum --strict -c -
+          node desktop/build-locales.cjs
+          git diff --exit-code -- desktop/ui/locales
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential cmake ninja-build pkg-config curl ca-certificates unzip libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libdbus-1-dev libpipewire-0.3-dev libx11-dev libxdo-dev clang file libarchive-tools squashfs-tools desktop-file-utils zstd xvfb xdotool imagemagick tesseract-ocr tesseract-ocr-eng dbus-x11 xauth iproute2 python3-gi gir1.2-gtk-3.0 at-spi2-core x11-utils xclip xcompmgr fonts-dejavu weston
+          rustup toolchain install 1.101.0 --profile minimal
+          rustup override set 1.101.0
+      - name: Compile locked original core and native shell, package AppImage and Arch, verify extracted bytes
+        id: package
+        env:
+          FREEFALL_DESKTOP_PACKAGE_REVISION: '3'
+          FREEFALL_NATIVE_X11_FIXTURE: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash desktop/scripts/package-linux.sh "$RUNNER_TEMP/freefall-linux-overnight"
+          test "$(cat "$RUNNER_TEMP/freefall-x11-fixture-result")" = 0
+          cp desktop/src-tauri/resources/core/CORE-BUILD.txt "$RUNNER_TEMP/freefall-linux-overnight/CORE-BUILD-linux.txt"
+          cd "$RUNNER_TEMP/freefall-linux-overnight"
+          sha256sum --strict -c SHA256SUMS-desktop-0.5.8-r3.txt
+      - name: Actual native X11 ghost WebView paint and authenticated server-hidden ACK
+        id: nativeghost
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 desktop/scripts/test-ghost-native-paint.py
+          candidates=()
+          while IFS= read -r -d '' exe; do
+            listed="$("$exe" --list 2>/dev/null || true)"
+            if grep -q '^ghost_cursor::native_lifecycle_fixture::actual_authenticated_hidden_webview_geometry: test$' <<< "$listed"; then candidates+=("$exe"); fi
+          done < <(find desktop/src-tauri/target/release/deps -maxdepth 1 -type f -executable -name 'freefall_desktop-*' -print0)
+          test "${#candidates[@]}" = 1
+          root="$(mktemp -d "$RUNNER_TEMP/ghost-native-ci.XXXXXXXX")";trap 'rm -rf "$root"' EXIT;chmod 700 "$root"
+          timeout 120 sudo unshare --net --fork -- bash -c 'set -e; ip link set lo up; runuser -u "$1" -- bash "$2" "$3" "$4"' _ "$(id -un)" "$PWD/desktop/scripts/verify-native-ghost-lifecycle.sh" "$root" "$(realpath "${candidates[0]}")"
+      - name: Actual newly packaged AppImage OpenCode model selection and remote refusal
+        id: opencode
+        if: always() && steps.package.conclusion == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$(mktemp -d "$RUNNER_TEMP/appimage-opencode.XXXXXXXX")";trap 'rm -rf "$root"' EXIT;chmod 700 "$root"
+          curl --fail --location --proto '=https' --tlsv1.2 --retry 2 -o "$RUNNER_TEMP/opencode-2.6.7.tgz" https://registry.npmjs.org/@opencode/cli-linux-x64/-/cli-linux-x64-2.6.7.tgz
+          printf '%s  %s\n' fdde270813c51927d3b1344f91465c253b92141c476639b72048be7a4448a1ab "$RUNNER_TEMP/opencode-2.6.7.tgz" | sha256sum --strict -c -
+          timeout 900 sudo unshare --net --fork -- bash -c 'set -e; ip link set lo up; runuser -u "$1" -- bash "$2" "$3" opencode "$4" "$5"' _ "$(id -un)" "$PWD/desktop/scripts/verify-published-x11.sh" "$RUNNER_TEMP/freefall-linux-overnight/Freefall-Desktop-0.5.8-linux-x86_64-r3.AppImage" "$root" "$RUNNER_TEMP/opencode-2.6.7.tgz"
+          cp "$root/gui-result.json" "$RUNNER_TEMP/opencode-gui-result.json"
+      - name: Actual AppImage fresh refusal, two independent native actions and ghost pixels, Stop, global strip and relaunch
+        id: deterministic
+        if: always() && steps.package.conclusion == 'success' && steps.nativeghost.conclusion == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$(mktemp -d "$RUNNER_TEMP/appimage-native.XXXXXXXX")";trap 'rm -rf "$root"' EXIT;chmod 700 "$root"
+          timeout 900 sudo unshare --net --fork -- bash -c 'set -e; ip link set lo up; runuser -u "$1" -- bash "$2" "$3" candidate "$4" -' _ "$(id -un)" "$PWD/desktop/scripts/verify-published-x11.sh" "$RUNNER_TEMP/freefall-linux-overnight/Freefall-Desktop-0.5.8-linux-x86_64-r3.AppImage" "$root"
+          cp "$root/gui-result.json" "$RUNNER_TEMP/direct-gui-result.json"
+      - name: One actual local Qwen3VL-2B model GUI task with independent action and cursor oracles
+        id: realmodel
+        if: steps.deterministic.conclusion == 'success' && steps.opencode.conclusion == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          assets="$RUNNER_TEMP/freefall-real-vision";mkdir "$assets"
+          curl --fail --location --proto '=https' --tlsv1.2 --retry 2 -o "$assets/runtime.tgz" https://github.com/ggml-org/llama.cpp/releases/download/b10688/llama-b10688-bin-ubuntu-x64.tar.gz
+          curl --fail --location --proto '=https' --tlsv1.2 --retry 2 -o "$assets/Qwen3VL-2B-Instruct-Q4_K_M.gguf" https://huggingface.co/Qwen/Qwen3-VL-2B-Instruct-GGUF/resolve/52d6c8ffea26cc873ac5ad116f8631268d7eb503/Qwen3VL-2B-Instruct-Q4_K_M.gguf
+          curl --fail --location --proto '=https' --tlsv1.2 --retry 2 -o "$assets/mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf" https://huggingface.co/Qwen/Qwen3-VL-2B-Instruct-GGUF/resolve/52d6c8ffea26cc873ac5ad116f8631268d7eb503/mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf
+          (cd "$assets" && printf '%s\n' '138e6de69f8ef6ce8383e4f7b36911084c0d6014b0a5b9ad6a3c6b1c59b86247  runtime.tgz' '089d75c52f4b7ffc56ba998ffc50aae89fcafc755f9e7208aacca281dca6c2ae  Qwen3VL-2B-Instruct-Q4_K_M.gguf' 'f9a68fabba69c3b81e153367b2c7521030b0fa8bb0de400c9599c8e6725f9c82  mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf' | sha256sum --strict -c - && tar -xzf runtime.tgz)
+          test -x "$assets/llama-b10688/llama-server"
+          root="$(mktemp -d "$RUNNER_TEMP/appimage-model.XXXXXXXX")";trap 'rm -rf "$root"' EXIT;chmod 700 "$root"
+          timeout 600 sudo unshare --net --fork -- bash -c 'set -e; ip link set lo up; runuser -u "$1" -- env FREEFALL_VISION_ASSETS="$5" bash "$2" "$3" real "$4" -' _ "$(id -un)" "$PWD/desktop/scripts/verify-published-x11.sh" "$RUNNER_TEMP/freefall-linux-overnight/Freefall-Desktop-0.5.8-linux-x86_64-r3.AppImage" "$root" "$assets"
+          cp "$root/actual-model-result.json" "$RUNNER_TEMP/actual-model-result.json"
+      - name: Verify exact newly built Arch package installed and relaunched in clean official image
+        id: arch
+        if: always() && steps.package.conclusion == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/arch-overnight";cd "$RUNNER_TEMP/arch-overnight"
+          cp "$RUNNER_TEMP/freefall-linux-overnight/freefall-desktop-bin-0.5.8-3-x86_64.pkg.tar.zst" freefall.pkg.tar.zst
+          sha256sum freefall.pkg.tar.zst > package.sha256
+          mkdir scripts
+          cp "$GITHUB_WORKSPACE"/desktop/scripts/{verify-published-x11.py,verify-published-x11-widget.py,verify-published-x11.sh,verify-desktop-gui-inner.sh,verify_desktop_ghost_live.py,verify_ghost_overlay.py,verify_direct_ui.py,verify_task_controls.py,verify_native_accessibility.py,verify_owned_task.py,verify_prompt_envelope.py} scripts/
+          docker pull docker.io/library/archlinux:base-20261220.0.641360
+          docker image inspect docker.io/library/archlinux:base-20261220.0.641360 --format '{{json .RepoDigests}}'
+          cat > Dockerfile <<'DOCKER'
+          FROM docker.io/library/archlinux:base-20261220.0.641360
+          RUN pacman -Syu --noconfirm --needed archlinux-keyring xorg-server-xvfb xorg-xauth xorg-xprop xdotool imagemagick tesseract tesseract-data-eng dbus python python-gobject gtk3 at-spi2-core xclip iproute2 ttf-dejavu
+          COPY freefall.pkg.tar.zst package.sha256 /opt/
+          COPY scripts /opt/test-scripts
+          RUN cd /opt && sha256sum --strict -c package.sha256 && pacman -U --noconfirm /opt/freefall.pkg.tar.zst && pacman -Qkk freefall-desktop-bin && useradd --create-home --uid 1000 tester && install -d -m700 -o tester -g tester /home/tester/verify
+          DOCKER
+          docker build --pull=false -t freefall-overnight-arch-test .
+          docker run --rm --network none --tmpfs /tmp:exec,mode=1777 freefall-overnight-arch-test bash -c 'set -e; timeout 180 runuser -u tester -- bash /opt/test-scripts/verify-published-x11.sh /usr/bin/freefall-desktop-launch arch-first /home/tester/verify -; pacman -U --noconfirm /opt/freefall.pkg.tar.zst; pacman -Qkk freefall-desktop-bin; timeout 180 runuser -u tester -- bash /opt/test-scripts/verify-published-x11.sh /usr/bin/freefall-desktop-launch arch-reinstall /home/tester/verify -; echo VERIFIED_NEW_ARCH_REINSTALL_RELAUNCH_PASS'
+      - name: Actual disposable Wayland compositor and native AppImage cannot start full desktop control
+        id: wayland
+        if: always() && steps.package.conclusion == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$(mktemp -d "$RUNNER_TEMP/actual-wayland.XXXXXXXX")";trap 'rm -rf "$root"' EXIT;chmod 700 "$root"
+          timeout 150 sudo unshare --net --fork -- bash -c 'set -e; ip link set lo up; runuser -u "$1" -- bash "$2" "$3" "$4"' _ "$(id -un)" "$PWD/desktop/scripts/verify-published-wayland.sh" "$RUNNER_TEMP/freefall-linux-overnight/Freefall-Desktop-0.5.8-linux-x86_64-r3.AppImage" "$root"
+      - name: Verify unsupported Wayland core preflight and exact final proof
+        id: proof
+        shell: bash
+        run: |
+          set -euo pipefail
+          core="$PWD/desktop/src-tauri/resources/core/Freefall-linux-x86_64.AppImage";temp="$(mktemp -d)"
+          set +e
+          result="$(timeout 30 env -i HOME="$temp" PATH=/usr/bin:/bin APPIMAGE_EXTRACT_AND_RUN=1 XDG_SESSION_TYPE=wayland WAYLAND_DISPLAY=freefall-test-unsupported "$core" client --desktop-status 2>/dev/null)";rc=$?
+          set -e
+          rm -rf "$temp";test "$rc" = 2 && test "$result" = 'desktop-background-v1 unavailable'
+          python3 - "$RUNNER_TEMP" "$GITHUB_SHA" "$GITHUB_RUN_ID" <<'PY'
+          import hashlib,json,pathlib,sys
+          t,source,run=sys.argv[1:];t=pathlib.Path(t);p=t/'freefall-linux-overnight';op=json.loads((t/'opencode-gui-result.json').read_text());native=json.loads((t/'direct-gui-result.json').read_text());model=json.loads((t/'actual-model-result.json').read_text());assert all(op.get(k) is True for k in ('launchIntegrity','openCodeModel','remoteRefusal'));assert all(native.get(k) is True for k in ('launchIntegrity','directConfigured','scopeRefusal','recipientRefusal','twoWindowAction','nativeGhost','stop','launcherGlobalStop','relaunch'));assert model['transportCompleted'] is True
+          files=['Freefall-Desktop-0.5.8-linux-x86_64-r3.AppImage','freefall-desktop-bin-0.5.8-3-x86_64.pkg.tar.zst','SHA256SUMS-desktop-0.5.8-r3.txt','CORE-BUILD-linux.txt'];assets={n:{'size':(p/n).stat().st_size,'sha256':hashlib.file_digest((p/n).open('rb'),'sha256').hexdigest()} for n in files};proof={'schema':1,'development':True,'source':source,'run':int(run),'packageIntegrity':True,'nativeX11FixturePassed':True,'originalFreshRecipientRefusal':True,'actualDesktopGhostAndLauncher':True,'nativeGhostHideAck':True,'archInstalledRelaunch':True,'waylandUnavailable':True,'waylandActualGuiFailClosed':True,'openCodeGui':op,'actualGui':native,'realModel':model,'realModelCertification':False,'scope':'Local single-display X11 compatible direct-root opaque 24-bit native AT-SPI application windows only. No Wayland or Hyprland; reparented, undecidable and protected surfaces refused. No physical pointer takeover.','assets':assets};(p/'FREEFALL-LINUX-DEVELOPMENT.json').write_text(json.dumps(proof,indent=2,sort_keys=True)+'\n');print('LINUX_OVERNIGHT_PROOF '+json.dumps(proof,separators=(',',':')))
+          PY
+      - name: Stage exact compiled Linux development assets in a private draft (do not publish)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo=Persik1232155/freefall-UI
+          tag="desktop-v0.5.8-linux-overnight-verified-$GITHUB_RUN_ID"
+          cd "$RUNNER_TEMP/freefall-linux-overnight"
+          files=(Freefall-Desktop-0.5.8-linux-x86_64-r3.AppImage freefall-desktop-bin-0.5.8-3-x86_64.pkg.tar.zst SHA256SUMS-desktop-0.5.8-r3.txt CORE-BUILD-linux.txt FREEFALL-LINUX-DEVELOPMENT.json)
+          sha256sum --strict -c "${files[2]}"
+          existing="$(gh api --paginate "repos/$repo/releases?per_page=100" --jq ".[] | select(.tag_name==\"$tag\" or ((.body // \"\") | contains(\"$tag\"))) | .id")"
+          test -z "$existing"
+          test -z "$(git -c credential.helper= ls-remote --tags "https://github.com/$repo.git" "refs/tags/$tag")"
+          python3 - "$RUNNER_TEMP/linux-dev-draft-request.json" "$tag" "$GITHUB_SHA" <<'PY'
+          import json,pathlib,sys
+          p,tag,target=sys.argv[1:];body='PRIVATE DEVELOPMENT CANDIDATE. DO NOT PUBLISH FROM THIS WORKFLOW. Actual native X11 GUI, fresh refusal, desktop ghost, command strip and Arch launch verified; exact local model test outcome in verification JSON (no broad model certification). Wayland/Hyprland unsupported. Intended tag: '+tag+'\nSource: '+target
+          pathlib.Path(p).write_text(json.dumps({'tag_name':tag,'target_commitish':target,'name':'Freefall Desktop 0.5.8 Linux overnight verified candidate (private)','body':body,'draft':True,'prerelease':True})+'\n')
+          PY
+          gh api --method POST "repos/$repo/releases" --input "$RUNNER_TEMP/linux-dev-draft-request.json" > "$RUNNER_TEMP/linux-dev-draft-created.json"
+          release="$(python3 - "$RUNNER_TEMP/linux-dev-draft-created.json" "$RUNNER_TEMP/linux-dev-draft-request.json" <<'PY'
+          import json,sys
+          d=json.load(open(sys.argv[1]));r=json.load(open(sys.argv[2]));assert type(d['id']) is int and d['id']>0 and d['draft'] is True and not d.get('published_at') and d['target_commitish']==r['target_commitish'] and d['name']==r['name'] and d['body']==r['body'] and d['assets']==[] and (d['tag_name']==r['tag_name'] or d['tag_name'].startswith('untagged-'))
+          print(d['id'])
+          PY
+          )"
+          gh api "repos/$repo/releases/$release" > "$RUNNER_TEMP/linux-dev-draft-before.json"
+          upload_url="$(python3 - "$RUNNER_TEMP/linux-dev-draft-before.json" "$RUNNER_TEMP/linux-dev-draft-request.json" "$repo" "$release" <<'PY'
+          import json,sys,urllib.parse
+          d=json.load(open(sys.argv[1]));r=json.load(open(sys.argv[2]));repo,rid=sys.argv[3:];assert str(d['id'])==rid and d['draft'] is True and not d.get('published_at') and d['target_commitish']==r['target_commitish'] and d['name']==r['name'] and d['body']==r['body'] and d['assets']==[]
+          url=d['upload_url'];assert url.endswith('{?name,label}');url=url[:-len('{?name,label}')];p=urllib.parse.urlsplit(url);assert p.scheme=='https' and p.netloc=='uploads.github.com' and p.path.casefold()==('/repos/'+repo+'/releases/'+rid+'/assets').casefold() and not p.query and not p.fragment
+          print(url)
+          PY
+          )"
+          for file in "${files[@]}"; do
+            name="$(python3 -c 'import sys,urllib.parse; print(urllib.parse.quote(sys.argv[1],safe=""))' "$file")"
+            gh api --method POST "$upload_url?name=$name" -H 'Content-Type: application/octet-stream' --input "$file" > "$RUNNER_TEMP/linux-dev-draft-asset.json"
+            python3 - "$RUNNER_TEMP/linux-dev-draft-asset.json" "$file" <<'PY'
+          import hashlib,json,pathlib,sys
+          a=json.load(open(sys.argv[1]));p=pathlib.Path(sys.argv[2]);expected='sha256:'+hashlib.file_digest(p.open('rb'),'sha256').hexdigest();assert a['name']==p.name and a['state']=='uploaded' and a['size']==p.stat().st_size and a.get('digest')==expected
+          print('LINUX_PRIVATE_DRAFT_ASSET '+json.dumps({k:a[k] for k in ('id','name','size','digest','state')},separators=(',',':')))
+          PY
+          done
+          gh api "repos/$repo/releases/$release" > "$RUNNER_TEMP/linux-dev-draft-final.json"
+          python3 - "$RUNNER_TEMP/linux-dev-draft-final.json" "$RUNNER_TEMP/linux-dev-draft-request.json" "${files[@]}" <<'PY'
+          import hashlib,json,pathlib,sys
+          d=json.load(open(sys.argv[1]));r=json.load(open(sys.argv[2]));assert d['draft'] is True and not d.get('published_at') and d['name']==r['name'] and d['body']==r['body'] and d['target_commitish']==r['target_commitish'];a={x['name']:x for x in d['assets']};assert set(a)==set(sys.argv[3:]);assert len(d['assets'])==len(a)
+          for name,x in a.items():
+              p=pathlib.Path(name);assert x['state']=='uploaded' and x['size']==p.stat().st_size and x.get('digest')=='sha256:'+hashlib.file_digest(p.open('rb'),'sha256').hexdigest()
+          print('LINUX_PRIVATE_DEV_DRAFT_VERIFIED '+json.dumps({'id':d['id'],'tag':d['tag_name'],'target':d['target_commitish'],'draft':d['draft'],'assets':{n:{'id':x['id'],'size':x['size'],'digest':x['digest']} for n,x in a.items()}},separators=(',',':')))
+          PY

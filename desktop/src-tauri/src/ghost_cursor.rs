@@ -58,6 +58,11 @@ fn hide_window(w:&tauri::WebviewWindow){crate::ghost_x11_input::conceal(w);}
 #[cfg(not(target_os="linux"))]
 fn hide_window(w:&tauri::WebviewWindow){let _=w.emit("freefall:ghost-phase","hidden");let _=w.hide();}
 fn hide(app:&AppHandle,id:u64,authenticated_epoch:&AtomicU64){authenticated_epoch.fetch_add(1,Ordering::AcqRel);let serial=VISUAL.fetch_add(1,Ordering::AcqRel)+1;let a=app.clone();let _=app.run_on_main_thread(move||{if ACTIVE.load(Ordering::Acquire)==id&&VISUAL.load(Ordering::Acquire)==serial{if let Some(w)=a.get_webview_window(LABEL){hide_window(&w);}}});}
+#[cfg(target_os="linux")]
+fn hide_ack(app:&AppHandle,id:u64,authenticated_epoch:&AtomicU64,socket:&UdpSocket,peer:std::net::SocketAddr,token:&str,sequence:u64){
+ authenticated_epoch.fetch_add(1,Ordering::AcqRel);let serial=VISUAL.fetch_add(1,Ordering::AcqRel)+1;let a=app.clone();let Ok(socket)=socket.try_clone()else{return};let token=token.to_owned();
+ let _=app.run_on_main_thread(move||{if ACTIVE.load(Ordering::Acquire)!=id||VISUAL.load(Ordering::Acquire)!=serial{return}let Some(w)=a.get_webview_window(LABEL)else{return};if !crate::ghost_x11_input::conceal_verified(&w){return}let body=serde_json::json!({"sequence":sequence,"hidden":true}).to_string();let packet=serde_json::json!({"proof":proof(&token,&body),"body":body});if let Ok(bytes)=serde_json::to_vec(&packet){if bytes.len()<=MAX_DATAGRAM{let _=socket.send_to(&bytes,peer);}}});
+}
 fn render(app:&AppHandle,state:&crate::runner::RunnerState,id:u64,phase:Phase,geometry:Geometry,position:[f64;2],expires:Instant,epoch:u64,authenticated_epoch:Arc<AtomicU64>){let serial=VISUAL.fetch_add(1,Ordering::AcqRel)+1;let a=app.clone();let r=state.clone();let _=app.run_on_main_thread(move||{
  if ACTIVE.load(Ordering::Acquire)!=id||VISUAL.load(Ordering::Acquire)!=serial{return;}
  #[cfg(target_os="linux")] if authenticated_epoch.load(Ordering::Acquire)!=epoch{return;}
@@ -98,8 +103,11 @@ fn render(app:&AppHandle,state:&crate::runner::RunnerState,id:u64,phase:Phase,ge
 struct Pose{geometry:Geometry,position:[f64;2],from:[f64;2],phase:Phase,command:u64,start:Instant,expires:Instant,epoch:u64}
 fn flight(from:[f64;2],to:[f64;2],elapsed:Duration)->[f64;2]{let t=(elapsed.as_secs_f64()/0.18).clamp(0.0,1.0);let q=1.0-(1.0-t).powi(3);[from[0]+(to[0]-from[0])*q,from[1]+(to[1]-from[1])*q]}
 fn receive(socket:UdpSocket,token:String,app:AppHandle,state:crate::runner::RunnerState,id:u64,alive:Arc<AtomicBool>,authenticated_epoch:Arc<AtomicU64>){let mut raw=[0u8;MAX_DATAGRAM+1];let mut last=0;let mut pose:Option<Pose>=None;let mut last_tick=Instant::now()-FRAME;while alive.load(Ordering::Acquire)&&ACTIVE.load(Ordering::Acquire)==id{
- let incoming=match socket.recv_from(&mut raw){Ok((n,peer)) if peer.ip().is_loopback()=>{let e=decode(&raw[..n],&token,last);if e.is_none(){thread::sleep(Duration::from_millis(2));}e},_=>None};let now=Instant::now();let allowed=crate::runner::ghost_permitted(&state,id);
- if let Some(e)=incoming{last=e.sequence;if allowed{#[cfg(all(test,target_os="linux"))] FIXTURE_RECEIPTS.fetch_add(1,Ordering::Release);match e.phase{Phase::Clear=>{if e.command==0||pose.as_ref().is_some_and(|p|p.command==e.command){pose=None;hide(&app,id,&authenticated_epoch);}},_=>if let Some(g)=e.geometry{let previous=pose.as_ref().filter(|p|now<p.expires&&p.geometry.display==g.display&&p.geometry.bounds==g.bounds&&p.geometry.scope==g.scope&&p.geometry.animate&&g.animate&&MOTION.load(Ordering::Acquire)).map(|p|p.position).unwrap_or(g.point);let epoch=authenticated_epoch.fetch_add(1,Ordering::AcqRel)+1;pose=Some(Pose{geometry:g,position:previous,from:previous,phase:e.phase,command:e.command,start:now,expires:now+e.phase.ttl(),epoch});}}}}
+ let incoming=match socket.recv_from(&mut raw){Ok((n,peer)) if peer.ip().is_loopback()=>{let e=decode(&raw[..n],&token,last);if e.is_none(){thread::sleep(Duration::from_millis(2));}e.map(|e|(e,peer))},_=>None};let now=Instant::now();let allowed=crate::runner::ghost_permitted(&state,id);
+ if let Some((e,peer))=incoming{last=e.sequence;if allowed{#[cfg(all(test,target_os="linux"))] FIXTURE_RECEIPTS.fetch_add(1,Ordering::Release);match e.phase{Phase::Clear=>{if e.command==0||pose.as_ref().is_some_and(|p|p.command==e.command){pose=None;
+ #[cfg(target_os="linux")] if e.command==0{hide_ack(&app,id,&authenticated_epoch,&socket,peer,&token,e.sequence);}else{hide(&app,id,&authenticated_epoch);}
+ #[cfg(not(target_os="linux"))] {let _=peer;hide(&app,id,&authenticated_epoch);}
+ }},_=>if let Some(g)=e.geometry{let previous=pose.as_ref().filter(|p|now<p.expires&&p.geometry.display==g.display&&p.geometry.bounds==g.bounds&&p.geometry.scope==g.scope&&p.geometry.animate&&g.animate&&MOTION.load(Ordering::Acquire)).map(|p|p.position).unwrap_or(g.point);let epoch=authenticated_epoch.fetch_add(1,Ordering::AcqRel)+1;pose=Some(Pose{geometry:g,position:previous,from:previous,phase:e.phase,command:e.command,start:now,expires:now+e.phase.ttl(),epoch});}}}}
  if !allowed||pose.as_ref().is_some_and(|p|now>=p.expires){if pose.take().is_some(){hide(&app,id,&authenticated_epoch);}}
  if now.duration_since(last_tick)>=FRAME{last_tick=now;if let Some(p)=pose.as_mut(){p.position=if MOTION.load(Ordering::Acquire)&&p.geometry.animate{flight(p.from,p.geometry.point,now.duration_since(p.start))}else{p.geometry.point};render(&app,&state,id,p.phase,p.geometry,p.position,p.expires,p.epoch,authenticated_epoch.clone());}}
  }
@@ -183,7 +191,7 @@ mod native_lifecycle_fixture{
     let Some((guard,env))=GhostRun::start(&handle,&state,123,true)else{*outcome_setup.lock().unwrap()="authenticated observer did not start".into();exit(&handle,1);return Ok(());};
     let token=env[1].1.clone();
     let socket=UdpSocket::bind("127.0.0.1:0").unwrap();
-    socket.connect(format!("127.0.0.1:{}",env[0].1)).unwrap();
+    socket.connect(format!("127.0.0.1:{}",env[0].1)).unwrap();socket.set_nonblocking(true).unwrap();
 
     fn pose_body(sequence:u64,command:u64,point:[f64;2])->serde_json::Value{json!({"sequence":sequence,"command":command,"phase":"applied","display":1,"point":point,"bounds":[0.0,0.0,1280.0,1024.0],"scope":[200.0,120.0,650.0,430.0],"animate":false})}
     let start=Instant::now();let mut loaded_at=None;
@@ -192,7 +200,7 @@ mod native_lifecycle_fixture{
     let mut last=None::<FixtureSnapshot>;let mut last_eval=Instant::now()-Duration::from_secs(1);
     let dom_ready=Arc::new(AtomicBool::new(false));let mut guard=Some(guard);
     let mut last_paint:Option<(usize,Option<usize>,bool,Option<u32>,bool,usize,bool)>=None;
-    let mut maximum_root=0usize;let mut maximum_own=0usize;
+    let mut maximum_root=0usize;let mut maximum_own=0usize;let mut clear_ack=false;
     let mut image_magick=None::<std::sync::mpsc::Receiver<(Option<usize>,Option<(usize,usize,bool)>)>>;
     let mut image_magick_count=None::<usize>;let mut python_count=None::<(usize,usize,bool)>;
     glib::timeout_add_local(Duration::from_millis(25),move||{
@@ -241,7 +249,7 @@ mod native_lifecycle_fixture{
            eprintln!("PASS synthetic stationary exact composited native pose: stage={stage} consecutive_painted_samples={stationary_checks} elapsed_after_first_paint_ms={}",paint_seen.map_or(0,|at|now.duration_since(at).as_millis()));
            match stage{
             1=>{if send(&socket,&token,pose_body(2,2,[604.0,484.0])){stage=2;sent_at=now;paint_seen=None;stationary_checks=0;last_paint=None;dom_ready.store(false,Ordering::Release);}else{fail=Some("second authenticated pose send failed");}},
-            2=>{if send(&socket,&token,json!({"sequence":3,"command":2,"phase":"clear"})){stage=3;transition_at=now;}else{fail=Some("clear packet send failed");}},
+            2=>{if send(&socket,&token,json!({"sequence":3,"command":0,"phase":"clear"})){stage=3;transition_at=now;}else{fail=Some("clear packet send failed");}},
             4=>{stage=5;eprintln!("synthetic expiry pose continuously observed; no clear sent");},
             6=>{crate::runner::ghost_fixture_revoke(&state);stage=7;transition_at=now;eprintln!("synthetic consent/run revoked; observe strict mask");},
             _=>{}
@@ -256,7 +264,9 @@ mod native_lifecycle_fixture{
         },
         3=>{
          if !snapshot.mapped&&snapshot.empty_bounding{
-          eprintln!("PASS synthetic explicit clear unmapped and masked within {}ms",now.duration_since(transition_at).as_millis());
+          if !clear_ack{let mut b=[0u8;MAX_DATAGRAM+1];if let Ok(n)=socket.recv(&mut b){if n<=MAX_DATAGRAM{if let Ok(packet)=serde_json::from_slice::<Packet>(&b[..n]){clear_ack=equal(&packet.proof,&proof(&token,&packet.body))&&serde_json::from_str::<serde_json::Value>(&packet.body).ok()==Some(json!({"sequence":3,"hidden":true}));}}}}
+          if !clear_ack{if now.duration_since(transition_at)>Duration::from_millis(400){*outcome_setup.lock().unwrap()="native hidden acknowledgement missing or invalid".into();guard.take();exit(&handle,1);return glib::ControlFlow::Break;}return glib::ControlFlow::Continue;}
+          eprintln!("PASS synthetic explicit clear authenticated ACK, unmapped and masked within {}ms",now.duration_since(transition_at).as_millis());
           if send(&socket,&token,pose_body(4,3,[504.0,404.0])){stage=4;sent_at=now;paint_seen=None;stationary_checks=0;last_paint=None;dom_ready.store(false,Ordering::Release);}else{fail=Some("expiry pose packet send failed");}
          }else if now.duration_since(transition_at)>Duration::from_millis(250){fail=Some("explicit clear did not promptly unmap native window");}
         },

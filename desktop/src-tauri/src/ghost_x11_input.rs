@@ -141,6 +141,12 @@ pub(crate) fn conceal(window:&tauri::WebviewWindow){
     if let Ok(gtk)=window.gtk_window(){if let Some(native)=gtk.window(){let _=mask(gtk.upcast_ref::<gtk::Window>(),&native);gtk.hide();native.display().sync();}else{gtk.hide();}}else{let _=window.hide();}
     let _=tauri::Emitter::emit(window,"freefall:ghost-phase","hidden");
 }
+pub(crate) fn conceal_verified(window:&tauri::WebviewWindow)->bool{
+    if window.label()!="ghost-cursor"{return false;}
+    conceal(window);
+    let Ok(gtk)=window.gtk_window()else{return false;};let Some(native)=gtk.window()else{return false;};
+    native_snapshot(&native).is_some_and(|s|!s.mapped&&s.empty_input&&s.bounding.is_empty())
+}
 pub(crate) fn present(window:&tauri::WebviewWindow,x:i32,y:i32,n:u32,scale:f64,phase:&'static str,allowed:impl Fn()->bool)->Option<bool>{
     use tauri::Emitter;
     if !allowed()||!ensure(window){return None;}

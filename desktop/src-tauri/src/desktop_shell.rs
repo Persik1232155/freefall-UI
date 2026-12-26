@@ -1,6 +1,6 @@
 use serde::Serialize;
 use std::sync::Mutex;
-use tauri::{AppHandle, Emitter, Listener, Manager, State, PhysicalPosition, Position};
+use tauri::{AppHandle, Emitter, Listener, Manager, State, PhysicalPosition, Position, PhysicalSize, Size};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 use crate::runner;
 
@@ -8,7 +8,7 @@ use crate::runner;
 #[serde(rename_all="camelCase")]
 pub struct HotkeyStatus { pub binding: String, pub registered: bool, pub message: String, pub hyprland: bool }
 #[derive(Default)]
-pub struct DesktopState { hotkey: Mutex<Option<HotkeyStatus>>, plugin_ready: Mutex<bool>, #[cfg(target_os="linux")] hyprland: Mutex<crate::hyprland_shortcut::Controller> }
+pub struct DesktopState { launcher: Mutex<crate::launcher_state::LauncherState>, hotkey: Mutex<Option<HotkeyStatus>>, plugin_ready: Mutex<bool>, #[cfg(target_os="linux")] hyprland: Mutex<crate::hyprland_shortcut::Controller> }
 
 fn shortcut(binding: &str) -> Option<Shortcut> {
     match binding {
@@ -18,22 +18,43 @@ fn shortcut(binding: &str) -> Option<Shortcut> {
         _ => None,
     }
 }
+#[cfg(not(target_os="linux"))]
+fn wayland() -> bool { false }
+#[cfg(target_os="linux")]
 fn wayland() -> bool { std::env::var_os("WAYLAND_DISPLAY").is_some() && std::env::var("XDG_SESSION_TYPE").map_or(true, |v|v=="wayland") }
+fn launcher_guard(app:&AppHandle)->std::sync::MutexGuard<'_,crate::launcher_state::LauncherState>{
+    app.state::<DesktopState>().inner().launcher.lock().unwrap_or_else(|e|e.into_inner())
+}
+fn send_closed(app:&AppHandle,generation:u64){
+    let _=app.emit_to("main","freefall:launcher-closed",generation);
+    let _=app.emit_to("overlay","freefall:launcher-closed",generation);
+}
+fn close_launcher(app:&AppHandle){
+    let generation=launcher_guard(app).close();
+    if let Some(g)=generation{send_closed(app,g);}
+    if !runner::is_running(&app.state::<runner::RunnerState>()){set_overlay(app,false,false,"active");}
+}
 pub(crate) fn show_main(app: &AppHandle) {
+    if launcher_guard(app).pending(){return}
+    close_launcher(app);
     if let Some(w)=app.get_webview_window("main") { let _=w.unminimize();let _=w.show();let _=w.set_focus();let _=app.emit_to("main","freefall:focus-composer",()); }
+}
+pub(crate) fn show_launcher(app:&AppHandle){
+    if runner::is_running(&app.state::<runner::RunnerState>()){set_overlay(app,true,true,"active");return;}
+    let current={let mut state=launcher_guard(app);state.current().unwrap_or_else(||state.open())};
+    set_overlay(app,true,true,"idle");
+    let _=app.emit_to("overlay","freefall:launcher-open",current);
+    let _=app.emit_to("main","freefall:launcher-open",current);
+    #[cfg(target_os="linux")]
+    if crate::hyprland_shortcut::available(){std::thread::spawn(crate::hyprland_shortcut::focus_launcher);}
 }
 fn shortcut_pressed(app: &AppHandle) {
     if runner::is_running(&app.state::<runner::RunnerState>()) {
+        launcher_guard(app).stop_and_close();
         let _=runner::stop_active(app,&app.state::<runner::RunnerState>());
         return;
     }
-    let visible=app.get_webview_window("main").is_some_and(|w|w.is_visible().unwrap_or(false)&&w.is_focused().unwrap_or(false));
-    if visible { if let Some(w)=app.get_webview_window("main"){let _=w.hide();} }
-    else {
-        show_main(app);
-        #[cfg(target_os="linux")]
-        if crate::hyprland_shortcut::available() { std::thread::spawn(crate::hyprland_shortcut::focus_freefall); }
-    }
+    if launcher_guard(app).current().is_some(){close_launcher(app);}else{show_launcher(app);}
 }
 pub fn has_global_shortcut(app: &AppHandle) -> bool {
     app.state::<DesktopState>().hotkey.lock().unwrap_or_else(|e|e.into_inner()).as_ref().is_some_and(|s|s.registered)
@@ -42,26 +63,111 @@ pub fn shutdown(app: &AppHandle) {
     #[cfg(target_os="linux")]
     app.state::<DesktopState>().hyprland.lock().unwrap_or_else(|e|e.into_inner()).clear();
 }
-fn overlay_position(app: &AppHandle) {
-    if let Some(w)=app.get_webview_window("overlay") {
-        if let Ok(Some(m))=app.get_webview_window("main").and_then(|m|m.current_monitor().ok()).map_or_else(||app.primary_monitor(),|m|Ok(m)) {
-            let size=m.size();let origin=m.position();let width=(420.0*m.scale_factor()).round() as i32;
-            let x=origin.x+(size.width as i32-width)/2;let y=origin.y+(22.0*m.scale_factor()).round() as i32;
-            let _=w.set_position(Position::Physical(PhysicalPosition::new(x,y)));
-        }
+fn overlay_dimensions(kind:&str)->Option<(f64,f64)>{match kind{"active"=>Some((540.0,64.0)),"idle"=>Some((540.0,118.0)),"medium"=>Some((540.0,146.0)),"large"=>Some((540.0,180.0)),"question"=>Some((540.0,408.0)),_=>None}}
+fn overlay_position(app:&AppHandle,kind:&str,current:bool){
+    let Some(w)=app.get_webview_window("overlay")else{return};
+    let Some((logical_width,logical_height))=overlay_dimensions(kind)else{return};
+    let monitor=if current{w.current_monitor().ok().flatten()}else{app.cursor_position().ok().and_then(|p|app.monitor_from_point(p.x,p.y).ok().flatten())}
+       .or_else(||app.primary_monitor().ok().flatten());
+    let Some(m)=monitor else{return};
+    let scale=m.scale_factor();if !scale.is_finite()||!(0.5..=4.0).contains(&scale){return}
+    let size=m.size();let origin=m.position();let margin=(12.0*scale).round() as u32;
+    let width=((logical_width*scale).round() as u32).min(size.width.saturating_sub(margin.saturating_mul(2)).max(1));
+    let height=((logical_height*scale).round() as u32).min(size.height.saturating_sub(margin.saturating_mul(2)).max(1));
+    let x=origin.x.saturating_add((size.width.saturating_sub(width)/2) as i32);
+    let y=origin.y.saturating_add(margin as i32);
+    let _=w.set_size(Size::Physical(PhysicalSize::new(width,height)));
+    let _=w.set_position(Position::Physical(PhysicalPosition::new(x,y)));
+}
+#[cfg(windows)]
+fn show_overlay_inactive(w:&tauri::WebviewWindow){
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetAncestor,GetWindowThreadProcessId,IsWindow,SetWindowPos,GA_ROOT,HWND_TOPMOST,SWP_NOACTIVATE,SWP_NOMOVE,SWP_NOSIZE,SWP_SHOWWINDOW};
+    if w.label()!="overlay"{return}
+    let Ok(raw)=w.hwnd()else{return};let hwnd=raw.0 as windows_sys::Win32::Foundation::HWND;
+    unsafe{let mut owner=0;if hwnd.is_null()||IsWindow(hwnd)==0||GetWindowThreadProcessId(hwnd,&mut owner)==0||owner!=std::process::id()||GetAncestor(hwnd,GA_ROOT)!=hwnd{return}let _=SetWindowPos(hwnd,HWND_TOPMOST,0,0,0,0,SWP_NOACTIVATE|SWP_NOMOVE|SWP_NOSIZE|SWP_SHOWWINDOW);}
+}
+#[cfg(not(windows))]
+fn show_overlay_inactive(w:&tauri::WebviewWindow){let _=w.show();}
+fn set_overlay(app:&AppHandle,show:bool,focus:bool,kind:&str){
+    if let Some(w)=app.get_webview_window("overlay"){
+        if show{
+            let visible=w.is_visible().unwrap_or(false);overlay_position(app,kind,visible);
+            if !visible{if focus{let _=w.show();}else{show_overlay_inactive(&w);}}
+            if focus{let _=w.set_focus();}
+        }else{let _=w.hide();}
     }
 }
-fn set_overlay(app: &AppHandle, show: bool) {
-    if let Some(w)=app.get_webview_window("overlay") {
-        if show {overlay_position(app);let _=w.show();} else {let _=w.hide();}
-    }
+fn launcher_window(window:&tauri::WebviewWindow,label:&str)->Result<(),String>{if window.label()==label{Ok(())}else{Err("Unsupported launcher window.".into())}}
+fn bounded(value:&str,max:usize)->bool{value.len()<=max&&!value.contains('\0')}
+#[tauri::command]
+pub fn reveal_main(app:AppHandle,window:tauri::WebviewWindow,route:Option<String>)->Result<(),String>{
+    launcher_window(&window,"overlay")?;
+    if launcher_guard(&app).pending(){return Err("Complete the current confirmation first.".into());}
+    let route=route.as_deref().unwrap_or("settings");
+    if !matches!(route,"settings"|"model"){return Err("Unsupported workspace destination.".into());}
+    close_launcher(&app);
+    if let Some(w)=app.get_webview_window("main"){let _=w.unminimize();let _=w.show();let _=w.set_focus();let _=app.emit_to("main","freefall:launcher-workspace",route);}
+    Ok(())
 }
 #[tauri::command]
-pub fn reveal_main(app: AppHandle) { show_main(&app); }
-#[tauri::command]
-pub fn hide_overlay(app: AppHandle) { set_overlay(&app,false); }
+pub fn hide_overlay(app: AppHandle) {
+    if runner::is_running(&app.state::<runner::RunnerState>()){
+        launcher_guard(&app).stop_and_close();let _=runner::stop_active(&app,&app.state::<runner::RunnerState>());
+    }else{close_launcher(&app);}
+}
 #[tauri::command]
 pub fn stop_active(app: AppHandle) { let _=runner::stop_active(&app,&app.state::<runner::RunnerState>()); }
+#[tauri::command]
+pub fn launcher_sync(app:AppHandle,window:tauri::WebviewWindow)->Result<Option<u64>,String>{
+    launcher_window(&window,"overlay")?;
+    let generation=launcher_guard(&app).current();
+    if let Some(g)=generation{app.emit_to("main","freefall:launcher-open",g).map_err(|_|"Could not synchronize the launcher.")?;}
+    Ok(generation)
+}
+#[tauri::command]
+pub fn launcher_publish(app:AppHandle,window:tauri::WebviewWindow,generation:u64,draft:String,model:String,ready:bool,busy:bool,active:bool,notice:String)->Result<(),String>{
+    launcher_window(&window,"main")?;
+    if !launcher_guard(&app).accepts(generation)||!bounded(&draft,65536)||!bounded(&model,512)||!bounded(&notice,2048){return Err("Launcher state expired.".into())}
+    app.emit_to("overlay","freefall:launcher-view",serde_json::json!({"generation":generation,"draft":draft,"model":model,"ready":ready,"busy":busy,"active":active,"notice":notice})).map_err(|_|"Could not update the launcher.".into())
+}
+#[tauri::command]
+pub fn launcher_submit(app:AppHandle,window:tauri::WebviewWindow,generation:u64,prompt:String)->Result<(),String>{
+    launcher_window(&window,"overlay")?;
+    if !launcher_guard(&app).can_submit(generation)||!bounded(&prompt,65536)||prompt.trim().is_empty()||runner::is_running(&app.state::<runner::RunnerState>()){return Err("Launcher cannot submit this task.".into())}
+    app.emit_to("main","freefall:launcher-submit",serde_json::json!({"generation":generation,"prompt":prompt})).map_err(|_|"Could not deliver the task.".into())
+}
+#[tauri::command]
+pub fn launcher_question(app:AppHandle,window:tauri::WebviewWindow,generation:u64,id:u64,title:String,body:String,confirm:String)->Result<(),String>{
+    launcher_window(&window,"main")?;
+    if !bounded(&title,512)||!bounded(&body,65536)||!bounded(&confirm,256)||!launcher_guard(&app).question(generation,id){return Err("Launcher confirmation expired.".into())}
+    set_overlay(&app,true,true,"question");
+    if app.emit_to("overlay","freefall:launcher-question",serde_json::json!({"generation":generation,"id":id,"title":title,"body":body,"confirm":confirm})).is_err(){
+        launcher_guard(&app).clear_question(generation,id);return Err("Could not display the confirmation.".into());
+    }
+    Ok(())
+}
+#[tauri::command]
+pub fn launcher_answer(app:AppHandle,window:tauri::WebviewWindow,generation:u64,id:u64,accepted:bool)->Result<(),String>{
+    launcher_window(&window,"overlay")?;
+    if !launcher_guard(&app).answer(generation,id){return Err("Launcher confirmation expired.".into())}
+    set_overlay(&app,true,false,if runner::is_running(&app.state::<runner::RunnerState>()){"active"}else{"idle"});
+    app.emit_to("main","freefall:launcher-answer",serde_json::json!({"generation":generation,"id":id,"accepted":accepted})).map_err(|_|"Could not deliver the confirmation.".into())
+}
+#[tauri::command]
+pub fn launcher_clear_question(app:AppHandle,window:tauri::WebviewWindow,generation:u64,id:u64)->Result<(),String>{
+    launcher_window(&window,"main")?;
+    if launcher_guard(&app).clear_question(generation,id){
+        let _=app.emit_to("overlay","freefall:launcher-question-cleared",serde_json::json!({"generation":generation,"id":id}));
+        set_overlay(&app,true,false,if runner::is_running(&app.state::<runner::RunnerState>()){"active"}else{"idle"});
+    }
+    Ok(())
+}
+#[tauri::command]
+pub fn launcher_resize(app:AppHandle,window:tauri::WebviewWindow,generation:u64,kind:String)->Result<(),String>{
+    launcher_window(&window,"overlay")?;
+    if !matches!(kind.as_str(),"idle"|"medium"|"large")||!launcher_guard(&app).can_submit(generation){return Err("Launcher size cannot change now.".into());}
+    overlay_position(&app,&kind,true);Ok(())
+}
 #[tauri::command]
 pub fn configure_shortcut(app: AppHandle, state: State<'_,DesktopState>, binding:String, allow_hyprland:Option<bool>) -> Result<HotkeyStatus,String> {
     if !matches!(binding.as_str(),"ctrl-space"|"ctrl-shift-space"|"off") {return Err("Choose a supported shortcut.".into());}
@@ -106,10 +212,12 @@ pub fn initialize(app:&mut tauri::App) {
     let handle=app.handle().clone();
     app.listen("freefall:state",move |event|{
         let Ok(payload)=serde_json::from_str::<serde_json::Value>(event.payload())else{return;};
-        match payload.get("status").and_then(|x|x.as_str()) {
-            Some("starting"|"running"|"stopping")=>set_overlay(&handle,true),
-            Some("awaiting-consent")=>{set_overlay(&handle,true);show_main(&handle);},
-            Some("exited"|"error")=>{set_overlay(&handle,false);show_main(&handle);},
+        let Some(status)=payload.get("status").and_then(|x|x.as_str())else{return};let Some(id)=payload.get("runId").and_then(|x|x.as_u64())else{return};
+        let (opened,closing,pending)={let mut state=launcher_guard(&handle);if !state.state(id,status){return};(state.current().is_some(),state.closing(),state.pending())};
+        match status {
+            "starting"|"running"|"stopping"=>{if !pending{set_overlay(&handle,true,false,"active");}},
+            "awaiting-consent"=>{if !opened{set_overlay(&handle,true,false,"active");show_main(&handle);}},
+            "stopped"|"exited"|"error"=>{if closing||!opened{close_launcher(&handle);set_overlay(&handle,false,false,"active");}else{set_overlay(&handle,true,false,"idle");}},
             _=>{}
         }
     });
