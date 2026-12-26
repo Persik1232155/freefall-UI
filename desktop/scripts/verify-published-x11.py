@@ -281,8 +281,30 @@ try:
    def visible():
     q=actual_visible_text(pid,labels,strip_region(),max_height=810);return q['owned_access_roots'] and all(q['matches'].values())
    wait_for(visible,45,'native_launcher_disclosure_missing:'+','.join(labels));assert main_hidden();print('Actual owned strip disclosure '+','.join(labels),flush=True)
+  def strip_primary_point(label):
+   deadline=time.monotonic()+15;last=None
+   while time.monotonic()<deadline:
+    region=strip_region();x,y,w,h=region;controls=actual_controls(pid,['Cancel',label,'Stop'])['hits']
+    def visible_action(e):
+     if not e['enabled'] or not e['showing'] or 'Action' not in e.get('interfaces',[]) or len(e['rect'])!=4:return False
+     a,b,c,d=e['rect'];return c>0 and d>0 and x<=a and y<=b and a+c<=x+w and b+d<=y+h and 24<=d<=75 and 30<=c<=w-10
+    cancels={tuple(e['rect']) for e in controls if e['label']=='Cancel' and visible_action(e)}
+    evidence={'region':region,'controls':controls,'focusOwned':owned_focus_id(strip)[0]}
+    if evidence!=last:print('ACTUAL_LAUNCHER_MODAL_CONTROLS '+json.dumps(evidence,separators=(',',':')),flush=True);last=evidence
+    if len(cancels)==1:
+     cx,cy,cw,ch=next(iter(cancels));right=(cx+cw+1,max(y,cy-5),x+w-cx-cw-1,min(y+h,cy+ch+5)-max(y,cy-5))
+     assert right[2]>0 and right[3]>0
+     targets={tuple(e['rect']) for e in controls if e['label']==label and visible_action(e) and e['rect'][0]>=cx+cw and abs(e['rect'][1]+e['rect'][3]//2-(cy+ch//2))<=8}
+     hits=ui.hits(label,right)
+     matches=[pt for pt in hits if right[0]<=pt[0]<right[0]+right[2] and right[1]<=pt[1]<right[1]+right[3]]
+     print('ACTUAL_LAUNCHER_MODAL_PRIMARY '+json.dumps({'label':label,'nativeRegion':region,'cancel':(cx,cy,cw,ch),'sameRowActionRects':sorted(targets),'sameRowOcrHits':matches,'focusOwned':owned_focus_id(strip)[0]},separators=(',',':')),flush=True)
+     if len(matches)==1 and len(targets)==1 and any(a<=matches[0][0]<a+c and b<=matches[0][1]<b+d for a,b,c,d in targets):
+      assert main_hidden() and owned_focus_id(strip)[0];return matches[0]
+    time.sleep(.25)
+   print('ACTUAL_LAUNCHER_MODAL_VISIBLE_LABELS '+json.dumps({k:ui.hits(k,strip_region()) for k in ['Cancel',label]},separators=(',',':')),flush=True)
+   raise RuntimeError('No verified visible same-row launcher primary: '+label)
   def strip_action(label):
-   pt=tc.action_target(label,strip_region(),timeout=15);ui.click(*pt);assert main_hidden()
+   pt=strip_primary_point(label);ui.click(*pt);assert main_hidden()
   def strip_input(value):
    labels=['Your task','Start','Configure model','Open Freefall','Close','Waiting for a task','Screen access is off'];deadline=time.monotonic()+15;last=None
    def own_hits(a,region,label):
@@ -314,7 +336,7 @@ try:
      xd('key','--clearmodifiers','End');return
     time.sleep(.25)
    raise RuntimeError('Actual strip exact editable input unavailable in owned native geometry')
-  stage='launcher_close_race';strip_input('Synthetic cancelled command. Do not act.');xd('key','--clearmodifiers','Return');strip_text(['Start task?','Whole-desktop background control','Entire screen']);pt=tc.action_target('Start task',strip_region(),timeout=15);tracker=OwnedTask(pid)
+  stage='launcher_close_race';strip_input('Synthetic cancelled command. Do not act.');xd('key','--clearmodifiers','Return');strip_text(['Start task?','Whole-desktop background control','Entire screen']);pt=strip_primary_point('Start task');tracker=OwnedTask(pid)
   xd('mousemove',pt[0],pt[1],'click',1,'key','--clearmodifiers','ctrl+shift+space');wait_for(lambda:not launcher_window(),20,'launcher_close_after_start_did_not_hide');assert main_hidden();no_posts()
   deadline=time.monotonic()+3;observed=False
   while time.monotonic()<deadline:
