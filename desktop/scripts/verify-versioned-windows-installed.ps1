@@ -132,7 +132,7 @@ function Click([int]$TargetPid,[string]$Name,[string]$Id='') {
     $allExact=@($ui.controls|Where-Object {$_.Name -ceq $Name -or ($Id -and $_.Id -ceq $Id)})
     $matches=@($ui.controls|Where-Object {$_.Enabled -and $_.Name -ceq $Name -and (!$Id -or $_.Id -ceq $Id) -and $_.Type -in @('Button','Hyperlink','ListItem') -and $_.Bounds[2] -ge 2 -and $_.Bounds[3] -ge 2})
     $bounds=''
-    $navIds=@{'Diagnostics'='nav-diagnostics';'Models & providers'='nav-models';'Assistant'='nav-assistant'}
+    $navIds=@{'Diagnostics'='nav-diagnostics';'Models & providers'='nav-models';'Assistant'='nav-assistant';'Verify'='check-integrity';'Copy report'='copy-diagnostics'}
     if($navIds.ContainsKey($Name) -and $Id -ceq $navIds[$Name]){
       $rectangles=@($matches|ForEach-Object {$_.Bounds -join ','}|Sort-Object -Unique)
       if($matches.Count -gt 0 -and $rectangles.Count -eq 1){
@@ -169,6 +169,30 @@ function Click([int]$TargetPid,[string]$Name,[string]$Id='') {
   }
   throw ('Actual UI click failed: '+$Name)
 }
+function ReadIntegrityReceipt([int]$TargetPid) {
+  $sentinel='FREEFALL_NATIVE_RECEIPT_'+[guid]::NewGuid().ToString('N')
+  Set-Clipboard -Value $sentinel -ErrorAction Stop
+  if((Get-Clipboard -Raw -ErrorAction Stop) -cne $sentinel){throw 'Could not establish exact synthetic clipboard sentinel'}
+  Click $TargetPid 'Copy report' 'copy-diagnostics'
+  $deadline=(Get-Date).AddSeconds(15)
+  while((Get-Date) -lt $deadline){
+    $raw=Get-Clipboard -Raw -ErrorAction Stop
+    if($raw -cne $sentinel){
+      if($null -eq $raw -or $raw -isnot [string] -or $raw.Length -gt 16384){throw 'Fresh sanitized diagnostics report invalid'}
+      $lines=@($raw -split '\r?\n')
+      if($lines.Count -lt 3 -or $lines[0] -cne 'Freefall Desktop 0.5.8'){throw 'Fresh sanitized diagnostics report identity mismatch'}
+      $states=@($lines|Where-Object {$_.StartsWith('Integrity: ',[StringComparison]::Ordinal)})
+      $reasons=@($lines|Where-Object {$_.StartsWith('Integrity reason: ',[StringComparison]::Ordinal)})
+      if($states.Count -ne 1 -or $reasons.Count -ne 1){throw 'Fresh diagnostics integrity receipt ambiguous'}
+      $state=$states[0].Substring(11)
+      $code=$reasons[0].Substring(18)
+      if($state -cnotin @('not checked','checking','verified','failed') -or $code -cnotin @('unknown','verified','runtime_reparse','runtime_unexpected_files','runtime_file_count','runtime_hash_mismatch','runtime_inaccessible','runtime_manifest_invalid','runtime_changed','runtime_layout_invalid')){throw 'Fresh diagnostics integrity receipt invalid'}
+      return [pscustomobject]@{state=$state;code=$code}
+    }
+    Start-Sleep -Milliseconds 250
+  }
+  throw 'Fresh sanitized diagnostics report was not copied'
+}
 function TypeField([int]$TargetPid,[string]$Name,[string]$Id,[string]$Value){
   $null=& powershell.exe -NoProfile -File $tool -TargetPid $TargetPid -Operation type -Name $Name -Type Edit -AutomationId $Id -Value $Value 2>$null
   if($LASTEXITCODE -ne 0){throw ('Actual UI field input failed: '+$Name)}
@@ -183,6 +207,8 @@ function ActualUI([string]$label,[string]$expectedReason='',[bool]$model=$false)
     $p=Start-Process -FilePath $exe -WorkingDirectory $actual -PassThru
   }finally{foreach($key in $saved.Keys){[Environment]::SetEnvironmentVariable($key,$saved[$key],'Process')}}
   $targetPid=$p.Id
+  $priorClipboard=$null
+  $restoreClipboard=$false
   try{
     $null=WaitText $targetPid 'Diagnostics' 75
     Click $targetPid 'Diagnostics' 'nav-diagnostics'
@@ -198,23 +224,27 @@ function ActualUI([string]$label,[string]$expectedReason='',[bool]$model=$false)
     Write-Host ('ACTUAL_SHELL '+$label+' '+$reason)
     if($expectedReason){if($reason -cne $expectedReason){throw ('Actual native integrity reason mismatch '+$label)}}
     elseif($reason -notin $good){throw ('Actual shell runtime readiness failed before ordinary gate '+$reason)}
-    $expectedIntegrity=if($expectedReason){$reasonText[$expectedReason]}else{'Bundled runtime integrity verified.'}
-    $before=Snapshot $targetPid
-    $beforeCount=@($before.controls|Where-Object {$_.Name -ceq $expectedIntegrity}).Count
+    $priorClipboard=Get-Clipboard -Raw -ErrorAction Stop
+    $restoreClipboard=$true
+    $before=ReadIntegrityReceipt $targetPid
+    if($before.state -cne 'not checked' -or $before.code -cne 'unknown'){throw 'Actual integrity check was not initially unchecked'}
+    Write-Host ('ACTUAL_DIAGNOSTICS_BEFORE '+$label+' not_checked')
     Click $targetPid 'Verify' 'check-integrity'
-    $deadline=(Get-Date).AddSeconds(60)
+    $expectedState=if($expectedReason){'failed'}else{'verified'}
+    $expectedCode=if($expectedReason){$expectedReason}else{'verified'}
+    $deadline=(Get-Date).AddSeconds(90)
     $completed=$false
-    while((Get-Date) -lt $deadline){
-      $ui=Snapshot $targetPid
-      if($ui){
-        $afterCount=@($ui.controls|Where-Object {$_.Name -ceq $expectedIntegrity}).Count
-        $readyButton=@($ui.controls|Where-Object {$_.Id -ceq 'check-integrity' -and $_.Enabled -and $_.Name -ceq 'Verify'}).Count
-        if($readyButton -ge 1 -and $afterCount -gt $beforeCount){$completed=$true;break}
+    for($attempt=0;$attempt -lt 5 -and (Get-Date) -lt $deadline;$attempt++){
+      $receipt=ReadIntegrityReceipt $targetPid
+      if($receipt.state -cin @('verified','failed')){
+        if($receipt.state -cne $expectedState -or $receipt.code -cne $expectedCode){throw 'Actual diagnostics integrity result mismatch'}
+        $completed=$true;break
       }
-      Start-Sleep -Milliseconds 300
+      if($receipt.code -cne 'unknown'){throw 'Actual pending diagnostics integrity receipt invalid'}
+      Start-Sleep -Milliseconds 500
     }
-    if(!$completed){throw 'Actual integrity check result was not independently added by Verify action'}
-    Write-Host ('ACTUAL_DIAGNOSTICS_VERIFY '+$label+' '+$(if($expectedReason){$expectedReason}else{'ready'}))
+    if(!$completed){throw 'Actual integrity check did not reach a verified terminal receipt'}
+    Write-Host ('ACTUAL_DIAGNOSTICS_VERIFY '+$label+' state='+$expectedState+' code='+$expectedCode)
     if($model){
       Click $targetPid 'Models & providers' 'nav-models'
       $null=WaitText $targetPid 'Find a provider'
@@ -246,7 +276,9 @@ function ActualUI([string]$label,[string]$expectedReason='',[bool]$model=$false)
         Write-Host 'ACTUAL_MODEL_SELECTION PASS; ACTUAL_DESKTOP_CONSENT_DENIED PASS; no screen approval or inference'
       }
     }
-  }finally{Stop-OwnedApp}
+  }finally{
+    try{Stop-OwnedApp}finally{if($restoreClipboard){Set-Clipboard -Value ([string]$priorClipboard) -ErrorAction Stop}}
+  }
 }
 $script:UiFailures=0
 function RecordUI([string]$label,[string]$reason='',[bool]$model=$false){

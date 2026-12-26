@@ -1,0 +1,141 @@
+name: Windows native diagnostics receipt fixture regression
+on:
+  push:
+    branches:
+      - verify-win-owned-nav-regression-058
+    paths:
+      - '.github/workflows/verify-win-owned-integrity-receipt-058.yml'
+permissions:
+  contents: read
+jobs:
+  native:
+    if: github.repository == 'Persik1232155/freefall-UI' && github.ref == 'refs/heads/verify-win-owned-nav-regression-058'
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Native owned WPF diagnostic copy and Verify receipt checks
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$false
+          $env:FREEFALL_CI_LOOPBACK_GUARD='1'
+          if($env:GITHUB_ACTIONS -cne 'true'){throw 'Disposable CI only'}
+          $driverPath='desktop/windows-service-probe/uia-driver.ps1'
+          $installedPath='desktop/scripts/verify-versioned-windows-installed.ps1'
+          $blobs=@{$driverPath='e61277a266ee77ac74ae6e3e99a0cc24dfde1b65';$installedPath='a8d15d3966a1c581a951d9524e164b353b2fd165'}
+          foreach($path in $blobs.Keys){
+            if((git rev-parse "HEAD:$path") -cne $blobs[$path] -or $LASTEXITCODE){throw 'Exact receipt fixture source mismatch'}
+            $tokens=$null;$errors=$null
+            $ast=[System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $path).Path,[ref]$tokens,[ref]$errors)
+            if($errors.Count){throw 'Exact fixture PowerShell parser rejected source'}
+          }
+          $tool=(Resolve-Path $driverPath).Path
+          $tokens=$null;$errors=$null
+          $ast=[System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $installedPath).Path,[ref]$tokens,[ref]$errors)
+          foreach($name in @('Snapshot','Click','ReadIntegrityReceipt')){
+            $found=@($ast.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq $name},$true))
+            if($found.Count -ne 1){throw 'Exact native helper missing or ambiguous'}
+            . ([ScriptBlock]::Create($found[0].Extent.Text))
+          }
+          $text=[IO.File]::ReadAllText((Resolve-Path $installedPath).Path).Replace("`r`n","`n")
+          $begin=$text.IndexOf('    $priorClipboard=Get-Clipboard -Raw -ErrorAction Stop',[StringComparison]::Ordinal)
+          $end=$text.IndexOf('    if($model){',$begin,[StringComparison]::Ordinal)
+          if($begin -lt 0 -or $end -le $begin){throw 'Exact ActualUI integrity check block missing'}
+          $receiptGate=[ScriptBlock]::Create($text.Substring($begin,$end-$begin))
+          $fixture=Join-Path $env:RUNNER_TEMP 'owned-receipt-window.ps1'
+          @'
+          param([string]$Mode,[string]$Events)
+          $ErrorActionPreference='Stop'
+          Add-Type -AssemblyName PresentationFramework
+          $script:mode=$Mode;$script:eventsPath=$Events
+          $script:diag=0;$script:verify=0;$script:copy=0;$script:pending=0
+          $script:state='not checked';$script:code='unknown'
+          function Record { [IO.File]::WriteAllText($script:eventsPath,("$script:diag,$script:verify,$script:copy,$script:pending")) }
+          $window=[Windows.Window]::new()
+          $window.Title='Freefall Desktop'
+          $window.Width=620;$window.Height=420;$window.WindowStartupLocation='CenterScreen';$window.Topmost=$true
+          $panel=[Windows.Controls.StackPanel]::new()
+          $panel.VerticalAlignment='Center'
+          function Button([string]$Name,[string]$Id,[scriptblock]$Action){
+            $b=[Windows.Controls.Button]::new();$b.Content=$Name;$b.Width=193;$b.Height=36;$b.Margin=[Windows.Thickness]::new(8)
+            [Windows.Automation.AutomationProperties]::SetName($b,$Name)
+            [Windows.Automation.AutomationProperties]::SetAutomationId($b,$Id)
+            $b.Add_Click($Action);$null=$panel.Children.Add($b)
+          }
+          Button 'Diagnostics' 'nav-diagnostics' {$script:diag++;$script:state='not checked';$script:code='unknown';Record}
+          Button 'Verify' 'check-integrity' {$script:verify++;$script:state='checking';$script:code='unknown';Record}
+          Button 'Copy report' 'copy-diagnostics' {
+            $script:copy++
+            if($script:state -ceq 'checking' -and $script:mode -ceq 'stale'){Record;return}
+            $report="Freefall Desktop 0.5.8"+[Environment]::NewLine+"Integrity: $script:state"+[Environment]::NewLine+"Integrity reason: $script:code"
+            if($script:mode -ceq 'duplicate' -and $script:state -ceq 'checking'){$report+=[Environment]::NewLine+'Integrity: failed'}
+            if($script:state -ceq 'checking'){
+              $script:pending++
+              if($script:mode -cne 'pending'){
+                if($script:mode -ceq 'clean'){$script:state='verified';$script:code='verified'}
+                else{$script:state='failed';$script:code=if($script:mode -ceq 'wrong'){'runtime_hash_mismatch'}else{'runtime_file_count'}}
+              }
+            }
+            Record
+            [Windows.Clipboard]::SetText($report)
+          }
+          $window.Content=$panel
+          $window.Add_Loaded({Record;$null=$window.Activate()})
+          $null=$window.ShowDialog()
+          '@ | Set-Content -LiteralPath $fixture -Encoding utf8
+          $tokens=$null;$errors=$null
+          $null=[System.Management.Automation.Language.Parser]::ParseFile($fixture,[ref]$tokens,[ref]$errors)
+          if($errors.Count){throw 'WPF synthetic fixture parse failed'}
+          Add-Type -AssemblyName System.Windows.Forms
+          function RunScenario([string]$mode,[string]$expectedReason,[string]$expectedFailure=''){
+            $events=Join-Path $env:RUNNER_TEMP ('receipt-events-'+$mode+'.txt')
+            $p=Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile','-STA','-File',('"'+$fixture+'"'),$mode,('"'+$events+'"')) -PassThru
+            $targetPid=$p.Id;$label='fixture-'+$mode
+            $beforePointer=[Windows.Forms.Cursor]::Position
+            $priorClipboard=$null;$restoreClipboard=$false
+            $originalMarker='FREEFALL_SYNTHETIC_CLIPBOARD_'+[guid]::NewGuid().ToString('N')
+            Set-Clipboard -Value $originalMarker -ErrorAction Stop
+            $failed=''
+            try{
+              $ui=$null
+              for($i=0;$i -lt 20 -and !$ui;$i++){$ui=Snapshot $targetPid;if(!$ui){Start-Sleep -Milliseconds 500}}
+              if(!$ui){throw 'Synthetic owned WPF UI unavailable'}
+              foreach($target in @(@('Verify','check-integrity'),@('Copy report','copy-diagnostics'))){
+                $controls=@($ui.controls|Where-Object {$_.Id -ceq $target[1] -and $_.Name -ceq $target[0] -and $_.Type -ceq 'Button' -and $_.Enabled})
+                if($controls.Count -ne 1){throw 'Exact synthetic receipt control unavailable'}
+                $shifted=@($controls[0].Bounds);$shifted[0]=[int]$shifted[0]+1
+                $null=& powershell.exe -NoProfile -File $tool -TargetPid $targetPid -Operation click -Name $target[0] -Type Button -AutomationId $target[1] -ExactBounds ($shifted -join ',') 2>&1
+                if(!$LASTEXITCODE){throw 'Shifted owned receipt control accepted'}
+              }
+              if([IO.File]::ReadAllText($events) -cne '0,0,0,0'){throw 'Stale rectangle caused a synthetic action'}
+              Click $targetPid 'Diagnostics' 'nav-diagnostics'
+              try{. $receiptGate}catch{$failed=$_.Exception.Message}
+              if($expectedFailure){if($failed -cne $expectedFailure){throw 'Wrong or missing expected synthetic receipt rejection'}}
+              elseif($failed){throw 'Synthetic terminal receipt failed unexpectedly'}
+              $counts=[IO.File]::ReadAllText($events).Split(',')
+              if($counts.Count -ne 4 -or [int]$counts[0] -ne 1 -or [int]$counts[1] -ne 1 -or [int]$counts[2] -lt 2){throw 'Synthetic action counts invalid or Verify repeated'}
+              if($mode -ceq 'stale' -and [int]$counts[3] -ne 0){throw 'Stale report unexpectedly copied'}
+              if($mode -cne 'stale' -and [int]$counts[3] -lt 1){throw 'Pending receipt not independently witnessed'}
+              $afterPointer=[Windows.Forms.Cursor]::Position
+              if($afterPointer.X -ne $beforePointer.X -or $afterPointer.Y -ne $beforePointer.Y){throw 'Synthetic physical pointer not restored'}
+              Write-Host ('PASS actual owned WPF receipt fixture '+$mode+' Verify=1 pointer_restored=true')
+            }finally{
+              try{if(!$p.HasExited){$p.CloseMainWindow()|Out-Null;if(!$p.WaitForExit(3000)){Stop-Process -Id $p.Id -Force}}}
+              finally{if($restoreClipboard){Set-Clipboard -Value ([string]$priorClipboard) -ErrorAction Stop}}
+              if((Get-Clipboard -Raw -ErrorAction Stop) -cne $originalMarker){throw 'Synthetic original clipboard not restored'}
+            }
+          }
+          $original=Get-Clipboard -Raw -ErrorAction Stop
+          try{
+            RunScenario 'clean' ''
+            RunScenario 'tamper' 'runtime_file_count'
+            RunScenario 'wrong' 'runtime_file_count' 'Actual diagnostics integrity result mismatch'
+            RunScenario 'stale' 'runtime_file_count' 'Fresh sanitized diagnostics report was not copied'
+            RunScenario 'duplicate' 'runtime_file_count' 'Fresh diagnostics integrity receipt ambiguous'
+            RunScenario 'pending' 'runtime_file_count' 'Actual integrity check did not reach a verified terminal receipt'
+          }finally{Set-Clipboard -Value ([string]$original) -ErrorAction Stop}
+          Write-Host 'PASS actual WPF receipt fixture, both exact hit-test actions, stale/wrong/duplicate/pending rejection and clipboard restoration'
