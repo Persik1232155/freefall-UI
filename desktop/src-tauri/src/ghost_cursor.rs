@@ -36,7 +36,26 @@ fn equal(a:&str,b:&str)->bool{a.len()==b.len()&&a.bytes().zip(b.bytes()).fold(0u
 fn decode(raw:&[u8],token:&str,last:u64)->Option<Event>{if raw.len()>MAX_DATAGRAM||token.len()!=64{return None;}let p:Packet=serde_json::from_slice(raw).ok()?;if p.body.len()>768||!equal(&p.proof,&proof(token,&p.body)){return None;}let b:Body=serde_json::from_str(&p.body).ok()?;if b.sequence<=last||b.command>999_999_999_999{return None;}let geometry=match b.phase{Phase::Clear=>{if b.display.is_some()||b.point.is_some()||b.bounds.is_some()||b.scope.is_some()||b.animate.is_some(){return None;}None},_=>{let (display,point,bounds,scope,animate)=(b.display?,b.point?,b.bounds?,b.scope?,b.animate?);if b.command==0||display==0||!rect(bounds)||!rect(scope)||!contained(scope,bounds)||!inside(point,scope){return None;}Some(Geometry{display,point,bounds,scope,animate})}};Some(Event{sequence:b.sequence,command:b.command,phase:b.phase,geometry})}
 fn platform_supported()->bool{if cfg!(target_os="windows"){true}else if cfg!(target_os="linux"){!std::env::var_os("WAYLAND_DISPLAY").is_some_and(|x|!x.is_empty())&&!std::env::var("XDG_SESSION_TYPE").is_ok_and(|s|s.eq_ignore_ascii_case("wayland"))&&std::env::var_os("DISPLAY").is_some_and(|x|!x.is_empty())}else{false}}
 
-pub(crate) fn initialize(app:&tauri::App){if !platform_supported(){return;}let Ok(w)=WebviewWindowBuilder::new(app,LABEL,WebviewUrl::App("ghost-cursor.html".into())).title("Freefall virtual cursor").inner_size(SIDE,SIDE).visible(false).decorations(false).transparent(true).shadow(false).resizable(false).always_on_top(true).skip_taskbar(true).focused(false).focusable(false).build() else{return};if w.set_ignore_cursor_events(true).is_err()||w.set_focusable(false).is_err(){let _=w.hide();return;}READY.store(true,Ordering::Release);app.listen("freefall:ghost-motion",|event|{if let Ok(v)=serde_json::from_str::<bool>(event.payload()){MOTION.store(v,Ordering::Release);}});}
+
+#[cfg(windows)]
+fn visibility(w:&tauri::WebviewWindow,show:bool)->bool{
+ use windows_sys::Win32::UI::WindowsAndMessaging::{GetAncestor,GetForegroundWindow,GetWindowLongW,GetWindowThreadProcessId,IsWindow,IsWindowVisible,SetWindowPos,GA_ROOT,GWL_EXSTYLE,HWND_TOPMOST,SWP_NOACTIVATE,SWP_NOMOVE,SWP_NOSIZE,SWP_NOZORDER,SWP_SHOWWINDOW,SWP_HIDEWINDOW,WS_EX_NOACTIVATE,WS_EX_TRANSPARENT};
+ if w.label()!=LABEL{return false;}
+ let Ok(raw)=w.hwnd()else{return false};let hwnd=raw.0 as windows_sys::Win32::Foundation::HWND;
+ unsafe{
+  let mut owner=0;
+  if hwnd.is_null()||IsWindow(hwnd)==0||GetWindowThreadProcessId(hwnd,&mut owner)==0||owner!=std::process::id()||GetAncestor(hwnd,GA_ROOT)!=hwnd{return false;}
+  if show{let style=GetWindowLongW(hwnd,GWL_EXSTYLE) as u32;let required=WS_EX_NOACTIVATE|WS_EX_TRANSPARENT;if style&required!=required||GetForegroundWindow()==hwnd{return false;}}
+  if (IsWindowVisible(hwnd)!=0)==show{return true;}
+  let flags=SWP_NOACTIVATE|SWP_NOMOVE|SWP_NOSIZE|if show{SWP_SHOWWINDOW}else{SWP_HIDEWINDOW|SWP_NOZORDER};
+  SetWindowPos(hwnd,HWND_TOPMOST,0,0,0,0,flags)!=0&&(IsWindowVisible(hwnd)!=0)==show&&(!show||GetForegroundWindow()!=hwnd)
+ }
+}
+#[cfg(not(windows))]
+fn visibility(w:&tauri::WebviewWindow,show:bool)->bool{if show{w.show().is_ok()}else{w.hide().is_ok()}}
+fn hide_window(w:&tauri::WebviewWindow){if w.label()!=LABEL{return;}if !visibility(w,false){#[cfg(windows)]{READY.store(false,Ordering::Release);let _=w.destroy();}}}
+
+pub(crate) fn initialize(app:&tauri::App){if !platform_supported(){return;}let Ok(w)=WebviewWindowBuilder::new(app,LABEL,WebviewUrl::App("ghost-cursor.html".into())).title("Freefall virtual cursor").inner_size(SIDE,SIDE).visible(false).decorations(false).transparent(true).shadow(false).resizable(false).always_on_top(true).skip_taskbar(true).focused(false).focusable(false).build() else{return};if w.set_ignore_cursor_events(true).is_err()||w.set_focusable(false).is_err(){hide_window(&w);return;}READY.store(true,Ordering::Release);app.listen("freefall:ghost-motion",|event|{if let Ok(v)=serde_json::from_str::<bool>(event.payload()){MOTION.store(v,Ordering::Release);}});}
 
 pub(crate) struct GhostRun{app:AppHandle,id:u64,alive:Arc<AtomicBool>}
 impl GhostRun{
@@ -44,10 +63,10 @@ impl GhostRun{
 }
 impl Drop for GhostRun{fn drop(&mut self){self.alive.store(false,Ordering::Release);if ACTIVE.compare_exchange(self.id,0,Ordering::AcqRel,Ordering::Acquire).is_ok(){hide(&self.app,0);}}}
 
-fn hide(app:&AppHandle,id:u64){let serial=VISUAL.fetch_add(1,Ordering::AcqRel)+1;let a=app.clone();let _=app.run_on_main_thread(move||{if ACTIVE.load(Ordering::Acquire)==id&&VISUAL.load(Ordering::Acquire)==serial{if let Some(w)=a.get_webview_window(LABEL){let _=w.emit("freefall:ghost-phase","hidden");let _=w.hide();}}});}
+fn hide(app:&AppHandle,id:u64){let serial=VISUAL.fetch_add(1,Ordering::AcqRel)+1;let a=app.clone();let _=app.run_on_main_thread(move||{if ACTIVE.load(Ordering::Acquire)==id&&VISUAL.load(Ordering::Acquire)==serial{if let Some(w)=a.get_webview_window(LABEL){let _=w.emit("freefall:ghost-phase","hidden");hide_window(&w);}}});}
 fn render(app:&AppHandle,state:&crate::runner::RunnerState,id:u64,phase:Phase,geometry:Geometry,position:[f64;2]){let serial=VISUAL.fetch_add(1,Ordering::AcqRel)+1;let a=app.clone();let r=state.clone();let _=app.run_on_main_thread(move||{
  if ACTIVE.load(Ordering::Acquire)!=id||VISUAL.load(Ordering::Acquire)!=serial{return;}
- let Some(w)=a.get_webview_window(LABEL)else{return};let fail=||{let _=w.emit("freefall:ghost-phase","hidden");let _=w.hide();};
+ let Some(w)=a.get_webview_window(LABEL)else{return};let fail=||{let _=w.emit("freefall:ghost-phase","hidden");hide_window(&w);};
  if !crate::runner::ghost_permitted(&r,id)||!inside(position,geometry.scope){fail();return;}
  let Ok(monitors)=w.available_monitors()else{fail();return};let mut matches=monitors.into_iter().filter(|m|{let p=m.position();let s=m.size();geometry.bounds==[p.x as f64,p.y as f64,s.width as f64,s.height as f64]});let Some(m)=matches.next()else{fail();return};if matches.next().is_some(){fail();return;}
  let scale=m.scale_factor();if !scale.is_finite()||!(0.5..=4.0).contains(&scale){fail();return;}
@@ -56,7 +75,7 @@ fn render(app:&AppHandle,state:&crate::runner::RunnerState,id:u64,phase:Phase,ge
  if w.inner_size().ok().is_none_or(|s|s.width!=n||s.height!=n)&&w.set_size(Size::Physical(PhysicalSize::new(n,n))).is_err(){fail();return;}
  if w.outer_position().ok().is_none_or(|p|p.x!=x||p.y!=y)&&w.set_position(Position::Physical(PhysicalPosition::new(x,y))).is_err(){fail();return;}
  let Ok(p)=w.outer_position()else{fail();return};let Ok(size)=w.inner_size()else{fail();return};if (i64::from(p.x)-i64::from(x)).abs()>1||(i64::from(p.y)-i64::from(y)).abs()>1||size.width.abs_diff(n)>1||size.height.abs_diff(n)>1||w.is_focused().unwrap_or(true){fail();return;}
- if w.emit("freefall:ghost-phase",phase.label()).is_err()||(!w.is_visible().unwrap_or(false)&&w.show().is_err()){fail();}
+ if w.emit("freefall:ghost-phase",phase.label()).is_err()||(!w.is_visible().unwrap_or(false)&&!visibility(&w,true)){fail();}
  });}
 struct Pose{geometry:Geometry,position:[f64;2],from:[f64;2],phase:Phase,command:u64,start:Instant,expires:Instant}
 fn flight(from:[f64;2],to:[f64;2],elapsed:Duration)->[f64;2]{let t=(elapsed.as_secs_f64()/0.18).clamp(0.0,1.0);let q=1.0-(1.0-t).powi(3);[from[0]+(to[0]-from[0])*q,from[1]+(to[1]-from[1])*q]}
