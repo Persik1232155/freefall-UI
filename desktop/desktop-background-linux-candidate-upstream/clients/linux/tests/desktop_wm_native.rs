@@ -1,7 +1,7 @@
 #![cfg(target_os="linux")]
 use freefall_client_core::{backend::{Backends,AxAction},desktop_observation,desktop_scope::{DesktopRect,DesktopScope,request_desktop_approval},privacy::{CaptureScope,plan_capture}};
 use freefall_linux::{ax::X11DesktopAx,atspi_dbus::DbusSource,input::DesktopElementsOnly,proc::ProcProbe,x11::{X11,X11Capture}};
-use x11rb::{connection::Connection,protocol::xproto::{AtomEnum,ConnectionExt as _,CreateWindowAux,ConfigureWindowAux,StackMode,WindowClass},wrapper::ConnectionExt as _};
+use x11rb::{connection::Connection,protocol::xproto::{AtomEnum,ConnectionExt as _,CreateWindowAux,ConfigureWindowAux,StackMode,WindowClass,ImageFormat,ImageOrder},wrapper::ConnectionExt as _};
 use serde_json::json;
 use std::{time::Duration,path::Path};
 fn contains(r:DesktopRect,x:i64,y:i64)->bool{x>=r.x&&y>=r.y&&x<r.x+i64::from(r.w)&&y<r.y+i64::from(r.h)}
@@ -11,6 +11,23 @@ fn rect(conn:&x11rb::rust_connection::RustConnection,id:u32,root:u32)->DesktopRe
     let t=conn.translate_coordinates(id,root,0,0).unwrap().reply().unwrap();
     let b=i64::from(g.border_width);
     DesktopRect{x:i64::from(t.dst_x)-b,y:i64::from(t.dst_y)-b,w:u32::from(g.width)+2*u32::from(g.border_width),h:u32::from(g.height)+2*u32::from(g.border_width)}
+}
+fn raw_x11_patch(conn:&x11rb::rust_connection::RustConnection,root:u32,window:u32,center:(i64,i64))->Vec<[u8;3]>{
+    let setup=conn.setup();
+    assert_eq!(setup.image_byte_order,ImageOrder::LSB_FIRST);
+    let format=setup.pixmap_formats.iter().filter(|f|f.depth==24).collect::<Vec<_>>();
+    assert_eq!(format.len(),1);
+    assert_eq!((format[0].bits_per_pixel,format[0].scanline_pad),(32,32));
+    let screen=setup.roots.iter().find(|s|s.root==root).unwrap();
+    let g=conn.get_geometry(window).unwrap().reply().unwrap();
+    assert_eq!((g.root,g.depth),(root,24));
+    let visual_id=conn.get_window_attributes(window).unwrap().reply().unwrap().visual;
+    let visual=screen.allowed_depths.iter().filter(|d|d.depth==24).flat_map(|d|d.visuals.iter()).find(|v|v.visual_id==visual_id).unwrap();
+    assert_eq!((visual.red_mask,visual.green_mask,visual.blue_mask),(0xff0000,0x00ff00,0x0000ff));
+    let image=conn.get_image(ImageFormat::Z_PIXMAP,window,(center.0-3).try_into().unwrap(),(center.1-3).try_into().unwrap(),7,7,u32::MAX).unwrap().reply().unwrap();
+    assert_eq!((image.depth,image.visual),(24,visual_id));
+    assert_eq!(image.data.len(),7*7*4);
+    image.data.chunks_exact(4).map(|p|[p[2],p[1],p[0]]).collect()
 }
 fn local_pid(conn:&x11rb::rust_connection::RustConnection,id:u32)->Option<u32>{
     use x11rb::protocol::res::{self,ConnectionExt as _};
@@ -144,7 +161,7 @@ fn genuine_reparented_wm_pixels_actions_focus(){
     'outer: for y in f[1].y+5..f[1].y+i64::from(f[1].h)-5{
         for x in f[1].x+5..f[1].x+i64::from(f[1].w)-5{
             let points=(-3..=3).flat_map(|dy|(-3..=3).map(move|dx|(x+dx,y+dy)));
-            if points.clone().all(|(px,py)|contains(r[0],px,py)&&!contains(r[1],px,py)&&first.windows.iter().find(|w|contains(w.rect,px,py)).is_some_and(|w|w.id==u64::from(frames[1])&&!w.eligible)){
+            if points.clone().all(|(px,py)|contains(r[0],px,py)&&!contains(r[1],px,py)&&first.windows.iter().find(|w|contains(w.rect,px,py)).is_some_and(|w|w.id==u64::from(frames[1])&&!w.eligible))&&raw_x11_patch(&conn,root,root,(x,y))[24].iter().any(|v|*v>32){
                 decoration=Some((x,y));break 'outer
             }
         }
@@ -154,6 +171,37 @@ fn genuine_reparented_wm_pixels_actions_focus(){
     for (x,y) in [decoration,unknown_point]{
         assert!(first.target_at_points(&[(x as f64,y as f64)],backends.probe.as_ref()).is_err());
     }
+    let points=[(r[0].x+108,r[0].y+i64::from(r[0].h)-20),(r[1].x+i64::from(r[1].w)-20,r[1].y+i64::from(r[1].h)-20)];
+    let known=[[32u8,96,192],[32u8,192,96]];
+    for i in 0..2{
+        let receipt:serde_json::Value=serde_json::from_slice(&std::fs::read(&paths[i]).unwrap()).unwrap();
+        assert_eq!(receipt["color"].as_str(),Some(["2060c0","20c060"][i]));
+        let patch=receipt["patch"].as_array().unwrap();
+        assert_eq!(patch.len(),4);
+        let [px,py,pw,ph]:[i64;4]=std::array::from_fn(|j|patch[j].as_i64().unwrap());
+        assert!(px>=0&&py>=0&&pw>=7&&ph>=7&&px+pw<=i64::from(r[i].w)&&py+ph<=i64::from(r[i].h));
+        let local=(points[i].0-r[i].x,points[i].1-r[i].y);
+        assert!(local.0-3>=px&&local.1-3>=py&&local.0+3<px+pw&&local.1+3<py+ph);
+        let samples=(-3..=3).flat_map(|dy|(-3..=3).map(move|dx|((points[i].0+dx)as f64,(points[i].1+dy)as f64))).collect::<Vec<_>>();
+        assert_eq!(first.target_at_points(&samples,backends.probe.as_ref()).unwrap().window_id,u64::from(ids[i]));
+        println!("NATIVE_WM_SOURCE_PATCH {}",json!({"client":ids[i],"patch":[px,py,pw,ph],"local":local,"global":points[i],"color":known[i]}));
+    }
+    let source_oracle=|stage:&str|{
+        for i in 0..2{
+            let local=(points[i].0-r[i].x,points[i].1-r[i].y);
+            let actual_client=raw_x11_patch(&conn,root,ids[i],local);
+            let actual_root=raw_x11_patch(&conn,root,root,points[i]);
+            assert!(actual_client.iter().all(|rgb|*rgb==known[i]),"fixture client paint not exact at {stage}: {:?}",actual_client[24]);
+            assert!(actual_root.iter().all(|rgb|*rgb==known[i]),"fixture root paint not exact at {stage}: {:?}",actual_root[24]);
+            println!("NATIVE_WM_SOURCE_ORACLE {}",json!({"stage":stage,"client":ids[i],"client_rgb":actual_client[24],"root_rgb":actual_root[24],"pixels_each":49}));
+        }
+        let masked_decoration=raw_x11_patch(&conn,root,root,decoration);
+        let masked_unknown=raw_x11_patch(&conn,root,root,unknown_point);
+        assert!(masked_decoration[24].iter().any(|v|*v>32));
+        assert!(masked_unknown.iter().all(|rgb|*rgb==[255,0,0]));
+        println!("NATIVE_WM_SOURCE_MASK_ORACLE {}",json!({"stage":stage,"decoration":masked_decoration[24],"unknown":masked_unknown[24]}));
+    };
+    source_oracle("before");
     let plan=plan_capture(&CaptureScope::FullScreen{display:1},bounds,&[]).unwrap();
     let approval=request_desktop_approval(1,&[1],&mut |_|Some("ALLOW DESKTOP".into())).unwrap();
     let mut scope=DesktopScope::new(approval);
@@ -162,10 +210,10 @@ fn genuine_reparented_wm_pixels_actions_focus(){
         assert_eq!(obs.after,first,"live stack changed");
         assert!(!obs.truncated);
         if i==0{
+            source_oracle("after");
             std::fs::write(Path::new(&output).join("frame.jpg"),&obs.frame.jpeg).unwrap();
             let scale=|p:(i64,i64)| [(((p.0 as f64-bounds[0])/bounds[2])*f64::from(obs.frame.width)).round() as u32,(((p.1 as f64-bounds[1])/bounds[3])*f64::from(obs.frame.height)).round() as u32];
-            let a=(r[0].x+108,r[0].y+i64::from(r[0].h)-20);
-            let b=(r[1].x+i64::from(r[1].w)-20,r[1].y+i64::from(r[1].h)-20);
+            let [a,b]=points;
             assert_eq!(first.target_at_points(&[(a.0 as f64,a.1 as f64)],backends.probe.as_ref()).unwrap().window_id,u64::from(ids[0]));
             assert_eq!(first.target_at_points(&[(b.0 as f64,b.1 as f64)],backends.probe.as_ref()).unwrap().window_id,u64::from(ids[1]));
             std::fs::write(Path::new(&output).join("samples.json"),json!({"decoration":scale(decoration),"unknown":scale(unknown_point),"a":scale(a),"b":scale(b)}).to_string()).unwrap();

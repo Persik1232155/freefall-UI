@@ -43,6 +43,8 @@ samples=json.loads((p/'samples.json').read_text())
 rgb={k:im.getpixel(tuple(v)) for k,v in samples.items()}
 assert all(max(rgb[k])<=15 for k in ('decoration','unknown')),rgb
 assert rgb['a'][2]>140 and rgb['a'][0]<80 and rgb['b'][1]>140 and rgb['b'][0]<80,rgb
+expected={'a': (32,96,192), 'b': (32,192,96)}
+assert all(max(abs(actual-source) for actual,source in zip(rgb[k],expected[k]))<=15 for k in expected),rgb
 assert [json.loads((p/f'{k}.json').read_text())['count'] for k in ('a','b')]==[1,1]
 print('NATIVE_REPARENTED_WM_PIXEL_PASS',rgb,flush=True)
 PY
