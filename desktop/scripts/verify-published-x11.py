@@ -129,7 +129,17 @@ def setup_opencode():
  if db.is_file():db.chmod(0o600)
 def opencode_select():
  click_label('OpenCode sync',(0,90,244,695));exact_text(['Enable synchronization']);click_label('Enable synchronization',(235,80,1005,700));modal('Connect OpenCode','Connect OpenCode');exact_text(['OpenCode connected'],timeout=75)
- click_label('Assistant',(0,90,244,695));exact_text(['OpenCode','Choose an OpenCode model to use its existing sign-in.']);click_label('OpenCode',(235,450,1005,350));tc.input('Search models or providers','Synthetic migration vision',timeout=15);exact_text(['Synthetic migration vision',alias],timeout=45);xd('key','Return');exact_text([alias],timeout=60);print('PUBLISHED_OPENCODE_MODEL_SELECTION_PASS '+json.dumps({'exact_synthetic_reference':True,'actual_owned_picker':True,'installed_version':'2.6.7'}),flush=True)
+ click_label('Assistant',(0,90,244,695))
+ def model_button():
+  a=ui.access(['Select model','OpenCode',alias]);hits=[h for h in a['hits'] if h['role']=='push button' and h['enabled'] and h['showing'] and len(h['rect'])==4 and h['rect'][2]>0 and h['rect'][3]>0 and 235<=h['rect'][0]+h['rect'][2]//2<1240 and 0<=h['rect'][1]+h['rect'][3]//2<810]
+  if len({tuple(h['rect']) for h in hits})==1:
+   h=hits[0];print('Synthetic exact composer model control '+json.dumps({'label':h['label'],'role':h['role'],'rect':h['rect']}),flush=True);return (h['rect'][0]+h['rect'][2]//2,h['rect'][1]+h['rect'][3]//2)
+  return None
+ try:pt=wait_for(model_button,10,'owned_model_picker_button_unavailable')
+ except RuntimeError:
+  a=ui.access(['Select model','OpenCode',alias]);print('Synthetic model control evidence '+json.dumps(a),flush=True)
+  pts=[p for label in ('Select model','OpenCode') for p in ui.hits(label,(235,0,1005,810))];assert len(pts)==1,'exact_visible_model_button_unavailable';pt=pts[0]
+ ui.click(*pt);tc.input('Search models or providers','Synthetic migration vision',timeout=15);exact_text(['Synthetic migration vision',alias],timeout=45);xd('key','Return');exact_text([alias],timeout=60);print('PUBLISHED_OPENCODE_MODEL_SELECTION_PASS '+json.dumps({'exact_synthetic_reference':True,'actual_owned_picker':True,'installed_version':'2.6.7'}),flush=True)
 def prepare_fixtures():
  for i,name in enumerate(('Fixture A action','Fixture B action')):
   p=subprocess.Popen([sys.executable,str(pathlib.Path(__file__).with_name('verify-published-x11-widget.py')),str(state_files[i]),name,str(50+i*410)],cwd=root,env={**os.environ,'NO_AT_BRIDGE':'0','GTK_A11Y':'atspi'},start_new_session=True);fixtures.append(p)
@@ -138,8 +148,10 @@ try:
  stage='launch';start_app();stage='integrity';diag();proof_data['launchIntegrity']=True
  if phase.startswith('arch'):
   print('PUBLISHED_ARCH_LAUNCH_PASS '+json.dumps({'phase':phase,**proof_data}),flush=True);raise SystemExit(0)
- stage='opencode_selection';setup_opencode();opencode_select();proof_data['openCodeModel']=True
- stage='remote_refusal';start_task('Synthetic remote refusal. Do not act.',alias);tc.text(['OpenCode service remote consent'],timeout=50);modal('OpenCode service remote consent','Cancel');no_posts();time.sleep(2);fields=diag(False);assert fields.get('Task active')=='no';proof_data['remoteRefusal']=True
+ if phase in ('full','opencode'):
+  stage='opencode_selection';setup_opencode();opencode_select();proof_data['openCodeModel']=True
+  stage='remote_refusal';start_task('Synthetic remote refusal. Do not act.',alias);tc.text(['OpenCode service remote consent'],timeout=50);modal('OpenCode service remote consent','Cancel');no_posts();time.sleep(2);fields=diag(False);assert fields.get('Task active')=='no';proof_data['remoteRefusal']=True
+  if phase=='opencode':print('PUBLISHED_OPENCODE_GUI_PASS '+json.dumps(proof_data),flush=True);raise SystemExit(0)
  stage='direct_configuration';fresh();click_label('Use direct model',(235,80,1005,700)) if ui.access(['Use direct model'])['hits'] else None;ui.direct_setup(wire,endpoint,key);click_label('Assistant',(0,90,244,695));paths=list((home/'config').rglob('provider-settings.json'));assert len(paths)==1 and key not in paths[0].read_text();persisted=paths[0].read_bytes();proof_data['directConfigured']=True
  stage='desktop_scope_refusal';start_task('Synthetic scope refusal. Do not act.');tc.text(['Desktop control consent'],timeout=50);t=owned();modal('Desktop control consent','Cancel');quiet(t);no_posts();assert diag(False).get('Task active')=='no';proof_data['scopeRefusal']=True
  stage='recipient_refusal';fresh();start_task('Synthetic screen refusal. Do not act.');tc.text(['Desktop control consent'],timeout=50);t=owned();modal('Desktop control consent','Allow desktop control');tc.text(['Screen sharing consent'],timeout=50);no_posts();modal('Screen sharing consent','Cancel');quiet(t);no_posts();assert diag(False).get('Task active')=='no';proof_data['recipientRefusal']=True

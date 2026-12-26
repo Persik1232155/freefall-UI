@@ -19,6 +19,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 1
       - name: Fetch exact published AppImage and signed GUI dependencies
+        id: fetch
         shell: bash
         run: |
           set -euo pipefail
@@ -33,11 +34,20 @@ jobs:
           chmod 755 "$RUNNER_TEMP/published-linux.AppImage"
           curl --fail --location --proto '=https' --tlsv1.2 --retry 2 -o "$RUNNER_TEMP/opencode-2.6.7.tgz" https://registry.npmjs.org/@opencode/cli-linux-x64/-/cli-linux-x64-2.6.7.tgz
           printf '%s  %s\n' fdde270813c51927d3b1344f91465c253b92141c476639b72048be7a4448a1ab "$RUNNER_TEMP/opencode-2.6.7.tgz" | sha256sum --strict -c -
-      - name: Actual released AppImage GUI clean profile, OpenCode, refusals, Background actions, Stop and relaunch
+      - name: Actual released AppImage GUI OpenCode model selection and remote refusal
         shell: bash
         run: |
           set -euo pipefail
           root="$(mktemp -d "$RUNNER_TEMP/published-linux-gui.XXXXXXXX")"
           trap 'rm -rf "$root"' EXIT
           chmod 700 "$root"
-          timeout 900 sudo unshare --net --fork -- bash -c 'set -e; ip link set lo up; runuser -u "$1" -- bash "$2" "$3" full "$4" "$5"' _ "$(id -un)" "$PWD/desktop/scripts/verify-published-x11.sh" "$RUNNER_TEMP/published-linux.AppImage" "$root" "$RUNNER_TEMP/opencode-2.6.7.tgz"
+          timeout 900 sudo unshare --net --fork -- bash -c 'set -e; ip link set lo up; runuser -u "$1" -- bash "$2" "$3" opencode "$4" "$5"' _ "$(id -un)" "$PWD/desktop/scripts/verify-published-x11.sh" "$RUNNER_TEMP/published-linux.AppImage" "$root" "$RUNNER_TEMP/opencode-2.6.7.tgz"
+      - name: Independent actual released AppImage direct model, scope and recipient refusal, two Background actions, Stop and relaunch
+        if: always() && steps.fetch.conclusion == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$(mktemp -d "$RUNNER_TEMP/published-linux-direct.XXXXXXXX")"
+          trap 'rm -rf "$root"' EXIT
+          chmod 700 "$root"
+          timeout 900 sudo unshare --net --fork -- bash -c 'set -e; ip link set lo up; runuser -u "$1" -- bash "$2" "$3" direct "$4" -' _ "$(id -un)" "$PWD/desktop/scripts/verify-published-x11.sh" "$RUNNER_TEMP/published-linux.AppImage" "$root"

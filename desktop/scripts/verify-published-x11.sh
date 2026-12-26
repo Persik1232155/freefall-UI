@@ -5,12 +5,12 @@ app="$(realpath "${1:?actual published executable}")"
 phase="${2:?phase}"
 root="$(realpath "${3:?isolated private directory}")"
 archive="${4:--}"
-[[ "$phase" = full || "$phase" = arch-first || "$phase" = arch-reinstall ]]
+[[ "$phase" = full || "$phase" = opencode || "$phase" = direct || "$phase" = arch-first || "$phase" = arch-reinstall ]]
 test "$(id -u)" != 0 && test -d "$root" && test ! -L "$root" && test "$(stat -c %u "$root")" = "$(id -u)"
 test "$(ip -o link show | wc -l)" = 1 && test -z "$(ip -4 route show default)" && test -z "$(ip -6 route show default)"
 h="$root/home"; mkdir -p "$h"/{config/opencode,data,cache,state,runtime,.local/bin,tmp} "$root/cli"
 chmod 700 "$root" "$h/runtime"
-if [[ "$phase" = full ]]; then
+if [[ "$phase" = full || "$phase" = opencode ]]; then
   printf '%s  %s\n' fdde270813c51927d3b1344f91465c253b92141c476639b72048be7a4448a1ab "$archive" | sha256sum --strict -c -
   tar -xzf "$archive" -C "$root/cli" package/bin/opencode package/package.json
   install -m755 "$root/cli/package/bin/opencode" "$h/.local/bin/opencode"
