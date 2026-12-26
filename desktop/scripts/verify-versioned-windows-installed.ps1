@@ -23,7 +23,10 @@ foreach($dir in $appEnv.Values){New-Item -ItemType Directory -Force $dir | Out-N
 $fields=@{}
 foreach($line in Get-Content -LiteralPath (Join-Path $NewExpected 'resources/core/CORE-BUILD.txt')){$colon=$line.IndexOf(': ');if($colon -gt 0){$fields[$line.Substring(0,$colon)]=$line.Substring($colon+2)}}
 $leaf=$fields['Windows core resource']
-if($leaf -cnotmatch '^windows-[a-f0-9]{20}$' -or $leaf -cne ('windows-'+$fields['Windows core tree SHA-256'].Substring(0,20))){throw 'Exact new runtime identity missing'}
+if($leaf -cnotmatch '^w-[a-f0-9]{12}$' -or $leaf -cne ('w-'+$fields['Windows core tree SHA-256'].Substring(0,12))){throw 'Exact new runtime identity missing'}
+$budget=[int]$fields['Windows installer maximum path units']
+if($budget -lt 40 -or $actual.Length -gt $budget){throw 'Normal-length fixture root exceeds exact install budget'}
+Write-Host ('INSTALL_PATH_BUDGET root_units='+$actual.Length+' maximum='+$budget+' longest_file='+$fields['Windows installer longest resource file units']+' longest_directory='+$fields['Windows installer longest resource directory units'])
 $core=Join-Path $actual ('resources/core/'+$leaf)
 $oldCore=Join-Path $actual 'resources/core/windows'
 $expectedDll='runtime/brain/python/Lib/site-packages/pywin32_system32/pywintypes313.dll'
@@ -196,6 +199,12 @@ function ActualUI([string]$label,[string]$expectedReason='',[bool]$model=$false)
   }finally{Stop-OwnedApp}
 }
 try{
+  $overlong=Join-Path $rootPath ('overlong-'+('x'*($budget+10-$rootPath.Length)))
+  if($overlong.Length -le $budget){throw 'Overlong fixture not grounded in exact budget'}
+  $q=Start-Process -FilePath $NewInstaller -ArgumentList ('/S /D='+$overlong) -PassThru
+  if(!$q.WaitForExit(60000)){Stop-Process -Id $q.Id -Force;throw 'Overlong path refusal timeout'}
+  Write-Host ('INSTALLER_OVERLONG root_units='+$overlong.Length+' budget='+$budget+' exit='+$q.ExitCode)
+  if($q.ExitCode -ne 43 -or (Test-Path -LiteralPath (Join-Path $overlong 'freefall-desktop.exe')) -or (Test-Path -LiteralPath (Join-Path $overlong 'resources/core'))){throw 'Overlong folder was not refused before payload copy'}
   Install $NewInstaller 'clean'
   Inspect 'clean-before' $NewExpected
   NativeVerify 'clean' $true

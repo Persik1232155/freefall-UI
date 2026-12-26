@@ -15,7 +15,7 @@ fn tree_identity() -> Result<&'static str, String> {
 }
 
 pub fn resource_relative()->Result<PathBuf,String>{
-    let leaf=format!("windows-{}",&tree_identity()?[..20]);
+    let leaf=format!("w-{}",&tree_identity()?[..12]);
     if PROVENANCE.lines().find_map(|line|line.strip_prefix("Windows core resource: "))!=Some(leaf.as_str()){return Err("Invalid Windows runtime manifest.".into())}
     Ok(PathBuf::from("resources").join("core").join(leaf))
 }

@@ -1,5 +1,17 @@
+!define FREEFALL_INSTALL_ROOT_MAX 0
 !macro NSIS_HOOK_PREINSTALL
   Push $0
+  StrLen $0 $INSTDIR
+  IntCmp $0 ${FREEFALL_INSTALL_ROOT_MAX} ff_install_path_valid ff_install_path_valid ff_install_path_invalid
+ff_install_path_invalid:
+  DetailPrint "The selected folder is too long for verified Freefall runtime files."
+  IfSilent ff_install_path_abort
+  MessageBox MB_ICONSTOP|MB_OK "This installation folder is too long for some required files. Rerun setup and choose a shorter ordinary local folder under your user profile."
+ff_install_path_abort:
+  Pop $0
+  SetErrorLevel 43
+  Abort
+ff_install_path_valid:
   StrCpy $0 0
 ff_prior_uninstall_wait:
   IfFileExists "$INSTDIR\uninstall.exe" 0 ff_prior_uninstall_done

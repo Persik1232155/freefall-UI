@@ -26,7 +26,7 @@ for line in (candidate/'SHA256SUMS-windows-0.5.8.txt').read_text().splitlines():
     assert pathlib.Path(filename).name == filename
     with (candidate/filename).open('rb') as f:
         assert hashlib.file_digest(f,'sha256').hexdigest() == digest
-leaf='windows-'+fields['Windows core tree SHA-256'][:20]
+leaf='w-'+fields['Windows core tree SHA-256'][:12]
 assert fields['Windows core resource']==leaf
 for package in (extract/name for name in packages):
     runtimes = [p for p in package.rglob(leaf) if p.is_dir() and p.parent.name=='core' and p.parent.parent.name=='resources']
@@ -43,4 +43,12 @@ for package in (extract/name for name in packages):
     subprocess.run([sys.executable,str(script/'verify-opencode-companion-windows.py'),str(companions[0].resolve()),str(manifest)],check=True)
     apps = list(package.rglob('freefall-desktop.exe'))
     assert len(apps) == 1 and apps[0].is_file()
+    budget_spec=importlib.util.spec_from_file_location('budget',script/'windows-install-path-budget.py')
+    budget=importlib.util.module_from_spec(budget_spec)
+    budget_spec.loader.exec_module(budget)
+    allowed,file_max,dir_max=budget.calculate(apps[0].parent/'resources')
+    assert int(fields['Windows installer maximum path units'])<=allowed
+    assert int(fields['Windows installer longest resource file units'])>=file_max
+    assert int(fields['Windows installer longest resource directory units'])>=dir_max
+    print('Verified exact extracted Windows install path budget',fields['Windows installer maximum path units'],file_max,dir_max)
     print('Verified extracted candidate, patched upstream core and all companion hashes:',package.name)

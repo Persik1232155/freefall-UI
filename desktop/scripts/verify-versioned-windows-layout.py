@@ -28,7 +28,7 @@ def tree(records):
     return h.hexdigest()
 fields=dict(line.split(': ',1) for line in (expected/'resources/core/CORE-BUILD.txt').read_text('ascii').splitlines())
 leaf=fields.get('Windows core resource','windows')
-assert leaf=='windows' or leaf=='windows-'+fields['Windows core tree SHA-256'][:20]
+assert leaf=='windows' or leaf=='w-'+fields['Windows core tree SHA-256'][:12]
 ef,er,ei=inventory(expected/'resources/core'/leaf)
 af,ar,ai=inventory(installed/'resources/core'/leaf)
 assert not er and not ei and tree(ef)==fields['Windows core tree SHA-256'] and len(ef)==int(fields['Windows core files'])

@@ -37,12 +37,14 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          foreach ($script in @('desktop/windows-service-probe/uia-driver.ps1','desktop/windows-service-probe/ghost-proof.ps1','desktop/windows-service-probe/fixture-editor.ps1')) {
+          foreach ($script in @('desktop/windows-service-probe/uia-driver.ps1','desktop/windows-service-probe/ghost-proof.ps1','desktop/windows-service-probe/fixture-editor.ps1','desktop/scripts/verify-versioned-windows-installed.ps1')) {
             $tokens=$null; $errors=$null
             [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script).Path,[ref]$tokens,[ref]$errors) | Out-Null
             if ($errors.Count -ne 0) { $errors | Format-List; throw "PowerShell syntax failed: $script" }
             Write-Host "PASS native PowerShell parser: $script"
           }
+          python -m py_compile desktop/scripts/windows-install-path-budget.py desktop/scripts/version-windows-core.py desktop/scripts/verify-windows-candidate.py desktop/scripts/verify-versioned-windows-layout.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node --check desktop/windows-service-probe/gui-start.mjs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node desktop/stop-terminal-test.cjs
@@ -160,6 +162,11 @@ jobs:
           & "$resource/runtime/node.exe" desktop/opencode-companion-source/service-companion-test.mjs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           "FREEFALL_OPENCODE_MANIFEST=$manifest" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Compute exact conservative Windows installation path budget
+        shell: pwsh
+        run: |
+          python desktop/scripts/windows-install-path-budget.py desktop/src-tauri
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Native Windows compile and minimum offline regression gate
         env:
           FREEFALL_DESKTOP_BACKGROUND_CANDIDATE: "1"
@@ -231,7 +238,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
-          $root=Join-Path $env:RUNNER_TEMP ('freefall-integrity-repair-'+[guid]::NewGuid().ToString('N'))
+          $root=Join-Path $env:RUNNER_TEMP ('ff-repair-'+[guid]::NewGuid().ToString('N').Substring(0,8))
           New-Item -ItemType Directory -Path $root|Out-Null
           $old=Join-Path $root 'prior-corrected.exe'
           curl.exe --fail --location --proto '=https' --tlsv1.2 --retry 2 -o $old 'https://github.com/Persik1232155/freefall-UI/releases/download/desktop-v0.5.8-windows-desktop-background-dev-51925579237/Freefall-Desktop-0.5.8-desktop-background-DEV-windows-x86_64-setup.exe'
