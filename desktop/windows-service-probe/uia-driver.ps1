@@ -1,6 +1,6 @@
 param(
   [Parameter(Mandatory=$true)][int]$TargetPid,
-  [Parameter(Mandatory=$true)][ValidateSet('snapshot','click','type','focus-evidence','select','selected','timeout-evidence','core-diagnostic','escape-stop')][string]$Operation,
+  [Parameter(Mandatory=$true)][ValidateSet('snapshot','click','scroll-verify','type','focus-evidence','select','selected','timeout-evidence','core-diagnostic','escape-stop')][string]$Operation,
   [string]$Name='',
   [ValidateSet('','Button','Edit','ComboBox','Text','CheckBox','Hyperlink','ListItem')][string]$Type='',
   [ValidateSet('exact','contains')][string]$Match='exact',
@@ -37,6 +37,16 @@ public static class NativeFixtureFocus {
  [DllImport("user32.dll")] static extern bool GetCursorPos(out Point p);
  [DllImport("user32.dll")] static extern bool SetCursorPos(int x,int y);
  [DllImport("user32.dll")] static extern void mouse_event(uint flags,uint dx,uint dy,uint data,UIntPtr extra);
+ public static string VisiblePointReason(IntPtr h,int x,int y) {
+  Bounds r;Point original;var p=new Point{X=x,Y=y};
+  if(!IsWindowVisible(h)||IsIconic(h))return "window_not_visible";
+  if(GetAncestor(GetForegroundWindow(),2)!=h)return "foreground_not_owned";
+  if(!GetWindowRect(h,out r))return "window_bounds_unavailable";
+  if(x<r.L||x>=r.R||y<r.T||y>=r.B)return "point_outside_window";
+  if(GetAncestor(WindowFromPoint(p),2)!=h)return "point_not_owned_window";
+  if(!GetCursorPos(out original))return "pointer_unavailable";
+  return "ready";
+ }
  public static bool ClickVisiblePoint(IntPtr h,int x,int y) {
   Bounds r;Point original;var p=new Point{X=x,Y=y};
   if(!IsWindowVisible(h)||IsIconic(h)||GetAncestor(GetForegroundWindow(),2)!=h||!GetWindowRect(h,out r)||x<r.L||x>=r.R||y<r.T||y>=r.B||GetAncestor(WindowFromPoint(p),2)!=h||!GetCursorPos(out original))return false;
@@ -211,30 +221,135 @@ if($Operation -eq 'focus-evidence'){
   [pscustomobject]@{found=$true;foreground=([NativeFixtureFocus]::GetAncestor([NativeFixtureFocus]::GetForegroundWindow(),2) -eq $hwnd);focused=$same;valueSupported=$supported;valueLength=$len;valueMatches=$exact}|ConvertTo-Json -Compress
   exit 0
 }
+function ExactHitEvidence([int]$X,[int]$Y,[string[]]$CandidateIds){
+  $runtime=$false;$id=$false;$nameMatch=$false;$enabled=$false;$visible=$false;$same=$false;$depth=0
+  try{
+    $hit=[System.Windows.Automation.AutomationElement]::FromPoint([System.Windows.Point]::new($X,$Y))
+    $walk=[System.Windows.Automation.TreeWalker]::RawViewWalker
+    for($i=0;$i -lt 32 -and $hit;$i++){
+      $depth++
+      if(($hit.GetRuntimeId() -join ',') -cin $CandidateIds){
+        $runtime=$true
+        $id=$hit.Current.AutomationId -ceq $AutomationId
+        $nameMatch=$hit.Current.Name -ceq $Name
+        $enabled=$hit.Current.IsEnabled
+        $visible=!$hit.Current.IsOffscreen
+        if($id -and $nameMatch -and $enabled -and $visible){$same=$true;break}
+      }
+      $hit=$walk.GetParent($hit)
+    }
+  }catch{return [pscustomobject]@{same=$false;runtime=$runtime;id=$id;name=$nameMatch;enabled=$enabled;visible=$visible;depth=$depth;inspectionFailed=$true}}
+  return [pscustomobject]@{same=$same;runtime=$runtime;id=$id;name=$nameMatch;enabled=$enabled;visible=$visible;depth=$depth;inspectionFailed=$false}
+}
+function ExactVerifyFresh([string]$RuntimeId,[string]$RootId){
+  $windows=@([NativeFixtureFocus]::MainWindows($TargetPid))
+  if($windows.Count -ne 1 -or [IntPtr]$windows[0] -ne $hwnd){throw 'Exact owned Verify scroll window changed'}
+  $freshRoot=[System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
+  if(!$freshRoot -or $freshRoot.Current.ProcessId -ne $TargetPid -or $freshRoot.Current.IsOffscreen -or ($freshRoot.GetRuntimeId() -join ',') -cne $RootId){throw 'Exact owned Verify scroll root changed'}
+  $script:root=$freshRoot
+  $fresh=@((Elements)|Where-Object {$_.Enabled -and $_.Type -ceq 'Button' -and $_.Name -ceq 'Verify' -and $_.Id -ceq 'check-integrity'})
+  if($fresh.Count -ne 1 -or ($fresh[0].Element.GetRuntimeId() -join ',') -cne $RuntimeId -or $fresh[0].Bounds[2] -lt 2 -or $fresh[0].Bounds[3] -lt 2){throw 'Exact owned Verify scroll target changed'}
+  return $fresh[0]
+}
+function ExactVerifyParents($Target,[string]$RootId){
+  $walk=[System.Windows.Automation.TreeWalker]::RawViewWalker
+  $a=$walk.GetParent($Target.Element);$owned=$false;$scrollable=@()
+  for($j=0;$j -lt 32 -and $a;$j++){
+    $rid=$a.GetRuntimeId() -join ','
+    if($rid -ceq $RootId){$owned=$true;break}
+    $p=$null
+    if(!$a.Current.IsOffscreen -and $a.Current.IsEnabled -and $a.TryGetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern,[ref]$p)){
+      if(([System.Windows.Automation.ScrollPattern]$p).Current.VerticallyScrollable){$scrollable+=,[pscustomobject]@{Element=$a;Pattern=$p;RuntimeId=$rid}}
+    }
+    $a=$walk.GetParent($a)
+  }
+  if(!$owned){throw 'Exact owned Verify scroll ancestry not verified'}
+  return ,$scrollable
+}
+function ExactVerifyPoint($Target,[string]$RuntimeId){
+  $b=$Target.Bounds
+  $x=[int][Math]::Floor($b[0]+$b[2]/2);$y=[int][Math]::Floor($b[1]+$b[3]/2)
+  $hit=ExactHitEvidence $x $y @($RuntimeId)
+  $physical=[NativeFixtureFocus]::VisiblePointReason($hwnd,$x,$y)
+  $work=[Windows.Forms.Screen]::FromHandle($hwnd).WorkingArea
+  return [pscustomobject]@{ready=($hit.same -and $physical -ceq 'ready' -and $work.Contains($x,$y));x=$x;y=$y;hit=$hit;physical=$physical;work=$work}
+}
+function ScrollExactVerify($Target,[string]$ObservedBounds){
+  $rid=$Target.Element.GetRuntimeId() -join ',';$rootId=$root.GetRuntimeId() -join ','
+  if(!$rid -or !$rootId){throw 'Exact owned Verify runtime identity unavailable'}
+  [void][NativeFixtureFocus]::SetForegroundWindow($hwnd)
+  Start-Sleep -Milliseconds 100
+  if([NativeFixtureFocus]::GetAncestor([NativeFixtureFocus]::GetForegroundWindow(),2) -ne $hwnd){throw 'Exact owned Verify scroll foreground mismatch'}
+  $point=ExactVerifyPoint $Target $rid
+  $method='AlreadyVisible'
+  if(!$point.ready){
+    $parents=ExactVerifyParents $Target $rootId
+    $item=$null
+    if($Target.Element.TryGetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern,[ref]$item)){
+      try{([System.Windows.Automation.ScrollItemPattern]$item).ScrollIntoView()}catch{throw 'Exact owned Verify scroll item operation failed'}
+      $method='ScrollItem'
+      Start-Sleep -Milliseconds 150
+      $Target=ExactVerifyFresh $rid $rootId
+      $point=ExactVerifyPoint $Target $rid
+    }
+    if(!$point.ready){
+      $parents=ExactVerifyParents $Target $rootId
+      if($parents.Count -ne 1){throw 'Exact owned Verify scroll ancestor not unique'}
+      $parentId=$parents[0].RuntimeId
+      $method=if($method -ceq 'ScrollItem'){'ScrollItemThenOwnedScrollPattern'}else{'OwnedScrollPattern'}
+      for($n=0;$n -lt 6;$n++){
+        $parents=ExactVerifyParents $Target $rootId
+        if($parents.Count -ne 1 -or $parents[0].RuntimeId -cne $parentId){throw 'Exact owned Verify scroll ancestor changed'}
+        if([NativeFixtureFocus]::GetAncestor([NativeFixtureFocus]::GetForegroundWindow(),2) -ne $hwnd){throw 'Exact owned Verify scroll foreground mismatch'}
+        $point=ExactVerifyPoint $Target $rid
+        if($point.ready){break}
+        $pane=$parents[0].Element.Current.BoundingRectangle;$rb=$root.Current.BoundingRectangle
+        $top=[Math]::Max([Math]::Max($pane.Top,$rb.Top),$point.work.Top)
+        $bottom=[Math]::Min([Math]::Min($pane.Bottom,$rb.Bottom),$point.work.Bottom)
+        if($bottom -le $top){throw 'Exact owned Verify scroll viewport invalid'}
+        $direction=if($point.y -lt $top){[System.Windows.Automation.ScrollAmount]::SmallDecrement}elseif($point.y -ge $bottom){[System.Windows.Automation.ScrollAmount]::SmallIncrement}else{throw 'Exact owned Verify scroll cannot resolve inside viewport hit'}
+        $previousY=$point.y
+        try{([System.Windows.Automation.ScrollPattern]$parents[0].Pattern).Scroll([System.Windows.Automation.ScrollAmount]::NoAmount,$direction)}catch{throw 'Exact owned Verify scroll pattern operation failed'}
+        Start-Sleep -Milliseconds 150
+        $Target=ExactVerifyFresh $rid $rootId
+        $point=ExactVerifyPoint $Target $rid
+        if(!$point.ready -and (($direction -eq [System.Windows.Automation.ScrollAmount]::SmallIncrement -and $point.y -ge $previousY) -or ($direction -eq [System.Windows.Automation.ScrollAmount]::SmallDecrement -and $point.y -le $previousY))){throw 'Exact owned Verify scroll did not move toward viewport'}
+      }
+    }
+  }
+  $Target=ExactVerifyFresh $rid $rootId
+  $point=ExactVerifyPoint $Target $rid
+  if(!$point.ready){throw ('Exact owned Verify scroll hit rejected physical='+$point.physical+' runtime='+$point.hit.runtime+' id='+$point.hit.id+' name='+$point.hit.name+' enabled='+$point.hit.enabled+' visible='+$point.hit.visible+' work='+$point.work.Contains($point.x,$point.y)+' depth='+$point.hit.depth)}
+  return [pscustomobject]@{ok=$true;operation='scroll-verify';name='Verify';id='check-integrity';type='Button';method=$method;oldBounds=$ObservedBounds;bounds=$Target.Bounds;runtimeMatched=$true;rootMatched=$true}
+}
 $controlCandidates=@($elements | Where-Object { $_.Enabled -and (!$Type -or $_.Type -eq $Type) -and (!$AutomationId -or $_.Id -ceq $AutomationId) -and $(if ($Match -eq 'contains') { $_.Name -like "*$Name*" } else { $_.Name -eq $Name }) })
 if($ExactBounds){
   $navIds=@{'Diagnostics'='nav-diagnostics';'Models & providers'='nav-models';'Assistant'='nav-assistant';'Verify'='check-integrity';'Copy report'='copy-diagnostics'}
-  if($Operation -cne 'click' -or $Type -cne 'Button' -or !$navIds.ContainsKey($Name) -or $AutomationId -cne $navIds[$Name] -or $ExactBounds -cnotmatch '^-?\d+,-?\d+,\d+,\d+$'){throw 'Only exact observed owned navigation control bounds are permitted'}
+  if($Operation -cnotin @('click','scroll-verify') -or $Type -cne 'Button' -or !$navIds.ContainsKey($Name) -or $AutomationId -cne $navIds[$Name] -or $ExactBounds -cnotmatch '^-?\d+,-?\d+,\d+,\d+$' -or ($Operation -ceq 'scroll-verify' -and ($Name -cne 'Verify' -or $AutomationId -cne 'check-integrity' -or $Match -cne 'exact'))){throw 'Only exact observed owned navigation control bounds are permitted'}
   $rectangles=@($controlCandidates|ForEach-Object {$_.Bounds -join ','}|Sort-Object -Unique)
   if($controlCandidates.Count -lt 1 -or $rectangles.Count -ne 1 -or $rectangles[0] -cne $ExactBounds){throw "Exact owned navigation controls disagreed: count $($controlCandidates.Count), distinct bounds $($rectangles.Count)"}
   $bounds=$controlCandidates[0].Bounds
   if($bounds[2] -lt 2 -or $bounds[3] -lt 2){throw 'Exact navigation rectangle is not visible'}
+  if($Operation -ceq 'scroll-verify'){
+    if($controlCandidates.Count -ne 1){throw 'Exact owned Verify scroll target not unique'}
+    ScrollExactVerify $controlCandidates[0] $ExactBounds | ConvertTo-Json -Compress
+    exit 0
+  }
   [void][NativeFixtureFocus]::SetForegroundWindow($hwnd)
   Start-Sleep -Milliseconds 100
   $x=[int][Math]::Floor($bounds[0]+$bounds[2]/2)
   $y=[int][Math]::Floor($bounds[1]+$bounds[3]/2)
-  $hit=[System.Windows.Automation.AutomationElement]::FromPoint([System.Windows.Point]::new($x,$y))
-  $walk=[System.Windows.Automation.TreeWalker]::RawViewWalker
   $candidateIds=@($controlCandidates|ForEach-Object {$_.Element.GetRuntimeId() -join ','})
-  $same=$false
-  for($i=0;$i -lt 32 -and $hit;$i++){
-    if(($hit.GetRuntimeId() -join ',') -cin $candidateIds -and $hit.Current.AutomationId -ceq $AutomationId -and $hit.Current.Name -ceq $Name -and $hit.Current.IsEnabled -and !$hit.Current.IsOffscreen){$same=$true;break}
-    $hit=$walk.GetParent($hit)
-  }
-  if(!$same -or ![NativeFixtureFocus]::ClickVisiblePoint($hwnd,$x,$y)){throw 'Exact owned navigation center hit could not be verified'}
+  $evidence=ExactHitEvidence $x $y $candidateIds
+  $physical=[NativeFixtureFocus]::VisiblePointReason($hwnd,$x,$y)
+  $work=[Windows.Forms.Screen]::FromHandle($hwnd).WorkingArea
+  if($evidence.inspectionFailed){throw 'Exact owned UIA hit inspection failed'}
+  if(!$evidence.same -or $physical -cne 'ready'){throw ('Exact owned navigation hit rejected physical='+$physical+' runtime='+$evidence.runtime+' id='+$evidence.id+' name='+$evidence.name+' enabled='+$evidence.enabled+' visible='+$evidence.visible+' work='+$work.Contains($x,$y)+' depth='+$evidence.depth)}
+  if(![NativeFixtureFocus]::ClickVisiblePoint($hwnd,$x,$y)){throw 'Exact owned navigation physical point recheck failed'}
   [pscustomobject]@{ok=$true;operation=$Operation;name=$Name;id=$AutomationId;type=$Type;method='HitTestedNavClick';bounds=$bounds;duplicateCount=$controlCandidates.Count} | ConvertTo-Json -Compress
   exit 0
 }
+if($Operation -ceq 'scroll-verify'){throw 'Exact observed owned Verify scroll bounds required'}
 if ($controlCandidates.Count -ne 1) { throw "Expected unique enabled visible $Type control '$Name', found $($controlCandidates.Count)" }
 $target=$controlCandidates[0]
 $element=$target.Element

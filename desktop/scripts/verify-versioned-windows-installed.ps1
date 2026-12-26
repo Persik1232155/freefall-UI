@@ -163,11 +163,35 @@ function Click([int]$TargetPid,[string]$Name,[string]$Id='') {
     elseif($static -match 'Expected one visible Freefall main native window'){$category='window_not_unique'}
     elseif($static -match 'No supported native action pattern'){$category='action_pattern_unavailable'}
     elseif($static -match 'Only exact observed owned navigation control bounds'){$category='bounds_unverified'}
+    elseif($static -match 'Exact owned navigation controls disagreed'){$category='exact_rect_changed'}
+    elseif($static -match 'Exact navigation rectangle is not visible'){$category='exact_rect_not_visible'}
+    elseif($static -match 'Exact owned UIA hit inspection failed'){$category='uia_hit_inspection_failed'}
+    elseif($static -match 'Exact owned navigation hit rejected physical=(window_not_visible|foreground_not_owned|window_bounds_unavailable|point_outside_window|point_not_owned_window|pointer_unavailable|ready) runtime=(True|False) id=(True|False) name=(True|False) enabled=(True|False) visible=(True|False) work=(True|False) depth=(\d{1,2})'){$category='exact_hit_unverified';Write-Host ('OWNED_UI_HIT_STATIC '+$Matches[0])}
+    elseif($static -match 'Exact owned navigation physical point recheck failed'){$category='physical_recheck_failed'}
     elseif($static -match 'Physical fallback'){$category='physical_hit_unverified'}
     Write-Host ('OWNED_UI_CLICK_REJECTED '+$Name+' role='+$target.Type+' bounds='+($target.Bounds -join ',')+' category='+$category)
     Start-Sleep -Milliseconds 400
   }
   throw ('Actual UI click failed: '+$Name)
+}
+function RevealVerify([int]$TargetPid) {
+  $ui=Snapshot $TargetPid
+  if(!$ui){throw 'Exact owned Verify scroll snapshot unavailable'}
+  $c=@($ui.controls|Where-Object {$_.Enabled -and $_.Name -ceq 'Verify' -and $_.Type -ceq 'Button' -and $_.Id -ceq 'check-integrity' -and $_.Bounds[2] -ge 2 -and $_.Bounds[3] -ge 2})
+  if($c.Count -ne 1){throw 'Exact owned Verify scroll candidate unavailable'}
+  $observed=$c[0].Bounds -join ','
+  $reply=& powershell.exe -NoProfile -File $tool -TargetPid $TargetPid -Operation scroll-verify -Name 'Verify' -Type Button -AutomationId 'check-integrity' -ExactBounds $observed 2>&1
+  if($LASTEXITCODE -ne 0){
+    $static=$reply|Out-String
+    if($static -match 'Exact owned Verify scroll hit rejected physical=(window_not_visible|foreground_not_owned|window_bounds_unavailable|point_outside_window|point_not_owned_window|pointer_unavailable|ready) runtime=(True|False) id=(True|False) name=(True|False) enabled=(True|False) visible=(True|False) work=(True|False) depth=(\d{1,2})'){Write-Host ('OWNED_VERIFY_SCROLL_REJECTED '+$Matches[0])}
+    elseif($static -match 'Exact owned Verify (scroll (window changed|root changed|target changed|ancestry not verified|foreground mismatch|ancestor not unique|ancestor changed|viewport invalid|cannot resolve inside viewport hit|target not unique|item operation failed|pattern operation failed|did not move toward viewport)|runtime identity unavailable)'){Write-Host ('OWNED_VERIFY_SCROLL_REJECTED '+$Matches[0])}
+    else{Write-Host 'OWNED_VERIFY_SCROLL_REJECTED category=unclassified'}
+    throw 'Exact owned Verify scroll was not verified'
+  }
+  $r=$reply|ConvertFrom-Json
+  if(!$r.ok -or $r.operation -cne 'scroll-verify' -or $r.name -cne 'Verify' -or $r.id -cne 'check-integrity' -or $r.type -cne 'Button' -or $r.method -cnotin @('AlreadyVisible','ScrollItem','ScrollItemThenOwnedScrollPattern','OwnedScrollPattern') -or $r.oldBounds -cne $observed -or !$r.runtimeMatched -or !$r.rootMatched -or @($r.bounds).Count -ne 4 -or $r.bounds[2] -lt 2 -or $r.bounds[3] -lt 2){throw 'Exact owned Verify scroll receipt mismatch'}
+  Write-Host ('OWNED_VERIFY_SCROLL method='+$r.method+' old='+$observed+' fresh='+($r.bounds -join ','))
+  return $r
 }
 function ReadIntegrityReceipt([int]$TargetPid) {
   $sentinel='FREEFALL_NATIVE_RECEIPT_'+[guid]::NewGuid().ToString('N')
@@ -234,6 +258,7 @@ function ActualUI([string]$label,[string]$expectedReason='',[bool]$model=$false)
     $before=ReadIntegrityReceipt $targetPid
     if($before.state -cne 'not checked' -or $before.code -cne 'unknown'){throw 'Actual integrity check was not initially unchecked'}
     Write-Host ('ACTUAL_DIAGNOSTICS_BEFORE '+$label+' not_checked')
+    $null=RevealVerify $targetPid
     Click $targetPid 'Verify' 'check-integrity'
     $expectedState=if($expectedReason){'failed'}else{'verified'}
     $expectedCode=if($expectedReason){$expectedReason}else{'verified'}

@@ -1,0 +1,211 @@
+name: Windows native owned scrollable Verify receipt regression
+on:
+  push:
+    branches:
+      - verify-win-owned-nav-regression-058
+    paths:
+      - '.github/workflows/verify-win-owned-scroll-regression-058.yml'
+permissions:
+  contents: read
+jobs:
+  native:
+    if: github.repository == 'Persik1232155/freefall-UI' && github.ref == 'refs/heads/verify-win-owned-nav-regression-058'
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Native owned WPF scroll into view and exact receipt checks
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$false
+          $env:FREEFALL_CI_LOOPBACK_GUARD='1'
+          if($env:GITHUB_ACTIONS -cne 'true'){throw 'Disposable CI only'}
+          $driverPath='desktop/windows-service-probe/uia-driver.ps1'
+          $installedPath='desktop/scripts/verify-versioned-windows-installed.ps1'
+          $blobs=@{$driverPath='484739c59e7b422b71a0994dee6b528db86a14ab';$installedPath='fbd7d640afc6193e3bb71bf9fd1a1fca13109779'}
+          foreach($path in $blobs.Keys){
+            if((git rev-parse "HEAD:$path") -cne $blobs[$path] -or $LASTEXITCODE){throw 'Exact receipt fixture source mismatch'}
+            $tokens=$null;$errors=$null
+            $ast=[System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $path).Path,[ref]$tokens,[ref]$errors)
+            if($errors.Count){throw 'Exact fixture PowerShell parser rejected source'}
+          }
+          $tool=(Resolve-Path $driverPath).Path
+          $tokens=$null;$errors=$null
+          $ast=[System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $installedPath).Path,[ref]$tokens,[ref]$errors)
+          foreach($name in @('Snapshot','Click','RevealVerify','ReadIntegrityReceipt')){
+            $found=@($ast.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq $name},$true))
+            if($found.Count -ne 1){throw 'Exact native helper missing or ambiguous'}
+            . ([ScriptBlock]::Create($found[0].Extent.Text))
+          }
+          $text=[IO.File]::ReadAllText((Resolve-Path $installedPath).Path).Replace("`r`n","`n")
+          $begin=$text.IndexOf('    $priorClipboard=Get-Clipboard -Raw -ErrorAction Stop',[StringComparison]::Ordinal)
+          $end=$text.IndexOf('    if($model){',$begin,[StringComparison]::Ordinal)
+          if($begin -lt 0 -or $end -le $begin){throw 'Exact ActualUI integrity check block missing'}
+          $receiptGate=[ScriptBlock]::Create($text.Substring($begin,$end-$begin))
+          $fixture=Join-Path $env:RUNNER_TEMP 'owned-receipt-window.ps1'
+          @'
+          param([string]$Mode,[string]$Events)
+          $ErrorActionPreference='Stop'
+          Add-Type -AssemblyName PresentationFramework
+          $script:mode=$Mode;$script:eventsPath=$Events
+          $script:diag=0;$script:verify=0;$script:copy=0;$script:pending=0
+          $script:state='not checked';$script:code='unknown'
+          function Record { [IO.File]::WriteAllText($script:eventsPath,("$script:diag,$script:verify,$script:copy,$script:pending")) }
+          $window=[Windows.Window]::new()
+          $window.Title='Freefall Desktop'
+          $window.Width=620;$window.Height=420;$window.WindowStartupLocation='CenterScreen';$window.Topmost=$true
+          $panel=[Windows.Controls.StackPanel]::new()
+          $panel.VerticalAlignment='Center'
+          function Button([Windows.Controls.Panel]$Container,[string]$Name,[string]$Id,[scriptblock]$Action){
+            $b=[Windows.Controls.Button]::new();$b.Content=$Name;$b.Width=193;$b.Height=36;$b.Margin=[Windows.Thickness]::new(8)
+            [Windows.Automation.AutomationProperties]::SetName($b,$Name)
+            [Windows.Automation.AutomationProperties]::SetAutomationId($b,$Id)
+            $b.Add_Click($Action);$null=$Container.Children.Add($b);return $b
+          }
+          $null=Button $panel 'Diagnostics' 'nav-diagnostics' {$script:diag++;$script:state='not checked';$script:code='unknown';Record}
+          $null=Button $panel 'Copy report' 'copy-diagnostics' {
+            $script:copy++
+            if($script:state -ceq 'checking' -and $script:mode -ceq 'stale'){Record;return}
+            $report="Freefall Desktop 0.5.8"+[Environment]::NewLine+"Integrity: $script:state"+[Environment]::NewLine+"Integrity reason: $script:code"
+            if($script:mode -ceq 'duplicate' -and $script:state -ceq 'checking'){$report+=[Environment]::NewLine+'Integrity: failed'}
+            if($script:state -ceq 'checking'){
+              $script:pending++
+              if($script:mode -cne 'pending'){
+                if($script:mode -ceq 'clean'){$script:state='verified';$script:code='verified'}
+                else{$script:state='failed';$script:code=if($script:mode -ceq 'wrong'){'runtime_hash_mismatch'}else{'runtime_file_count'}}
+              }
+            }
+            Record
+            [Windows.Clipboard]::SetText($report)
+          }
+          $scroll=[Windows.Controls.ScrollViewer]::new()
+          $scroll.Height=160;$scroll.VerticalScrollBarVisibility='Auto';$scroll.HorizontalScrollBarVisibility='Disabled';$scroll.CanContentScroll=$false;$scroll.ClipToBounds=$true
+          $body=[Windows.Controls.StackPanel]::new()
+          $before=[Windows.Controls.Border]::new();$before.Height=140;$null=$body.Children.Add($before)
+          $verifyButton=Button $body 'Verify' 'check-integrity' {$script:verify++;$script:state='checking';$script:code='unknown';Record}
+          $after=[Windows.Controls.Border]::new();$after.Height=160;$null=$body.Children.Add($after)
+          $scroll.Content=$body;$null=$panel.Children.Add($scroll)
+          function RecordGeometry {
+            if(!$window.IsLoaded -or !$verifyButton.IsLoaded -or $scroll.ViewportHeight -le 0){return}
+            $scale=[Windows.Media.VisualTreeHelper]::GetDpi($scroll).DpiScaleY
+            $pane=$scroll.PointToScreen([Windows.Point]::new(0,0));$target=$verifyButton.PointToScreen([Windows.Point]::new(0,0))
+            $numbers=@([int][Math]::Round($pane.Y),[int][Math]::Round($pane.Y+$scroll.ViewportHeight*$scale),[int][Math]::Round($target.Y),[int][Math]::Round($target.Y+$verifyButton.ActualHeight*$scale/2))
+            [IO.File]::WriteAllText(($script:eventsPath+'.geometry'),($numbers -join ','))
+          }
+          $scroll.Add_ScrollChanged({RecordGeometry})
+          $window.Content=$panel
+          $window.Add_Loaded({Record;$window.UpdateLayout();RecordGeometry;$null=$window.Activate()})
+          $null=$window.ShowDialog()
+          '@ | Set-Content -LiteralPath $fixture -Encoding utf8
+          $tokens=$null;$errors=$null
+          $null=[System.Management.Automation.Language.Parser]::ParseFile($fixture,[ref]$tokens,[ref]$errors)
+          if($errors.Count){throw 'WPF synthetic fixture parse failed'}
+          Add-Type -AssemblyName System.Windows.Forms
+          function ReadGeometry([string]$events){
+            for($i=0;$i -lt 20;$i++){
+              $path=$events+'.geometry'
+              if(Test-Path -LiteralPath $path -PathType Leaf){
+                try{
+                  $text=[IO.File]::ReadAllText($path)
+                  if($text -cmatch '^[-]?\d+,[-]?\d+,[-]?\d+,[-]?\d+$'){return ,@($text.Split(',')|ForEach-Object {[int]$_})}
+                }catch{}
+              }
+              Start-Sleep -Milliseconds 100
+            }
+            throw 'Synthetic scroll viewport geometry unavailable'
+          }
+          function RunScenario([string]$mode,[string]$expectedReason,[string]$expectedFailure=''){
+            $events=Join-Path $env:RUNNER_TEMP ('receipt-events-'+$mode+'.txt')
+            $p=Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile','-STA','-File',('"'+$fixture+'"'),$mode,('"'+$events+'"')) -PassThru
+            $targetPid=$p.Id;$label='fixture-'+$mode
+            $beforePointer=[Windows.Forms.Cursor]::Position
+            $priorClipboard=$null;$restoreClipboard=$false
+            $originalMarker='FREEFALL_SYNTHETIC_CLIPBOARD_'+[guid]::NewGuid().ToString('N')
+            Set-Clipboard -Value $originalMarker -ErrorAction Stop
+            $failed=''
+            try{
+              $ui=$null
+              for($i=0;$i -lt 20 -and !$ui;$i++){$ui=Snapshot $targetPid;if(!$ui){Start-Sleep -Milliseconds 500}}
+              if(!$ui){throw 'Synthetic owned WPF UI unavailable'}
+              $initial=@($ui.controls|Where-Object {$_.Id -ceq 'check-integrity' -and $_.Name -ceq 'Verify' -and $_.Type -ceq 'Button' -and $_.Enabled})
+              if($initial.Count -ne 1){throw 'Synthetic partly visible Verify UIA candidate unavailable'}
+              $initialBounds=$initial[0].Bounds -join ','
+              $g=ReadGeometry $events
+              $initialCenter=[int][Math]::Floor($initial[0].Bounds[1]+$initial[0].Bounds[3]/2)
+              if($g.Count -ne 4 -or $g[2] -ge $g[1] -or $g[3] -lt $g[1] -or $initialCenter -lt $g[1]){throw 'Synthetic Verify is not partly visible with its observed center clipped'}
+              Write-Host ('SYNTHETIC_CLIPPED_VERIFY '+$mode+' viewport_top='+$g[0]+' viewport_bottom='+$g[1]+' target_top='+$g[2]+' observed_center='+$initialCenter)
+              $blocked=& powershell.exe -NoProfile -File $tool -TargetPid $targetPid -Operation click -Name 'Verify' -Type Button -AutomationId 'check-integrity' -ExactBounds $initialBounds 2>&1
+              if(!$LASTEXITCODE){throw 'Initial clipped Verify was physically clicked'}
+              $static=$blocked|Out-String
+              if($static -match 'Exact owned navigation hit rejected physical=(window_not_visible|foreground_not_owned|window_bounds_unavailable|point_outside_window|point_not_owned_window|pointer_unavailable|ready) runtime=(True|False) id=(True|False) name=(True|False) enabled=(True|False) visible=(True|False) work=(True|False) depth=(\d{1,2})'){Write-Host ('SYNTHETIC_CLIPPED_HIT_REJECTED '+$Matches[0])}
+              elseif($static -match 'Exact owned UIA hit inspection failed'){Write-Host 'SYNTHETIC_CLIPPED_HIT_REJECTED category=uia_hit_inspection_failed'}
+              else{throw 'Initial clipped Verify did not reach expected guarded hit rejection'}
+              $shifted=@($initial[0].Bounds);$shifted[0]=[int]$shifted[0]+1
+              $null=& powershell.exe -NoProfile -File $tool -TargetPid $targetPid -Operation scroll-verify -Name 'Verify' -Type Button -AutomationId 'check-integrity' -ExactBounds ($shifted -join ',') 2>&1
+              if(!$LASTEXITCODE){throw 'Shifted owned Verify scroll rectangle accepted'}
+              $copy=@($ui.controls|Where-Object {$_.Id -ceq 'copy-diagnostics' -and $_.Name -ceq 'Copy report' -and $_.Type -ceq 'Button' -and $_.Enabled})
+              if($copy.Count -ne 1){throw 'Synthetic pinned Copy report UIA unavailable'}
+              $null=& powershell.exe -NoProfile -File $tool -TargetPid $targetPid -Operation scroll-verify -Name 'Copy report' -Type Button -AutomationId 'copy-diagnostics' -ExactBounds ($copy[0].Bounds -join ',') 2>&1
+              if(!$LASTEXITCODE){throw 'Wrong owned control accepted for Verify-specific scroll'}
+              $afterRejected=Snapshot $targetPid
+              $check=@($afterRejected.controls|Where-Object {$_.Id -ceq 'check-integrity' -and $_.Name -ceq 'Verify' -and $_.Type -ceq 'Button' -and $_.Enabled})
+              if($check.Count -ne 1 -or ($check[0].Bounds -join ',') -cne $initialBounds){throw 'Rejected scroll changed target geometry'}
+              foreach($target in @(@('Verify','check-integrity'),@('Copy report','copy-diagnostics'))){
+                $controls=@($ui.controls|Where-Object {$_.Id -ceq $target[1] -and $_.Name -ceq $target[0] -and $_.Type -ceq 'Button' -and $_.Enabled})
+                if($controls.Count -ne 1){throw 'Exact synthetic receipt control unavailable'}
+                $shifted=@($controls[0].Bounds);$shifted[0]=[int]$shifted[0]+1
+                $null=& powershell.exe -NoProfile -File $tool -TargetPid $targetPid -Operation click -Name $target[0] -Type Button -AutomationId $target[1] -ExactBounds ($shifted -join ',') 2>&1
+                if(!$LASTEXITCODE){throw 'Shifted owned receipt control accepted'}
+              }
+              if([IO.File]::ReadAllText($events) -cne '0,0,0,0'){throw 'Stale rectangle caused a synthetic action'}
+              Click $targetPid 'Diagnostics' 'nav-diagnostics'
+              try{. $receiptGate}catch{
+                $failed=$_.Exception.Message
+                $known=@('Could not establish exact synthetic clipboard sentinel','Fresh sanitized diagnostics report invalid','Fresh sanitized diagnostics report identity mismatch','Fresh diagnostics integrity receipt ambiguous','Fresh diagnostics integrity receipt invalid','Fresh sanitized diagnostics report was not copied','Actual integrity check was not initially unchecked','Actual diagnostics integrity result mismatch','Actual pending diagnostics integrity receipt invalid','Actual integrity check did not reach a verified terminal receipt','Actual UI click failed: Copy report','Actual UI click failed: Verify')
+                $category=if($failed -cin $known){$failed}else{$_.Exception.GetType().Name}
+                Write-Host ('SYNTHETIC_RECEIPT_REJECTION '+$mode+' category='+$category)
+                $raw=Get-Clipboard -Raw -ErrorAction SilentlyContinue
+                if($raw -is [string]){
+                  $lines=@($raw -split '\r?\n')
+                  $headers=@($lines|Where-Object {$_ -ceq 'Freefall Desktop 0.5.8'})
+                  $states=@($lines|Where-Object {$_.StartsWith('Integrity: ',[StringComparison]::Ordinal)})
+                  $reasons=@($lines|Where-Object {$_.StartsWith('Integrity reason: ',[StringComparison]::Ordinal)})
+                  Write-Host ('SYNTHETIC_CLIPBOARD_SHAPE string=true length='+$raw.Length+' lines='+$lines.Count+' identity='+($headers.Count -eq 1)+' state_fields='+$states.Count+' reason_fields='+$reasons.Count+' unchecked='+($states.Count -eq 1 -and $states[0] -ceq 'Integrity: not checked')+' unknown='+($reasons.Count -eq 1 -and $reasons[0] -ceq 'Integrity reason: unknown'))
+                }else{Write-Host 'SYNTHETIC_CLIPBOARD_SHAPE string=false'}
+              }
+              if($expectedFailure){if($failed -cne $expectedFailure){throw 'Wrong or missing expected synthetic receipt rejection'}}
+              elseif($failed){throw 'Synthetic terminal receipt failed unexpectedly'}
+              $gFresh=ReadGeometry $events
+              $afterUi=Snapshot $targetPid
+              $fresh=@($afterUi.controls|Where-Object {$_.Id -ceq 'check-integrity' -and $_.Name -ceq 'Verify' -and $_.Type -ceq 'Button' -and $_.Enabled})
+              if($fresh.Count -ne 1 -or ($fresh[0].Bounds -join ',') -ceq $initialBounds){throw 'Actual owned Verify did not acquire fresh scrolled bounds'}
+              $freshCenter=[int][Math]::Floor($fresh[0].Bounds[1]+$fresh[0].Bounds[3]/2)
+              if($gFresh.Count -ne 4 -or $freshCenter -lt $gFresh[0] -or $freshCenter -ge $gFresh[1] -or $gFresh[3] -lt $gFresh[0] -or $gFresh[3] -ge $gFresh[1]){throw 'Actual scrolled Verify center is outside fresh viewport'}
+              Write-Host ('PASS actual owned Verify scroll geometry '+$mode+' old='+$initialBounds+' fresh='+($fresh[0].Bounds -join ',')+' viewport_center_inside=true')
+              $counts=[IO.File]::ReadAllText($events).Split(',')
+              if($counts.Count -ne 4 -or [int]$counts[0] -ne 1 -or [int]$counts[1] -ne 1 -or [int]$counts[2] -lt 2){throw 'Synthetic action counts invalid or Verify repeated'}
+              if($mode -ceq 'stale' -and [int]$counts[3] -ne 0){throw 'Stale report unexpectedly copied'}
+              if($mode -cne 'stale' -and [int]$counts[3] -lt 1){throw 'Pending receipt not independently witnessed'}
+              $afterPointer=[Windows.Forms.Cursor]::Position
+              if($afterPointer.X -ne $beforePointer.X -or $afterPointer.Y -ne $beforePointer.Y){throw 'Synthetic physical pointer not restored'}
+              Write-Host ('PASS actual owned WPF receipt fixture '+$mode+' Verify=1 pointer_restored=true')
+            }finally{
+              try{if(!$p.HasExited){$p.CloseMainWindow()|Out-Null;if(!$p.WaitForExit(3000)){Stop-Process -Id $p.Id -Force}}}
+              finally{if($restoreClipboard){Set-Clipboard -Value ([string]$priorClipboard) -ErrorAction Stop}}
+              if((Get-Clipboard -Raw -ErrorAction Stop) -cne $originalMarker){throw 'Synthetic original clipboard not restored'}
+            }
+          }
+          $original=Get-Clipboard -Raw -ErrorAction Stop
+          try{
+            RunScenario 'clean' ''
+            RunScenario 'tamper' 'runtime_file_count'
+            RunScenario 'wrong' 'runtime_file_count' 'Actual diagnostics integrity result mismatch'
+            RunScenario 'stale' 'runtime_file_count' 'Fresh sanitized diagnostics report was not copied'
+            RunScenario 'duplicate' 'runtime_file_count' 'Fresh diagnostics integrity receipt ambiguous'
+            RunScenario 'pending' 'runtime_file_count' 'Actual integrity check did not reach a verified terminal receipt'
+          }finally{Set-Clipboard -Value ([string]$original) -ErrorAction Stop}
+          Write-Host 'PASS actual WPF clipped Verify scroll, fresh geometry, exact hit-test actions, stale/wrong/duplicate/pending rejection and clipboard restoration'
