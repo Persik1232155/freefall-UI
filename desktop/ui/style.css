@@ -306,6 +306,8 @@ select{appearance:none;-webkit-appearance:none;padding-inline-end:36px;backgroun
 
 .desktop-scope-label{display:inline-flex;align-items:center;gap:6px;min-height:35px;padding:7px 10px;color:var(--secondary);font-size:13px;font-weight:400;white-space:nowrap;flex:none}.desktop-scope-label svg{width:16px;height:16px}@media(max-width:520px){.desktop-scope-label{padding:6px;gap:3px;font-size:11px}.desktop-scope-label svg{width:13px;height:13px}}
 
+.expense-strip{display:flex;flex-wrap:wrap;gap:12px 28px;padding:12px 0;margin:6px 0 12px;border-bottom:1px solid var(--line);font-size:12px}.expense-strip>div{display:grid;gap:4px;min-width:0}.expense-strip span{color:var(--muted)}.expense-strip strong{font-size:13px;font-weight:600;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+
 .diagnostics-view .view-head{height:auto;min-height:52px;padding:8px clamp(12px,3vw,26px);flex-wrap:wrap;gap:8px}
 .diagnostics-view .head-actions{flex:1 1 auto;min-width:0;max-width:100%;flex-wrap:wrap;justify-content:flex-end;gap:6px}
 .diagnostics-view .head-actions button{white-space:normal;min-width:0;max-width:100%;gap:5px;padding-inline:9px;overflow-wrap:anywhere}

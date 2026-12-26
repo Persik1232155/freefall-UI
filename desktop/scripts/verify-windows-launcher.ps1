@@ -93,6 +93,9 @@ try{
   $controls=@(OverlayControls $overlay)
   $send=@($controls|Where-Object {$_.Id -ceq 'send' -and $_.Name -ceq 'Start' -and $_.Type -ceq 'Button'})
   if($send.Count -ne 1 -or $send[0].Enabled){throw 'Unavailable hosted desktop/model must keep Start disabled'}
+  $nextVisible=@($controls|Where-Object {$_.Id -cin @('next-command','next-prompt','next-clear') -or $_.Name -ceq 'Next command (not sent)'})
+  if($nextVisible.Count){throw 'Idle hosted command strip unexpectedly exposes next-command input'}
+  Write-Host 'PASS actual idle unavailable hosted strip hides next-command input; active capture/privacy unverified'
   if([IO.File]::ReadAllText($editState) -cne ''){throw 'Independent fixture editor changed during shortcut test'}
   Write-Host 'PASS actual Ctrl+Shift+Space from independent foreground editor opened owned compact command strip with main hidden; actual typed prompt and disabled Start; target editor unchanged'
   FocusOwned $editorWindow

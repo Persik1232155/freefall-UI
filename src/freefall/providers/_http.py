@@ -11,6 +11,8 @@ import httpx
 from ..config import _is_loopback
 from ..redact import redact_provider_text
 from .base import ProviderError, StreamTiming, parse_retry_after
+from .expense import begin, sse_cost_receipt
+import os
 
 DEFAULT_TIMEOUT = httpx.Timeout(connect=10.0, read=60.0, write=30.0, pool=10.0)
 # A model server on this computer (Ollama, LM Studio, vLLM...) may need well
@@ -125,7 +127,7 @@ def model_not_found_hint(model_spec: str) -> str:
     )
 
 
-async def sse_json(
+async def _sse_json(
     url: str,
     *,
     headers: dict[str, str],
@@ -172,6 +174,25 @@ async def sse_json(
                 continue
             if isinstance(event, dict):
                 yield event
+
+
+async def sse_json(url: str, *, headers, payload, timing=None, base_url="", model_spec=""):
+    ticket = begin()
+    classification = None
+    seen = ambiguous = False
+    try:
+        async for event in _sse_json(url, headers=headers, payload=payload, timing=timing, base_url=base_url, model_spec=model_spec):
+            receipt, candidate = sse_cost_receipt(url, event, model_spec, os.environ.get("FREEFALL_COST_OPENCODE_SERVICE_URL", ""))
+            if receipt:
+                if seen and candidate != classification:
+                    ambiguous = True
+                elif not seen:
+                    classification = candidate
+                seen = True
+            yield event
+    finally:
+        if ticket is not None:
+            ticket.end(None if ambiguous else classification)
 
 
 async def post_json(

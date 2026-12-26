@@ -1,6 +1,6 @@
 param([Parameter(Mandatory=$true)][string]$Root,[Parameter(Mandatory=$true)][string]$OldInstaller,[Parameter(Mandatory=$true)][string]$NewInstaller,[Parameter(Mandatory=$true)][string]$OldExpected,[Parameter(Mandatory=$true)][string]$NewExpected)
 $ErrorActionPreference='Stop'
-if($env:GITHUB_ACTIONS -cne 'true' -or $env:GITHUB_EVENT_NAME -cne 'push' -or $env:GITHUB_REPOSITORY -cne 'Persik1232155/freefall-UI' -or $env:GITHUB_REF -cne 'refs/heads/verify-windows-launcher-integrity-058'){throw 'Disposable exact Windows verification CI only'}
+if($env:GITHUB_ACTIONS -cne 'true' -or $env:GITHUB_EVENT_NAME -cne 'push' -or $env:GITHUB_REPOSITORY -cne 'Persik1232155/freefall-UI' -or $env:GITHUB_REF -cne 'refs/heads/verify-windows-combined-next-cost-058'){throw 'Disposable exact Windows verification CI only'}
 Remove-Item Env:GH_TOKEN -ErrorAction SilentlyContinue
 Remove-Item Env:GITHUB_TOKEN -ErrorAction SilentlyContinue
 $env:FREEFALL_CI_LOOPBACK_GUARD='1'
@@ -160,7 +160,7 @@ $good=@('ready','elevated_token','desktop_station_unavailable','desktop_locked_o
 function Stop-OwnedApp {
   $expected=[IO.Path]::GetFullPath((Join-Path $actual 'freefall-desktop.exe'))
   foreach($p in @(Get-Process -Name 'freefall-desktop' -ErrorAction SilentlyContinue)){
-    if($p.Path -and $p.Path -ieq $expected){Stop-Process -Id $p.Id -Force; [void]$p.WaitForExit(10000)}
+    if($p.Path -and $p.Path -ieq $expected){Stop-Process -Id $p.Id -Force; if(!$p.WaitForExit(10000)){throw 'Exact owned shell did not exit'}}
   }
 }
 function Install([string]$installer,[string]$label,[bool]$expectFailure=$false) {
@@ -356,6 +356,7 @@ function AssertDirectModel([int]$TargetPid){
   $button=@($ui.controls|Where-Object {$_.Id -ceq 'model-picker-toggle' -and $_.Name -ceq 'Select model: fixture-integrity-only' -and $_.Type -ceq 'Button' -and $_.Enabled -and $_.Bounds[2] -ge 2 -and $_.Bounds[3] -ge 2})
   if($button.Count -ne 1){throw 'Exact configured direct composer model label not independently observed'}
   Write-Host 'PASS actual visible direct composer model button exact synthetic label'
+  AssertIdleCost $TargetPid
   $null=WaitText $TargetPid 'Task settings'
   PhysicalModelClick $TargetPid 'Task settings'
   $null=WaitText $TargetPid 'fixture-integrity-only'
@@ -391,15 +392,69 @@ function AssertModelDiagnostics([int]$TargetPid,[string]$ExpectedReason){
   }while((Get-Date) -lt $deadline)
   throw 'Fresh sanitized model diagnostics receipt unavailable'
 }
-function LaunchFreshOwned {
-  Stop-OwnedApp
+function AssertIdleCost([int]$TargetPid){
+  $null=WaitText $TargetPid 'Task cost (USD)'
+  $ui=WaitText $TargetPid 'Session cost (USD)'
+  $task=@($ui.controls|Where-Object {$_.Name -ceq 'Task cost (USD)' -and $_.Bounds[2] -ge 2 -and $_.Bounds[3] -ge 2})
+  $session=@($ui.controls|Where-Object {$_.Name -ceq 'Session cost (USD)' -and $_.Bounds[2] -ge 2 -and $_.Bounds[3] -ge 2})
+  $unknown=@($ui.controls|Where-Object {$_.Name -ceq 'Cost unavailable' -and $_.Bounds[2] -ge 2 -and $_.Bounds[3] -ge 2})
+  if(!$task.Count -or !$session.Count){throw 'Actual idle owned cost labels unavailable'}
+  function CostRects($rows){@($rows|ForEach-Object {$_.Bounds -join ','}|Sort-Object -Unique)}
+  $a=@(CostRects @($unknown|Where-Object {$_.Id -ceq 'expense-task'}))
+  $b=@(CostRects @($unknown|Where-Object {$_.Id -ceq 'expense-session'}))
+  $method='exact_ids'
+  if($a.Count -ne 1 -or $b.Count -ne 1){
+    $method='paired_geometry'
+    function ValueAligned($labels){
+      @($unknown|Where-Object {
+        $v=$_.Bounds
+        @($labels|Where-Object {[Math]::Abs($_.Bounds[0]-$v[0]) -le 8 -and $v[1] -ge ($_.Bounds[1]+$_.Bounds[3]-2) -and $v[1] -le ($_.Bounds[1]+$_.Bounds[3]+45)}).Count -gt 0
+      })
+    }
+    $a=@(CostRects @(ValueAligned $task))
+    $b=@(CostRects @(ValueAligned $session))
+  }
+  if($a.Count -ne 1 -or $b.Count -ne 1 -or $a[0] -ceq $b[0]){throw 'Actual idle owned task and session cost unavailable receipts ambiguous'}
+  Write-Host ('PASS actual native idle task and session cost unavailable method='+$method+'; no model request or billing')
+}
+function SetFreshOwnedWebView {
+  $path=Join-Path $fixtureHome ('webview-'+[guid]::NewGuid().ToString('N'))
+  if(Test-Path -LiteralPath $path){throw 'Fresh synthetic WebView path unexpectedly exists'}
+  try{
+    New-Item -ItemType Directory -Path $path|Out-Null
+    $item=Get-Item -LiteralPath $path
+    if(!$item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Invalid fresh synthetic WebView directory'}
+  }catch{throw 'Fresh synthetic WebView creation failed'}
+  $appEnv.WEBVIEW2_USER_DATA_FOLDER=$path
+  Write-Host 'PASS fresh unique synthetic WebView directory created; prior profile not deleted'
+}
+function LaunchFreshOwned([int]$PreviousPid=0) {
   $exe=Join-Path $actual 'freefall-desktop.exe'
-  if(Test-Path -LiteralPath $appEnv.WEBVIEW2_USER_DATA_FOLDER){Remove-Item -LiteralPath $appEnv.WEBVIEW2_USER_DATA_FOLDER -Recurse -Force}
+  $expected=[IO.Path]::GetFullPath($exe)
+  $script:UiStage='owned_shell_exit'
+  if($PreviousPid -gt 0){
+    try{
+      $prior=Get-Process -Id $PreviousPid -ErrorAction Stop
+      if(!$prior.Path -or $prior.Path -ine $expected){throw 'Unexpected prior shell identity'}
+      Stop-Process -Id $PreviousPid -Force -ErrorAction Stop
+      if(!$prior.WaitForExit(10000)){throw 'Prior shell did not exit'}
+    }catch{throw 'Exact owned prior shell exit failed'}
+  }else{Stop-OwnedApp}
+  $remaining=@(Get-Process -Name 'freefall-desktop' -ErrorAction SilentlyContinue|Where-Object {$_.Path -and $_.Path -ieq $expected})
+  if($remaining.Count){throw 'Exact owned shell still present before relaunch'}
+  Write-Host ('PASS exact owned shell exit before fresh launch previous_proven='+($PreviousPid -gt 0))
+  $script:UiStage='fresh_webview_create'
+  SetFreshOwnedWebView
+  $script:UiStage='relaunch_start'
   $saved=@{}
   try{
     foreach($key in $appEnv.Keys){$saved[$key]=[Environment]::GetEnvironmentVariable($key,'Process');[Environment]::SetEnvironmentVariable($key,$appEnv[$key],'Process')}
-    $p=Start-Process -FilePath $exe -WorkingDirectory $actual -PassThru
-  }finally{foreach($key in $saved.Keys){[Environment]::SetEnvironmentVariable($key,$saved[$key],'Process')}}
+    $p=Start-Process -FilePath $exe -WorkingDirectory $actual -PassThru -ErrorAction Stop
+  }catch{throw 'Exact owned fresh application launch failed'}
+  finally{foreach($key in $saved.Keys){[Environment]::SetEnvironmentVariable($key,$saved[$key],'Process')}}
+  if(!$p -or $p.Id -lt 1 -or ($PreviousPid -gt 0 -and $p.Id -eq $PreviousPid)){throw 'Owned fresh application process identity invalid'}
+  $script:UiStage='relaunch_wait'
+  Write-Host 'PASS exact new owned application process started'
   return $p.Id
 }
 function ActualUI([string]$label,[string]$expectedReason='',[bool]$model=$false) {
@@ -408,6 +463,7 @@ function ActualUI([string]$label,[string]$expectedReason='',[bool]$model=$false)
   $restoreClipboard=$false
   try{
     $null=WaitText $targetPid 'Diagnostics' 75
+    $script:UiStage='native_diagnostics'
     Click $targetPid 'Diagnostics' 'nav-diagnostics'
     $null=WaitText $targetPid 'System check'
     $reason=$null
@@ -443,6 +499,7 @@ function ActualUI([string]$label,[string]$expectedReason='',[bool]$model=$false)
     if(!$completed){throw 'Actual integrity check did not reach a verified terminal receipt'}
     Write-Host ('ACTUAL_DIAGNOSTICS_VERIFY '+$label+' state='+$expectedState+' code='+$expectedCode)
     if($model){
+      $script:UiStage='model_provider_input'
       Click $targetPid 'Models & providers' 'nav-models'
       $null=WaitText $targetPid 'Find a provider'
       TypeField $targetPid 'Find a provider' 'provider-search' 'OpenAI compatible'
@@ -453,19 +510,27 @@ function ActualUI([string]$label,[string]$expectedReason='',[bool]$model=$false)
       TypeField $targetPid 'API endpoint' 'provider-url' 'http://127.0.0.1:1/v1'
       AssertModelField $targetPid 'Model ID' 'provider-model' 'fixture-integrity-only'
       AssertModelField $targetPid 'API endpoint' 'provider-url' 'http://127.0.0.1:1/v1'
+      $script:UiStage='model_physical_save'
       PhysicalModelClick $targetPid 'Save & select' 'save-provider'
+      $script:UiStage='model_save_notice'
       $notice=ObserveModelNotice $targetPid
+      $script:UiStage='model_first_composer_tile_cost'
       AssertDirectModel $targetPid
+      $script:UiStage='model_first_report'
       AssertModelDiagnostics $targetPid $reason
-      $targetPid=LaunchFreshOwned
+      $targetPid=LaunchFreshOwned $targetPid
       $null=WaitText $targetPid 'Diagnostics' 75
+      $script:UiStage='model_relaunch_fields'
       Click $targetPid 'Models & providers' 'nav-models'
       $null=WaitText $targetPid 'Model ID'
       AssertModelField $targetPid 'Model ID' 'provider-model' 'fixture-integrity-only'
       AssertModelField $targetPid 'API endpoint' 'provider-url' 'http://127.0.0.1:1/v1'
       Write-Host 'PASS actual reopened installed app persisted synthetic direct model and loopback endpoint with fresh WebView'
+      $script:UiStage='model_relaunch_composer_tile_cost'
       AssertDirectModel $targetPid
+      $script:UiStage='model_relaunch_report'
       AssertModelDiagnostics $targetPid $reason
+      $script:UiStage='model_readiness'
       Click $targetPid 'Assistant' 'nav-assistant'
       TypeField $targetPid 'Your task' 'prompt' 'Synthetic readiness fixture. Do not perform any action.'
       $ui=WaitText $targetPid 'Start'
@@ -484,6 +549,7 @@ function ActualUI([string]$label,[string]$expectedReason='',[bool]$model=$false)
         $null=WaitText $targetPid 'Task failed' 45
         Write-Host 'ACTUAL_MODEL_SELECTION PASS; ACTUAL_DESKTOP_CONSENT_DENIED PASS; no screen approval or inference'
       }
+      $script:UiStage='original_notice_equivalence'
       if(!$notice){throw 'Actual persisted direct model verified but original visible success notice remains unverified'}
     }
   }finally{
@@ -492,10 +558,11 @@ function ActualUI([string]$label,[string]$expectedReason='',[bool]$model=$false)
 }
 $script:UiFailures=0
 function RecordUI([string]$label,[string]$reason='',[bool]$model=$false){
+  $script:UiStage='initial'
   try{ActualUI $label $reason $model}
   catch{
     $script:UiFailures++
-    Write-Host ('ACTUAL_UI_GATE_FAILED '+$label+' category=owned_ui_verification')
+    Write-Host ('ACTUAL_UI_GATE_FAILED '+$label+' category=owned_ui_verification stage='+$script:UiStage+' type='+$_.Exception.GetType().Name)
   }
 }
 try{
@@ -585,6 +652,8 @@ try{
   Write-Host 'PASS actual clean install, versioned upgrade, trusted missing-DLL repair, unexpected-file installer refusal, exact hash and reparse tamper refusal'
   $saved=@{}
   try{
+    Stop-OwnedApp
+    SetFreshOwnedWebView
     foreach($key in $appEnv.Keys){$saved[$key]=[Environment]::GetEnvironmentVariable($key,'Process');[Environment]::SetEnvironmentVariable($key,$appEnv[$key],'Process')}
     & desktop/scripts/verify-windows-launcher.ps1 -App (Join-Path $actual 'freefall-desktop.exe') -FixtureRoot $rootPath
     if($LASTEXITCODE){throw 'Native command strip fixture returned error'}

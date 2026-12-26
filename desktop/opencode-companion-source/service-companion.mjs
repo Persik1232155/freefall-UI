@@ -46,6 +46,7 @@ async function verifySelection(s,signal){
  if(!record(p)||p.id!==s.providerID||!['auto','enabled'].includes(p.activation)||!safePackage(p.package)||m.modelID!==s.modelID||(m.package??p.package)!==s.package||m.enabled!==true||!['active','alpha','beta'].includes(m.status)||m.type!==undefined&&m.type!=='chat'||m.limit?.output!==s.maxOutputTokens||!sameArray(m.capabilities?.input,s.capabilities.input)||!sameArray(m.capabilities?.output,s.capabilities.output))throw error('model_mismatch');
  const mb=base(m.settings),pb=base(p.settings);if((mb!==null&&mb!==s.declaredRecipient)||(pb!==null&&pb!==s.declaredRecipient)||(mb===null&&pb===null))throw error('recipient_mismatch');
  if(Array.isArray(m.variants)){const defaults=m.variants.filter(v=>v?.id==='default');if(defaults.length>1||defaults.some(v=>base(v.settings)!==null&&base(v.settings)!==s.declaredRecipient))throw error('model_mismatch');}
+ return m;
 }
 const DENY=[{action:'*',resource:'*',effect:'deny'}];
 function verifiedSession(data,s){if(!record(data)||typeof data.id!=='string'||!SID.test(data.id)||data.title!=='Freefall task'||data.agent!=='build'||data.parentID!==undefined&&data.parentID!==null||data.fork!==undefined&&data.fork!==null||data.location?.directory!==s.directory||data.model?.id!==s.modelAlias||data.model?.providerID!==s.providerID||data.model?.variant!=='default'||!Array.isArray(data.permissions)||data.permissions.length!==1||data.permissions[0]?.action!=='*'||data.permissions[0]?.resource!=='*'||data.permissions[0]?.effect!=='deny')throw error('session_mismatch');return data.id;}
@@ -73,13 +74,15 @@ async function start(raw){
   try{const input=validateRequest(await readBody(req),s);if(ctrl.signal.aborted||stopped)return;
    dispatched=true;
    const after=await verifyDirectory(s,false);if(after.ino!==initial.ino||after.dev!==initial.dev)throw error('invalid_directory');
-   await verifySelection(s,ctrl.signal);if(ctrl.signal.aborted||stopped)return;
+   const resolved=await verifySelection(s,ctrl.signal);if(ctrl.signal.aborted||stopped)return;
    if(systemPrompt!==input.system){await serviceRequest(s,'PUT','/api/experimental/session/'+encodeURIComponent(sessionID)+'/instructions/entries/freefall-system',{signal:ctrl.signal,body:{value:input.system},noContent:true});systemPrompt=input.system;}
    const result=await serviceRequest(s,'POST','/api/session/'+encodeURIComponent(sessionID)+'/generate',{signal:ctrl.signal,body:serializeHistory(input.history),timeout:120000,limit:MAX_TEXT+64*1024});
    if(stopped||ctrl.signal.aborted)return;
-   if(!record(result?.data)||typeof result.data.text!=='string'||Buffer.byteLength(result.data.text)>MAX_TEXT)throw error('service_response_invalid');const stats=usage(result.data.tokens);
+   if(!record(result?.data)||typeof result.data.text!=='string'||Buffer.byteLength(result.data.text)>MAX_TEXT)throw error('service_response_invalid');const stats=usage(result.data.tokens);const prices=resolved.variants?.find(v=>v?.id==='default')?.cost??resolved.cost;
+   if(stats.total_tokens>0&&typeof result.data.cost==='number'&&Number.isFinite(result.data.cost)&&result.data.cost>0&&result.data.cost<=100000&&Array.isArray(prices)&&prices.some(p=>record(p)&&record(p.cache)&&[p.input,p.output,p.cache.read,p.cache.write].every(n=>typeof n==='number'&&Number.isFinite(n)&&n>=0)&&[p.input,p.output,p.cache.read,p.cache.write].some(n=>n>0)))stats.freefall_opencode_estimate_usd=result.data.cost;
    const streamId='freefall-'+randomBytes(8).toString('hex');res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-store','X-Accel-Buffering':'no','Connection':'close'});
    const emit=(delta,reason,stats)=>res.write('data: '+JSON.stringify({id:streamId,object:'chat.completion.chunk',model:s.exposedModel,choices:[{index:0,delta,finish_reason:reason}],...(stats?{usage:stats}:{})})+'\n\n');
+   if(input.includeUsage&&stats.freefall_opencode_estimate_usd!==undefined)res.write('data: '+JSON.stringify({id:streamId,object:'chat.completion.chunk',model:s.exposedModel,choices:[],usage:stats})+'\n\n');
    emit({content:result.data.text},null);emit({},'stop',input.includeUsage?stats:undefined);res.end('data: [DONE]\n\n');
   }catch(e){if(!res.destroyed&&!ctrl.signal.aborted&&!stopped){failed=dispatched;fail(res,e?.safeCode==='payload_too_large'?413:dispatched?502:400,dispatched?'service_generation_failed':e?.safeCode||'invalid_request');}}
   finally{if(failed){closing=true;if(res.writableFinished)shutdown();else{res.once('finish',shutdown);setTimeout(shutdown,250).unref();}}if(activeController===ctrl)activeController=null;}

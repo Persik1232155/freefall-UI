@@ -739,5 +739,16 @@
   "A runtime file changed during verification. Close Freefall and retry after the installation has finished.": "A runtime file changed during verification. Close Freefall and retry after the installation has finished.",
   "The runtime folder layout is invalid. Reinstall the verified build in a normal local folder.": "The runtime folder layout is invalid. Reinstall the verified build in a normal local folder.",
   "Bundled runtime integrity verified.": "Bundled runtime integrity verified.",
-  "Verify the bundled runtime against its recorded SHA-256 without executing it.": "Verify the bundled runtime against its recorded SHA-256 without executing it."
+  "Verify the bundled runtime against its recorded SHA-256 without executing it.": "Verify the bundled runtime against its recorded SHA-256 without executing it.",
+  "Task cost (USD)": "Task cost (USD)",
+  "Session cost (USD)": "Session cost (USD)",
+  "Awaiting cost data": "Awaiting cost data",
+  "Cost unavailable": "Cost unavailable",
+  "Incomplete cost": "Incomplete cost",
+  "Provider-reported": "Provider-reported",
+  "Estimated": "Estimated",
+  "Some requests have no reported cost.": "Some requests have no reported cost.",
+  "API cost only; taxes, subscriptions and external charges are excluded.": "API cost only; taxes, subscriptions and external charges are excluded.",
+  "Next command (not sent)": "Next command (not sent)",
+  "Previous task cleanup not verified. Close the panel and check details.": "Previous task cleanup not verified. Close the panel and check details."
 }

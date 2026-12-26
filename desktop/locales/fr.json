@@ -739,5 +739,16 @@
   "A runtime file changed during verification. Close Freefall and retry after the installation has finished.": "Un fichier de l’environnement a changé pendant la vérification. Fermez Freefall et réessayez après la fin de l’installation.",
   "The runtime folder layout is invalid. Reinstall the verified build in a normal local folder.": "La structure des dossiers de l’environnement est invalide. Réinstallez la version vérifiée dans un dossier local ordinaire.",
   "Bundled runtime integrity verified.": "Intégrité de l’environnement fourni vérifiée.",
-  "Verify the bundled runtime against its recorded SHA-256 without executing it.": "Vérifiez l’environnement fourni avec son SHA-256 enregistré sans l’exécuter."
+  "Verify the bundled runtime against its recorded SHA-256 without executing it.": "Vérifiez l’environnement fourni avec son SHA-256 enregistré sans l’exécuter.",
+  "Task cost (USD)": "Coût de la tâche (USD)",
+  "Session cost (USD)": "Coût de la session (USD)",
+  "Awaiting cost data": "En attente des données de coût",
+  "Cost unavailable": "Coût indisponible",
+  "Incomplete cost": "Coût incomplet",
+  "Provider-reported": "Déclaré par le fournisseur",
+  "Estimated": "Estimé",
+  "Some requests have no reported cost.": "Certaines requêtes ont un coût non communiqué.",
+  "API cost only; taxes, subscriptions and external charges are excluded.": "Coûts API uniquement ; taxes, abonnements et frais externes exclus.",
+  "Next command (not sent)": "Commande suivante (non envoyée)",
+  "Previous task cleanup not verified. Close the panel and check details.": "La fin de la tâche précédente reste à vérifier. Fermez le panneau et consultez les détails."
 }

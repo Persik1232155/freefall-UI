@@ -739,5 +739,16 @@
   "A runtime file changed during verification. Close Freefall and retry after the installation has finished.": "Doğrulama sırasında bir çalışma zamanı dosyası değişti. Freefall’u kapatıp kurulum tamamlandıktan sonra yeniden deneyin.",
   "The runtime folder layout is invalid. Reinstall the verified build in a normal local folder.": "Çalışma zamanı klasör yapısı geçersiz. Doğrulanmış sürümü normal bir yerel klasöre yeniden kurun.",
   "Bundled runtime integrity verified.": "Birlikte gelen çalışma zamanı bütünlüğü doğrulandı.",
-  "Verify the bundled runtime against its recorded SHA-256 without executing it.": "Birlikte gelen çalışma zamanını çalıştırmadan kayıtlı SHA-256 değerine göre doğrulayın."
+  "Verify the bundled runtime against its recorded SHA-256 without executing it.": "Birlikte gelen çalışma zamanını çalıştırmadan kayıtlı SHA-256 değerine göre doğrulayın.",
+  "Task cost (USD)": "Görev maliyeti (USD)",
+  "Session cost (USD)": "Oturum maliyeti (USD)",
+  "Awaiting cost data": "Maliyet verileri bekleniyor",
+  "Cost unavailable": "Maliyet kullanılamıyor",
+  "Incomplete cost": "Eksik maliyet",
+  "Provider-reported": "Sağlayıcının bildirdiği",
+  "Estimated": "Tahmini",
+  "Some requests have no reported cost.": "Bazı isteklerin maliyeti bildirilmedi.",
+  "API cost only; taxes, subscriptions and external charges are excluded.": "Yalnızca API maliyeti; vergiler, abonelikler ve harici ücretler dahil değildir.",
+  "Next command (not sent)": "Sonraki komut (gönderilmedi)",
+  "Previous task cleanup not verified. Close the panel and check details.": "Önceki görevin kapatılması doğrulanmadı. Paneli kapatıp ayrıntıları kontrol edin."
 }

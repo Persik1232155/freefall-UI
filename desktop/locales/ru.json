@@ -739,5 +739,16 @@
   "A runtime file changed during verification. Close Freefall and retry after the installation has finished.": "Файл компонента изменился во время проверки. Закройте Freefall и повторите после завершения установки.",
   "The runtime folder layout is invalid. Reinstall the verified build in a normal local folder.": "Структура папки компонентов неверна. Переустановите проверенную сборку в обычную локальную папку.",
   "Bundled runtime integrity verified.": "Целостность встроенных компонентов подтверждена.",
-  "Verify the bundled runtime against its recorded SHA-256 without executing it.": "Проверьте встроенные компоненты по сохранённой контрольной сумме SHA-256 без их запуска."
+  "Verify the bundled runtime against its recorded SHA-256 without executing it.": "Проверьте встроенные компоненты по сохранённой контрольной сумме SHA-256 без их запуска.",
+  "Task cost (USD)": "Расходы задачи (USD)",
+  "Session cost (USD)": "Расходы сеанса (USD)",
+  "Awaiting cost data": "Ожидание данных о стоимости",
+  "Cost unavailable": "Стоимость недоступна",
+  "Incomplete cost": "Неполная стоимость",
+  "Provider-reported": "По данным провайдера",
+  "Estimated": "Оценка",
+  "Some requests have no reported cost.": "Для некоторых запросов стоимость не сообщена.",
+  "API cost only; taxes, subscriptions and external charges are excluded.": "Только расходы на API; налоги, подписки и внешние расходы не включены.",
+  "Next command (not sent)": "Следующая команда (не отправлена)",
+  "Previous task cleanup not verified. Close the panel and check details.": "Завершение предыдущей задачи не подтверждено. Закройте панель и проверьте подробности."
 }

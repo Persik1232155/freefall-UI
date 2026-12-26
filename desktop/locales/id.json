@@ -739,5 +739,16 @@
   "A runtime file changed during verification. Close Freefall and retry after the installation has finished.": "Berkas runtime berubah selama verifikasi. Tutup Freefall dan coba lagi setelah instalasi selesai.",
   "The runtime folder layout is invalid. Reinstall the verified build in a normal local folder.": "Struktur folder runtime tidak valid. Instal ulang build terverifikasi di folder lokal biasa.",
   "Bundled runtime integrity verified.": "Integritas runtime bawaan terverifikasi.",
-  "Verify the bundled runtime against its recorded SHA-256 without executing it.": "Verifikasi runtime bawaan berdasarkan SHA-256 yang tercatat tanpa menjalankannya."
+  "Verify the bundled runtime against its recorded SHA-256 without executing it.": "Verifikasi runtime bawaan berdasarkan SHA-256 yang tercatat tanpa menjalankannya.",
+  "Task cost (USD)": "Biaya tugas (USD)",
+  "Session cost (USD)": "Biaya sesi (USD)",
+  "Awaiting cost data": "Menunggu data biaya",
+  "Cost unavailable": "Biaya tidak tersedia",
+  "Incomplete cost": "Biaya tidak lengkap",
+  "Provider-reported": "Dilaporkan penyedia",
+  "Estimated": "Perkiraan",
+  "Some requests have no reported cost.": "Sebagian permintaan tidak memiliki biaya yang dilaporkan.",
+  "API cost only; taxes, subscriptions and external charges are excluded.": "Hanya biaya API; pajak, langganan, dan biaya eksternal tidak termasuk.",
+  "Next command (not sent)": "Perintah berikutnya (belum dikirim)",
+  "Previous task cleanup not verified. Close the panel and check details.": "Penyelesaian tugas sebelumnya belum terverifikasi. Tutup panel dan periksa detailnya."
 }

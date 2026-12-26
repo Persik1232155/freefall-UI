@@ -56,7 +56,7 @@ with tempfile.TemporaryDirectory(prefix='freefall-node-') as name:
     shutil.copyfile(node_root/'LICENSE',runtime/'LICENSE-Node.js')
     for f in ('companion.mjs','service-companion.mjs','portable-profile.mjs','package.json','package-lock.json','LICENSE-OpenCode','platform-manifest.json','README.md','audit.json'):
         (staged/f).write_bytes(subprocess.check_output(['git','show',f'HEAD:desktop/opencode-companion-source/{f}'],cwd=desktop.parent))
-    assert sha(staged/'service-companion.mjs') == 'bdb6a4700339529918b5bd1006742fde679a5db48fc43d3e4f5ff5a570308e7b'
+    assert sha(staged/'service-companion.mjs') == 'edb5ec9f7f543be6fd954889ee4decd02b8af3f1724a79aec710a5a00665c928'
     assert sha(staged/'portable-profile.mjs') == 'bcd5f4bd91213505b52d0f727152e78fda68b12e9de8b83de313f1912395dca5'
     cli_archive = work/'opencode-267.tgz'
     urllib.request.urlretrieve('https://registry.npmjs.org/@opencode/cli-windows-x64/-/cli-windows-x64-2.6.7.tgz',cli_archive)
