@@ -62,9 +62,84 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'core tests failed' }
           rustup run 1.101.0 cargo test --locked --manifest-path native-upstream/clients/Cargo.toml -p freefall-windows --test desktop_scope_native --no-run
           if ($LASTEXITCODE -ne 0) { throw 'native increment compile failed' }
-      - name: Actual owned two-app fixture only (no model, no network)
+      - name: Actual owned two-app fixture under ordinary interactive user token
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
-          rustup run 1.101.0 cargo test --locked --manifest-path native-upstream/clients/Cargo.toml -p freefall-windows --test desktop_scope_native -- --nocapture --test-threads=1
-          if ($LASTEXITCODE -ne 0) { throw 'native fixture verification failed or blocked; NOT RELEASE' }
+          $tests=@(Get-ChildItem -LiteralPath 'native-upstream/clients/target/debug/deps' -Filter 'desktop_scope_native-*.exe' -File)
+          if ($tests.Count -ne 1) { throw 'exact compiled native fixture test unavailable' }
+          $dir=Join-Path $env:RUNNER_TEMP ('freefall-desktop-bg-limited-'+[Guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $dir | Out-Null
+          $task='FreefallDesktopBackgroundFixture-'+[Guid]::NewGuid().ToString('N')
+          $script=Join-Path $dir 'limited-fixture.ps1'
+          $config=Join-Path $dir 'config.json'
+          $receipt=Join-Path $dir 'receipt.json'
+          $log=Join-Path $dir 'fixture.log'
+          $pidfile=Join-Path $dir 'owned-process.json'
+          $user=[Security.Principal.WindowsIdentity]::GetCurrent().Name
+          $cfg=@{test=$tests[0].FullName;user=$user;receipt=$receipt;log=$log;pidfile=$pidfile}
+          $cfg|ConvertTo-Json -Compress|Set-Content -LiteralPath $config -Encoding utf8
+          @'
+          param([Parameter(Mandatory=$true)][string]$Config)
+          $ErrorActionPreference='Stop'
+          $c=Get-Content -LiteralPath $Config -Raw|ConvertFrom-Json
+          function Receipt([string]$Status,[int]$Code){
+            $temp=$c.receipt+'.tmp'
+            @{status=$Status;exit_code=$Code}|ConvertTo-Json -Compress|Set-Content -LiteralPath $temp -Encoding utf8
+            Move-Item -LiteralPath $temp -Destination $c.receipt
+          }
+          try {
+            Add-Type -TypeDefinition @"
+          using System;
+          using System.Runtime.InteropServices;
+          public static class TokenProof {
+            [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+            [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+            [DllImport("advapi32.dll",SetLastError=true)] static extern bool OpenProcessToken(IntPtr h,uint access,out IntPtr t);
+            [DllImport("advapi32.dll",SetLastError=true)] static extern bool GetTokenInformation(IntPtr t,int cls,out int v,int len,out int n);
+            public static int Elevation() {
+              IntPtr t;
+              if(!OpenProcessToken(GetCurrentProcess(),8,out t)) return -1;
+              try { int v,n; if(!GetTokenInformation(t,20,out v,4,out n)||n!=4)return -1; return v; }
+              finally { CloseHandle(t); }
+            }
+          }
+          "@
+            if([Security.Principal.WindowsIdentity]::GetCurrent().Name -ne $c.user){Receipt 'wrong_interactive_identity' 2;exit 2}
+            if([System.Diagnostics.Process]::GetCurrentProcess().SessionId -eq 0){Receipt 'no_interactive_session' 2;exit 2}
+            $e=[TokenProof]::Elevation()
+            if($e -ne 0){Receipt $(if($e -lt 0){'ordinary_token_unverified'}else{'interactive_token_elevated'}) 2;exit 2}
+            'DESKTOP_SAFE_DIAGNOSTIC limited_token_verified'|Set-Content -LiteralPath $c.log -Encoding utf8
+            $stdout=$c.log+'.stdout';$stderr=$c.log+'.stderr'
+            $process=Start-Process -FilePath $c.test -ArgumentList @('--nocapture','--test-threads=1') -NoNewWindow -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+            @{id=$process.Id;start_ticks=$process.StartTime.ToUniversalTime().Ticks}|ConvertTo-Json -Compress|Set-Content -LiteralPath $c.pidfile -Encoding utf8
+            if(-not $process.WaitForExit(90000)){Receipt 'native_fixture_timeout' 2;exit 2}
+            Get-Content -LiteralPath $stdout,$stderr|Out-File -LiteralPath $c.log -Append -Encoding utf8
+            $code=$process.ExitCode
+            Receipt $(if($code -eq 0){'native_fixture_passed'}else{'native_fixture_failed'}) $code
+            exit $code
+          } catch { Receipt 'limited_fixture_launcher_error' 2;exit 2 }
+          '@|Set-Content -LiteralPath $script -Encoding utf8
+          try{
+            $principal=New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
+            $args='-NoProfile -NonInteractive -WindowStyle Hidden -File "'+$script+'" -Config "'+$config+'"'
+            $action=New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $args -WorkingDirectory (Get-Location).Path
+            $settings=New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 3)
+            Register-ScheduledTask -TaskName $task -Principal $principal -Action $action -Settings $settings|Out-Null
+            Start-ScheduledTask -TaskName $task
+            $deadline=(Get-Date).AddSeconds(150)
+            while(-not(Test-Path -LiteralPath $receipt) -and (Get-Date) -lt $deadline){Start-Sleep -Seconds 1}
+            if(-not(Test-Path -LiteralPath $receipt)){throw 'ordinary interactive fixture did not produce bounded receipt'}
+            if(Test-Path -LiteralPath $log){Get-Content -LiteralPath $log}
+            $result=Get-Content -LiteralPath $receipt -Raw|ConvertFrom-Json
+            Write-Output ("DESKTOP_LIMITED_FIXTURE status="+$result.status+" exit="+$result.exit_code)
+            if($result.status -ne 'native_fixture_passed' -or $result.exit_code -ne 0){throw 'native limited fixture unavailable or failed; NOT RELEASE'}
+          } finally {
+            if(Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue){Stop-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue;Unregister-ScheduledTask -TaskName $task -Confirm:$false}
+            if(Test-Path -LiteralPath $pidfile){
+              $owned=Get-Content -LiteralPath $pidfile -Raw|ConvertFrom-Json
+              $p=Get-Process -Id $owned.id -ErrorAction SilentlyContinue
+              if($p -and $p.Path -eq $tests[0].FullName -and $p.StartTime.ToUniversalTime().Ticks -eq $owned.start_ticks){taskkill /PID $owned.id /T /F|Out-Null}
+            }
+            Remove-Item -LiteralPath $dir -Recurse -Force
+          }
