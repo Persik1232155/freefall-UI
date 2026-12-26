@@ -1,7 +1,7 @@
 #![cfg(target_os="linux")]
 use freefall_client_core::{backend::{Backends,AxAction},desktop_observation,desktop_scope::{DesktopRect,DesktopScope,request_desktop_approval},privacy::{CaptureScope,plan_capture}};
 use freefall_linux::{ax::X11DesktopAx,atspi_dbus::DbusSource,input::DesktopElementsOnly,proc::ProcProbe,x11::{X11,X11Capture}};
-use x11rb::{connection::Connection,protocol::xproto::{AtomEnum,ConnectionExt as _,CreateWindowAux,WindowClass},wrapper::ConnectionExt as _};
+use x11rb::{connection::Connection,protocol::xproto::{AtomEnum,ConnectionExt as _,CreateWindowAux,ConfigureWindowAux,StackMode,WindowClass},wrapper::ConnectionExt as _};
 use serde_json::json;
 use std::{time::Duration,path::Path};
 fn contains(r:DesktopRect,x:i64,y:i64)->bool{x>=r.x&&y>=r.y&&x<r.x+i64::from(r.w)&&y<r.y+i64::from(r.h)}
@@ -112,6 +112,21 @@ fn genuine_reparented_wm_pixels_actions_focus(){
     assert!(first.windows.iter().any(|w|w.id==u64::from(unknown)&&!w.eligible&&w.owner.is_none()));
     println!("NATIVE_WM_FRAME_MASKS_CONFIRMED {}",json!({"frames":frames,"unknown":unknown,"eligible_client_count":first.windows.iter().filter(|w|w.eligible).count()}));
     assert_eq!(first.windows.iter().filter(|w|w.eligible).map(|w|w.id).collect::<std::collections::BTreeSet<_>>(),ids.map(u64::from).into_iter().collect(),"only actual two clients may be eligible");
+    let foreign=conn.generate_id().unwrap();
+    let offset=(r[1].x-f[1].x,r[1].y-f[1].y);
+    conn.create_window(x11rb::COPY_DEPTH_FROM_PARENT,foreign,frames[1],offset.0.try_into().unwrap(),offset.1.try_into().unwrap(),r[1].w.try_into().unwrap(),r[1].h.try_into().unwrap(),0,WindowClass::INPUT_OUTPUT,screen.root_visual,&CreateWindowAux::new().background_pixel(0xff00ff)).unwrap().check().unwrap();
+    conn.map_window(foreign).unwrap().check().unwrap();
+    conn.configure_window(foreign,&ConfigureWindowAux::new().sibling(ids[1]).stack_mode(StackMode::ABOVE)).unwrap().check().unwrap();
+    conn.sync().unwrap();
+    for mode in [StackMode::ABOVE,StackMode::BELOW]{
+        conn.configure_window(foreign,&ConfigureWindowAux::new().sibling(ids[1]).stack_mode(mode)).unwrap().check().unwrap();conn.sync().unwrap();
+        let refused=x.desktop_snapshot(1,bounds,&mut src).unwrap();
+        assert!(!refused.windows.iter().any(|w|w.id==u64::from(ids[1])&&w.eligible),"foreign overlapping sibling must refuse at either position");
+    }
+    conn.destroy_window(foreign).unwrap().check().unwrap();conn.sync().unwrap();
+    assert_eq!(x.desktop_snapshot(1,bounds,&mut src).unwrap(),first);
+    println!("NATIVE_WM_FOREIGN_SIBLING_ABOVE_BELOW_REFUSED");
+
     let mut decoration=None;
     'outer: for y in f[1].y+5..f[1].y+i64::from(f[1].h)-5{
         for x in f[1].x+5..f[1].x+i64::from(f[1].w)-5{
@@ -154,6 +169,9 @@ fn genuine_reparented_wm_pixels_actions_focus(){
         let live=backends.capture.desktop_snapshot(1,plan.region).unwrap();
         let ticket=scope.resolve_element(seq,entry.target,point,&live,backends.probe.as_ref(),time+1).unwrap();
         scope.validate_dispatch(&ticket,&live,backends.probe.as_ref(),time+2,None).unwrap();
+        let mut stale=live.clone();stale.windows.iter_mut().find(|w|w.id==u64::from(frames[i])).unwrap().rect.x-=1;
+        assert!(backends.ax.act_desktop(&ticket,&entry.native,&AxAction::Press,m,&stale).is_err());
+        assert_eq!(count(&paths[i]),0);
         assert_eq!(backends.ax.act_desktop(&ticket,&entry.native,&AxAction::Press,m,&live).unwrap(),"ax-press");
         scope.finish_dispatch(ticket,true).unwrap();
         for _ in 0..50{if count(&paths[i])==1{break}std::thread::sleep(Duration::from_millis(20));}
@@ -161,7 +179,16 @@ fn genuine_reparented_wm_pixels_actions_focus(){
         assert_eq!(ptr.pointer().unwrap(),physical);
         assert_eq!(conn.get_input_focus().unwrap().reply().unwrap().focus,focus);
     }
-    scope.stop();assert!(!scope.allows_display(1));
+    let obs=desktop_observation::observe(&mut backends,1,&plan).unwrap();
+    let entry=obs.elements.iter().find(|e|e.native.title.as_deref()==Some("Fixture action B")).unwrap();
+    let point=obs.mapping.to_global(entry.native.x+entry.native.w/2,entry.native.y+entry.native.h/2).unwrap();
+    scope.record_frame(3,obs.before,obs.after.clone(),3000).unwrap();
+    let held=scope.resolve_element(3,entry.target,point,&obs.after,backends.probe.as_ref(),3001).unwrap();
+    scope.stop();
+    assert!(!scope.allows_display(1));
+    assert!(scope.validate_dispatch(&held,&obs.after,backends.probe.as_ref(),3002,None).is_err());
+    assert_eq!([count(&paths[0]),count(&paths[1])],[1,1]);
+
     conn.destroy_window(unknown).unwrap().check().unwrap();
     println!("NATIVE_REPARENTED_WM_ACTIONS_PASS {}",json!({"counts":[count(&paths[0]),count(&paths[1])],"pointer_unchanged":true,"focus_unchanged":true,"unknown_refused":true,"decoration_refused":true}));
 }

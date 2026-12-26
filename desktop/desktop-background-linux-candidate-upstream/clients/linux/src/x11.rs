@@ -48,6 +48,31 @@ fn e<E: std::fmt::Display>(err: E) -> String {
 fn ordinary_uid(pid:u32)->Option<u32>{let s=std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;let ids=s.lines().find(|l|l.starts_with("Uid:"))?.split_whitespace().skip(1).map(str::parse::<u32>).collect::<Result<Vec<_>,_>>().ok()?;if ids.len()==4&&ids.iter().all(|v|*v==ids[0]){Some(ids[0])}else{None}}
 fn desktop_protected(name:&str,title:&str)->bool{let n=name.to_ascii_lowercase();let t=title.to_ascii_lowercase();freefall_client_core::privacy::is_password_manager(&n,&t)||["freefall","polkit","keyring","pinentry","gcr-prompter","screenlocker","screensaver","lockscreen","gdm","sddm","lightdm","sudo","pkexec"].iter().any(|v|n.contains(v))||["authentication required","unlock keyring","screen locked","password manager"].iter().any(|v|t.contains(v))}
 
+#[derive(Clone,Debug,PartialEq,Eq)]
+struct FrameChain {
+    masks: Vec<(Window,DesktopRect)>,
+    backing: Option<Window>,
+}
+
+#[derive(Clone,Debug,PartialEq,Eq)]
+pub(crate) struct AxWindowProof{
+    pub(crate) outer: DesktopTarget,
+    frame: Window,
+    chain: FrameChain,
+    wm: Option<TargetBinding>,
+}
+
+impl AxWindowProof{
+    pub(crate) fn direct(target:DesktopTarget)->Result<Self,String>{
+        let frame=u32::try_from(target.window_id).map_err(|_|"desktop_target_stale")?;
+        Ok(Self{outer:target,frame,chain:FrameChain{masks:Vec::new(),backing:None},wm:None})
+    }
+}
+
+fn backing_matches(client:DesktopRect,sibling:DesktopRect,position:usize,child_position:usize,owner:Option<TargetBinding>,wm:TargetBinding,opaque:bool,existing:Option<Window>)->bool{
+    existing.is_none()&&position<child_position&&sibling==client&&owner==Some(wm)&&opaque
+}
+
 struct Atoms {
     client_list_stacking: u32,
     client_list: u32,
@@ -145,8 +170,9 @@ impl X11 {
         Some((TargetBinding{pid,start_time:start},frames))
     }
 
-    fn verified_frame_chain(&self,client:Window,frame:Window,client_rect:DesktopRect,wm:TargetBinding,opacity:u32,uid:u32)->Result<Option<Vec<(Window,DesktopRect)>>,String>{
+    fn verified_frame_chain(&self,client:Window,frame:Window,client_rect:DesktopRect,wm:TargetBinding,opacity:u32,uid:u32)->Result<Option<FrameChain>,String>{
         let mut path=Vec::new();
+        let mut backing=None;
         let mut child=client;
         for _ in 0..32{
             let tree=self.conn.query_tree(child).map_err(e)?.reply().map_err(e)?;
@@ -156,13 +182,18 @@ impl X11 {
             if attrs.map_state!=MapState::VIEWABLE||attrs.class!=xproto::WindowClass::INPUT_OUTPUT||self.local_pid(parent)!=Some(wm.pid)||ordinary_uid(wm.pid)!=Some(uid)||ProcProbe.start_time(wm.pid)!=Some(wm.start_time)||!contains(rect,client_rect)||!self.rectangular_opaque(parent,&geo,opacity)?{return Ok(None)}
             let siblings=self.conn.query_tree(parent).map_err(e)?.reply().map_err(e)?;
             if siblings.root!=self.root||siblings.children.len()>512||siblings.children.iter().filter(|id|**id==child).count()!=1{return Ok(None)}
-            for sibling in siblings.children.into_iter().filter(|id|*id!=child){
-                let (sattrs,_,srect)=self.surface_geometry(sibling)?;
-                if sattrs.map_state==MapState::VIEWABLE&&intersects(srect,client_rect){return Ok(None)}
+            let child_position=siblings.children.iter().position(|id|*id==child).ok_or("desktop_capture_unverified")?;
+            for (position,sibling) in siblings.children.into_iter().enumerate().filter(|(_,id)|*id!=child){
+                let (sattrs,sgeo,srect)=self.surface_geometry(sibling)?;
+                if sattrs.map_state!=MapState::VIEWABLE||!intersects(srect,client_rect){continue}
+                let owner=self.local_pid(sibling).filter(|pid|ordinary_uid(*pid)==Some(uid)).and_then(|pid|Some(TargetBinding{pid,start_time:ProcProbe.start_time(pid)?}));
+                let opaque=sattrs.class==xproto::WindowClass::INPUT_OUTPUT&&!sattrs.override_redirect&&self.rectangular_opaque(sibling,&sgeo,opacity)?;
+                if child!=client||parent!=frame||!backing_matches(client_rect,srect,position,child_position,owner,wm,opaque,backing){return Ok(None)}
+                backing=Some(sibling);
             }
             if parent==frame{
                 if siblings.parent!=self.root{return Ok(None)}
-                return Ok(Some(path))
+                return Ok(Some(FrameChain{masks:path,backing}))
             }
             path.push((parent,rect));
             child=parent;
@@ -170,16 +201,16 @@ impl X11 {
         Ok(None)
     }
 
-    fn desktop_client(&self,id:Window,rect:DesktopRect,attrs:&xproto::GetWindowAttributesReply,geo:&xproto::GetGeometryReply,uid:u32,opacity:u32,strict:bool,src:&mut DbusSource)->Result<Option<TargetBinding>,String>{
+    fn desktop_client(&self,id:Window,ax_rect:DesktopRect,attrs:&xproto::GetWindowAttributesReply,geo:&xproto::GetGeometryReply,uid:u32,opacity:u32,strict:bool,src:&mut DbusSource)->Result<Option<TargetBinding>,String>{
         if attrs.map_state!=MapState::VIEWABLE||attrs.class!=xproto::WindowClass::INPUT_OUTPUT||attrs.override_redirect||!self.rectangular_opaque(id,geo,opacity)?{return Ok(None)}
         let claimed=self.exact_prop32(id,self.atoms.wm_pid,AtomEnum::CARDINAL,2);
         let Some(pid)=self.local_pid(id)else{return Ok(None)};
         if claimed.as_deref()!=Some(&[pid])||pid==std::process::id()||ordinary_uid(pid)!=Some(uid){return Ok(None)}
         let Some(start)=ProcProbe.start_time(pid)else{return Ok(None)};
         let binding=TargetBinding{pid,start_time:start};
-        let target=DesktopTarget{window_id:u64::from(id),binding,rect};
+        let target=DesktopTarget{window_id:u64::from(id),binding,rect:ax_rect};
         let names=crate::proc::names(pid);let title=self.title(id);
-        if self.prop32(id,self.atoms.wm_state,AtomEnum::ATOM,64).contains(&self.atoms.wm_state_hidden)||names.is_empty()||names.iter().any(|n|desktop_protected(n,&title))||crate::atspi::exact_window_root(src,target,&ProcProbe).is_err()||!self.no_foreign_children(id,pid,strict)||self.local_pid(id)!=Some(pid)||ordinary_uid(pid)!=Some(uid)||ProcProbe.start_time(pid)!=Some(start){return Ok(None)}
+        if self.prop32(id,self.atoms.wm_state,AtomEnum::ATOM,64).contains(&self.atoms.wm_state_hidden)||names.is_empty()||names.iter().any(|n|desktop_protected(n,&title))||crate::atspi::exact_window_root_at(src,target,&ProcProbe,strict).is_err()||!self.no_foreign_children(id,pid,strict)||self.local_pid(id)!=Some(pid)||ordinary_uid(pid)!=Some(uid)||ProcProbe.start_time(pid)!=Some(start){return Ok(None)}
         Ok(Some(binding))
     }
 
@@ -192,6 +223,7 @@ impl X11 {
         let opacity=self.conn.intern_atom(true,b"_NET_WM_WINDOW_OPACITY").map_err(e)?.reply().map_err(e)?.atom;
         let managed=self.managed_frames(&root_stack,uid);
         let mut surfaces=Vec::new();
+        let mut chains=HashMap::new();
         for &id in &root_stack{
             let (attrs,geo,rect)=self.surface_geometry(id)?;
             let mut item=X11Surface{root_child:id,client:None,client_rect:None,frame_masks:Vec::new(),xres_pid:None,claimed_pid:None,atspi_pid:None,start_time:None,rect,viewable:attrs.map_state==MapState::VIEWABLE,owner_verified:false,opaque_rectangular:false,protected:true};
@@ -200,16 +232,16 @@ impl X11 {
                 let candidate=match candidates{Some(v) if v.len()!=1=>None,Some(v)=>v.first().copied(),None=>Some(id)};
                 if let Some(client)=candidate{
                     let (cattrs,cgeo,crect)=if client==id{(attrs,geo,rect)}else{self.surface_geometry(client)?};
-                    let chain=if client==id{Some(Vec::new())}else if let Some((wm,_))=managed.as_ref(){self.verified_frame_chain(client,id,crect,*wm,opacity,uid)?}else{None};
+                    let chain=if client==id{Some(FrameChain{masks:Vec::new(),backing:None})}else if let Some((wm,_))=managed.as_ref(){self.verified_frame_chain(client,id,crect,*wm,opacity,uid)?}else{None};
                     if let Some(chain)=chain{
-                        if let Some(owner)=self.desktop_client(client,crect,&cattrs,&cgeo,uid,opacity,client!=id,src)?{
+                        if let Some(owner)=self.desktop_client(client,rect,&cattrs,&cgeo,uid,opacity,client!=id,src)?{
                             let (fresh_attrs,fresh_geo,fresh_rect)=self.surface_geometry(client)?;
                             if fresh_attrs.map_state!=MapState::VIEWABLE||fresh_rect!=crect||fresh_geo.width!=cgeo.width||fresh_geo.height!=cgeo.height||fresh_geo.depth!=cgeo.depth||fresh_geo.border_width!=cgeo.border_width||fresh_attrs.visual!=cattrs.visual||!self.rectangular_opaque(client,&fresh_geo,opacity)?{return Err("desktop_capture_unverified".into())}
                             if client!=id{
                                 let (wm,_)=managed.as_ref().ok_or("desktop_capture_unverified")?;
                                 if self.verified_frame_chain(client,id,crect,*wm,opacity,uid)?.as_ref()!=Some(&chain){return Err("desktop_capture_unverified".into())}
                             }
-                            item.client=Some(client);item.client_rect=Some(crect);item.frame_masks=chain;
+                            item.client=Some(client);item.client_rect=Some(crect);item.frame_masks=chain.masks.clone();chains.insert(client,chain);
                             item.xres_pid=Some(owner.pid);item.claimed_pid=Some(owner.pid);item.atspi_pid=Some(owner.pid);item.start_time=Some(owner.start_time);
                             item.owner_verified=true;item.opaque_rectangular=true;item.protected=false;
                         }
@@ -228,12 +260,33 @@ impl X11 {
                 if Some(rect)!=item.client_rect||attrs.map_state!=MapState::VIEWABLE||attrs.class!=xproto::WindowClass::INPUT_OUTPUT||attrs.override_redirect||!self.rectangular_opaque(client,&geo,opacity)?||self.local_pid(client)!=Some(pid)||self.exact_prop32(client,self.atoms.wm_pid,AtomEnum::CARDINAL,2).as_deref()!=Some(&[pid])||ordinary_uid(pid)!=Some(uid)||ProcProbe.start_time(pid)!=item.start_time{return Err("desktop_capture_unverified".into())}
                 if client!=item.root_child{
                     let (wm,_)=managed.as_ref().ok_or("desktop_capture_unverified")?;
-                    if self.verified_frame_chain(client,item.root_child,rect,*wm,opacity,uid)?.as_ref()!=Some(&item.frame_masks){return Err("desktop_capture_unverified".into())}
+                    if self.verified_frame_chain(client,item.root_child,rect,*wm,opacity,uid)?.as_ref()!=chains.get(&client){return Err("desktop_capture_unverified".into())}
                 }
             }
         }
         if self.conn.query_tree(self.root).map_err(e)?.reply().map_err(e)?.children!=root_stack||self.managed_frames(&root_stack,uid)!=managed{return Err("desktop_capture_unverified".into())}
         snapshot_from_root_stack(display,screen,&surfaces,true,&ProcProbe)
+    }
+
+    pub(crate) fn ax_window_proof(&self,target:DesktopTarget,snapshot:&DesktopSnapshot)->Result<AxWindowProof,String>{
+        let id=u32::try_from(target.window_id).map_err(|_|"desktop_target_stale")?;
+        let index=snapshot.windows.iter().position(|w|w.id==target.window_id&&w.eligible&&w.owner==Some(target.binding)&&w.rect==target.rect).ok_or("desktop_target_stale")?;
+        let frame=self.frame_of(id).ok_or("desktop_target_stale")?;
+        let (_,_,client_rect)=self.surface_geometry(id)?;
+        if client_rect!=target.rect||self.local_pid(id)!=Some(target.binding.pid)||ProcProbe.start_time(target.binding.pid)!=Some(target.binding.start_time){return Err("desktop_target_stale".into())}
+        if frame==id{return AxWindowProof::direct(target)}
+        let uid=ordinary_uid(std::process::id()).ok_or("desktop_target_stale")?;
+        let roots=self.conn.query_tree(self.root).map_err(e)?.reply().map_err(e)?.children;
+        let (wm,frames)=self.managed_frames(&roots,uid).ok_or("desktop_target_stale")?;
+        if frames.get(&frame).map(Vec::as_slice)!=Some(&[id]){return Err("desktop_target_stale".into())}
+        let opacity=self.conn.intern_atom(true,b"_NET_WM_WINDOW_OPACITY").map_err(e)?.reply().map_err(e)?.atom;
+        let chain=self.verified_frame_chain(id,frame,target.rect,wm,opacity,uid)?.ok_or("desktop_target_stale")?;
+        let (_,_,outer_rect)=self.surface_geometry(frame)?;
+        for (offset,(mask,rect)) in chain.masks.iter().copied().chain(std::iter::once((frame,outer_rect))).enumerate(){
+            let w=snapshot.windows.get(index+1+offset).ok_or("desktop_target_stale")?;
+            if w.id!=u64::from(mask)||w.rect!=rect||w.owner.is_some()||w.eligible{return Err("desktop_target_stale".into())}
+        }
+        Ok(AxWindowProof{outer:DesktopTarget{rect:outer_rect,..target},frame,chain,wm:Some(wm)})
     }
 
     fn prop32(&self, w: Window, prop: u32, kind: impl Into<u32>, max: u32) -> Vec<u32> {
@@ -1021,4 +1074,22 @@ pub fn start_monitor(tx: Sender<monitor::Signal>) -> Result<(), String> {
         })
         .map_err(|err| format!("monitor thread: {err}"))?;
     Ok(())
+}
+
+
+#[cfg(test)]
+mod wm_proof_tests{
+    use super::*;
+    #[test]
+    fn only_one_exact_opaque_wm_owned_sibling_strictly_below_is_accepted(){
+        let r=DesktopRect{x:110,y:130,w:350,h:240};
+        let wm=TargetBinding{pid:42,start_time:17};
+        assert!(backing_matches(r,r,0,55,Some(wm),wm,true,None));
+        assert!(!backing_matches(r,r,56,55,Some(wm),wm,true,None));
+        assert!(!backing_matches(r,r,0,55,None,wm,true,None));
+        assert!(!backing_matches(r,r,0,55,Some(TargetBinding{pid:42,start_time:18}),wm,true,None));
+        assert!(!backing_matches(r,DesktopRect{w:349,..r},0,55,Some(wm),wm,true,None));
+        assert!(!backing_matches(r,r,0,55,Some(wm),wm,false,None));
+        assert!(!backing_matches(r,r,0,55,Some(wm),wm,true,Some(12)));
+    }
 }

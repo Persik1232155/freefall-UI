@@ -16,6 +16,7 @@
 use std::collections::HashMap;
 
 use freefall_client_core::privacy::{AxNode, ProcessProbe, SECURE_ROLE, TargetBinding};
+use freefall_client_core::desktop_scope::{DesktopRect,DesktopTarget};
 
 /// AT-SPI role name (Accessible.GetRoleName) to a normalized role. The second
 /// value is true for protected text, listed by role and frame only.
@@ -254,6 +255,16 @@ pub fn target_apps(
     Ok(out)
 }
 
+fn extents_rect(extents:[i32;4])->Option<DesktopRect>{
+    let [x,y,w,h]=extents;
+    if w<=0||h<=0{return None}
+    Some(DesktopRect{x:i64::from(x),y:i64::from(y),w:w as u32,h:h as u32})
+}
+
+pub(crate) fn inside_client(info:&NodeInfo,client:DesktopRect)->bool{
+    info.extents.and_then(extents_rect).is_some_and(|r|crate::desktop_scope::contains(client,r))
+}
+
 struct Walk<'a> {
     src: &'a mut dyn Source,
     target: TargetBinding,
@@ -264,6 +275,8 @@ struct Walk<'a> {
     frame: [u32; 2],
     nodes: usize,
     listed: Vec<Listed>,
+    client_clip:Option<DesktopRect>,
+    refused:bool,
 }
 
 impl Walk<'_> {
@@ -285,7 +298,17 @@ impl Walk<'_> {
             return None;
         }
         self.nodes += 1;
-        let info = self.src.info(obj).ok()?;
+        let pre=if let Some(client)=self.client_clip{
+            let pre=match self.src.window_info(obj){Ok(pre)=>pre,Err(_)=>{self.refused=true;return None}};
+            if !has_state(&pre.states,state::SHOWING){return None}
+            if !inside_client(&pre,client){
+                if pre.extents.and_then(extents_rect).is_none_or(|r|crate::desktop_scope::intersects(r,client)){self.refused=true;}
+                return None
+            }
+            Some(pre)
+        }else{None};
+        let info = match self.src.info(obj){Ok(info)=>info,Err(_)=>{self.refused|=pre.is_some();return None}};
+        if pre.as_ref().is_some_and(|p|p.extents!=info.extents||p.secure()!=info.secure()||!has_state(&info.states,state::SHOWING)){self.refused=true;return None}
         // The application root has no SHOWING state; below it, hidden
         // subtrees (other tabs, closed menus) are skipped.
         if depth > 0 && !has_state(&info.states, state::SHOWING) {
@@ -371,6 +394,8 @@ pub fn read_tree(
         frame,
         nodes: 0,
         listed: Vec::new(),
+        client_clip:None,
+        refused:false,
     };
     let mut roots = Vec::new();
     for app in &apps {
@@ -382,24 +407,45 @@ pub fn read_tree(
 }
 
 pub fn exact_window_root(src:&mut dyn Source,target:freefall_client_core::desktop_scope::DesktopTarget,probe:&dyn ProcessProbe)->Result<ObjRef,String>{
+    exact_window_root_at(src,target,probe,false)
+}
+
+pub(crate) fn exact_window_root_at(src:&mut dyn Source,target:DesktopTarget,probe:&dyn ProcessProbe,strict:bool)->Result<ObjRef,String>{
     let mut found=Vec::new();
     let r=target.rect;let rect=[i32::try_from(r.x).map_err(|_|"desktop_target_ambiguous")?,i32::try_from(r.y).map_err(|_|"desktop_target_ambiguous")?,i32::try_from(r.w).map_err(|_|"desktop_target_ambiguous")?,i32::try_from(r.h).map_err(|_|"desktop_target_ambiguous")?];
     for app in target_apps(src,target.binding,probe)?{
         let children=src.children(&app)?;if children.len()>256{return Err("desktop_target_ambiguous".into())}
         for child in children{
-            if src.pid(&child.bus)!=Some(target.binding.pid){continue}
-            let Ok(info)=src.window_info(&child)else{continue};
-            if matches!(info.role_name.as_str(),"frame"|"window"|"dialog")&&has_state(&info.states,state::SHOWING)&&info.extents==Some(rect)&&!info.secure(){found.push(child)}
+            match src.pid(&child.bus){Some(pid) if pid==target.binding.pid=>{},None if strict=>return Err("desktop_target_ambiguous".into()),_=>continue}
+            let info=match src.window_info(&child){Ok(info)=>info,Err(e) if strict=>return Err(e),Err(_)=>continue};
+            if matches!(info.role_name.as_str(),"frame"|"window"|"dialog")&&has_state(&info.states,state::SHOWING){
+                if strict&&info.extents.is_none(){return Err("desktop_target_ambiguous".into())}
+                if info.extents==Some(rect){if info.secure(){return Err("desktop_target_ambiguous".into())}found.push(child)}
+            }
         }
     }
     if found.len()!=1||probe.start_time(target.binding.pid)!=Some(target.binding.start_time){return Err("desktop_target_ambiguous".into())}Ok(found.remove(0))
 }
 
-pub fn read_window_tree(src:&mut dyn Source,target:freefall_client_core::desktop_scope::DesktopTarget,probe:&dyn ProcessProbe,region:[f64;4],frame:[u32;2])->Result<(Vec<AxNode>,Vec<Listed>),String>{
-    let root=exact_window_root(src,target,probe)?;let mut w=Walk{src,target:target.binding,probe,buses:HashMap::from([(root.bus.clone(),true)]),region,frame,nodes:0,listed:Vec::new()};
-    let a=w.node(&root,1).ok_or("desktop_target_stale")?;
-    if w.nodes>=MAX_NODES||exact_window_root(w.src,target,probe)?!=root{return Err("desktop_target_stale".into())}
-    Ok((vec![to_ax(&a,target.binding)],w.listed))
+pub(crate) fn read_window_tree_at(src:&mut dyn Source,target:DesktopTarget,outer:DesktopTarget,probe:&dyn ProcessProbe,region:[f64;4],frame:[u32;2])->Result<(Vec<AxNode>,Vec<Listed>,ObjRef),String>{
+    if target.binding!=outer.binding||target.window_id!=outer.window_id||!crate::desktop_scope::contains(outer.rect,target.rect){return Err("desktop_target_ambiguous".into())}
+    let clipped=target.rect!=outer.rect;
+    let root=exact_window_root_at(src,outer,probe,clipped)?;
+    let mut w=Walk{src,target:target.binding,probe,buses:HashMap::from([(root.bus.clone(),true)]),region,frame,nodes:0,listed:Vec::new(),client_clip:clipped.then_some(target.rect),refused:false};
+    let a=if clipped{
+        let r=target.rect;
+        let rect=[i32::try_from(r.x).map_err(|_|"desktop_target_ambiguous")?,i32::try_from(r.y).map_err(|_|"desktop_target_ambiguous")?,i32::try_from(r.w).map_err(|_|"desktop_target_ambiguous")?,i32::try_from(r.h).map_err(|_|"desktop_target_ambiguous")?];
+        let mut a=Accessible{role_name:"group".into(),rect:to_frame(rect,region,frame),..Default::default()};
+        let children=w.src.children(&root)?;
+        if children.len()>256{return Err("desktop_target_ambiguous".into())}
+        for child in children{
+            if child.bus!=root.bus&&!w.owned_by_target(&child.bus){continue}
+            if let Some(node)=w.node(&child,2){a.children.push(node)}
+        }
+        a
+    }else{w.node(&root,1).ok_or("desktop_target_stale")?};
+    if w.refused||w.nodes>=MAX_NODES||exact_window_root_at(w.src,outer,probe,clipped)?!=root{return Err("desktop_target_stale".into())}
+    Ok((vec![to_ax(&a,target.binding)],w.listed,root))
 }
 
 /// The listed object an element of the table refers to (same role, title,
@@ -772,6 +818,37 @@ pub mod tests {
         fn start_time(&self, pid: u32) -> Option<u64> {
             self.0.get(&pid).copied()
         }
+    }
+
+    #[test]
+    fn exact_decorated_root_and_client_clip_fail_closed(){
+        let mut bus=FakeBus::fixture();
+        let probe=Alive(HashMap::from([(10,7),(20,9)]));
+        let target=DesktopTarget{window_id:12,binding:TargetBinding{pid:10,start_time:7},rect:DesktopRect{x:100,y:100,w:400,h:300}};
+        let outer=DesktopTarget{rect:DesktopRect{x:99,y:80,w:402,h:325},..target};
+        bus.nodes.get_mut(&obj(":1.5","/w")).unwrap().0.extents=Some([99,80,402,325]);
+        let outside=obj(":1.5","/outside");
+        bus.add(outside.clone(),"text",61,"Decoration", [110,82,80,16],vec![],Some("outside client"));
+        bus.nodes.get_mut(&obj(":1.5","/w")).unwrap().1.push(outside.clone());
+        assert!(exact_window_root(&mut bus,target,&probe).is_err());
+        let (tree,listed,root)=read_window_tree_at(&mut bus,target,outer,&probe,[0.,0.,600.,500.],[600,500]).unwrap();
+        assert_eq!(root,obj(":1.5","/w"));
+        assert!(listed.iter().any(|e|e.obj==obj(":1.5","/go")));
+        assert!(listed.iter().all(|e|e.obj!=outside));
+        assert!(!bus.text_reads.contains(&outside));
+        assert!(tree[0].title.is_none());
+        let mismatch=DesktopTarget{rect:DesktopRect{x:98,..outer.rect},..outer};
+        assert!(read_window_tree_at(&mut bus,target,mismatch,&probe,[0.,0.,600.,500.],[600,500]).is_err());
+        bus.nodes.get_mut(&outside).unwrap().0.extents=Some([110,94,80,16]);
+        assert!(read_window_tree_at(&mut bus,target,outer,&probe,[0.,0.,600.,500.],[600,500]).is_err());
+        bus.nodes.get_mut(&outside).unwrap().0.extents=Some([110,82,80,16]);
+        let duplicate=obj(":1.5","/duplicate");
+        bus.add(duplicate.clone(),"frame",23,"Other frame",[99,80,402,325],vec![],None);
+        bus.nodes.get_mut(&obj(":1.5","/org/a11y/atspi/accessible/root")).unwrap().1.push(duplicate);
+        assert!(read_window_tree_at(&mut bus,target,outer,&probe,[0.,0.,600.,500.],[600,500]).is_err());
+        bus.nodes.get_mut(&obj(":1.5","/org/a11y/atspi/accessible/root")).unwrap().1.pop();
+        bus.nodes.get_mut(&obj(":1.5","/org/a11y/atspi/accessible/root")).unwrap().1.push(obj(":1.5","/unknown"));
+        assert!(read_window_tree_at(&mut bus,target,outer,&probe,[0.,0.,600.,500.],[600,500]).is_err());
     }
 
     #[test]
