@@ -165,6 +165,72 @@ function OwnedVisibilityEvidence([System.Diagnostics.Process]$Process){
   }
   Write-Host ('LAUNCHER_OWNED_VISIBILITY alive='+$alive+' main_visible='+$mainVisible+' main_hidden='+$mainHidden+' overlay_visible='+$overlayVisible+' overlay_hidden='+$overlayHidden)
 }
+function LauncherPromptEvidence([IntPtr]$Handle,[string]$Expected){
+  $result=[pscustomobject]@{count=0;focus=$false;root=$false;foreground=$false;pattern=$false;length=-1;exact=$false;prefix=$false;empty=$false;element=$null}
+  try{
+    $result.foreground=[FreefallLauncherFixture]::Focused($Handle) -and [FreefallLauncherFixture]::IsWindowVisible($Handle)
+    $found=@(OverlayControls $Handle|Where-Object {$_.Id -ceq 'prompt' -and $_.Name -ceq 'Your task' -and $_.Enabled -and $_.Type -ceq 'Edit'})
+    $result.count=$found.Count
+    if($found.Count -ne 1){return $result}
+    $element=$found[0].Element
+    $root=[System.Windows.Automation.AutomationElement]::FromHandle($Handle)
+    $rid=$element.GetRuntimeId() -join ',';$rootId=$root.GetRuntimeId() -join ','
+    $walk=[System.Windows.Automation.TreeWalker]::RawViewWalker
+    $current=[System.Windows.Automation.AutomationElement]::FocusedElement
+    for($i=0;$i -lt 32 -and $current;$i++){
+      $id=$current.GetRuntimeId() -join ','
+      if($id -ceq $rid){$result.focus=$true}
+      if($id -ceq $rootId){$result.root=$true;break}
+      $current=$walk.GetParent($current)
+    }
+    $pattern=$null
+    if($element.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern,[ref]$pattern)){
+      $value=([System.Windows.Automation.ValuePattern]$pattern).Current.Value
+      if($value -is [string]){
+        $result.pattern=$true;$result.length=$value.Length;$result.empty=$value.Length -eq 0
+        $result.exact=$value -ceq $Expected
+        $result.prefix=$Expected.StartsWith($value,[StringComparison]::Ordinal)
+      }
+    }
+    $result.element=$element
+  }catch{}
+  return $result
+}
+function LauncherPromptStaticEvidence([string]$Stage,$Evidence){
+  Write-Host ('LAUNCHER_PROMPT_EVIDENCE stage='+$Stage+' count='+$Evidence.count+' foreground='+$Evidence.foreground+' edit_focus='+$Evidence.focus+' owned_root='+$Evidence.root+' pattern='+$Evidence.pattern+' length='+$Evidence.length+' exact='+$Evidence.exact+' prefix='+$Evidence.prefix+' empty='+$Evidence.empty)
+}
+function TypeLauncherPromptOnce([IntPtr]$Handle){
+  $expected='Synthetic launcher fixture only'
+  $deadline=[DateTime]::UtcNow.AddSeconds(12)
+  $initial=$null;$focusAttempted=$false
+  while([DateTime]::UtcNow -lt $deadline){
+    $initial=LauncherPromptEvidence $Handle $expected
+    if($initial.count -eq 1 -and $initial.foreground -and $initial.pattern){
+      if(!$initial.empty){throw 'Owned launcher prompt not initially empty'}
+      if($initial.focus -and $initial.root){break}
+      if(!$focusAttempted -and $initial.element){$focusAttempted=$true;$initial.element.SetFocus()}
+    }
+    Start-Sleep -Milliseconds 200
+  }
+  LauncherPromptStaticEvidence 'before_type' $initial
+  if(!$initial -or $initial.count -ne 1 -or !$initial.foreground -or !$initial.focus -or !$initial.root -or !$initial.pattern -or !$initial.empty){throw 'Exact owned prompt keyboard focus not verified before typing'}
+  $initial=LauncherPromptEvidence $Handle $expected
+  if($initial.count -ne 1 -or !$initial.foreground -or !$initial.focus -or !$initial.root -or !$initial.pattern -or !$initial.empty){throw 'Exact owned prompt keyboard focus changed before typing'}
+  LauncherPhase 'owned_overlay_keyboard_focus'
+  [System.Windows.Forms.SendKeys]::SendWait($expected)
+  $deadline=[DateTime]::UtcNow.AddSeconds(12)
+  $last=$null
+  do{
+    $last=LauncherPromptEvidence $Handle $expected
+    if($last.count -eq 1 -and $last.foreground -and $last.focus -and $last.root -and $last.pattern -and $last.exact){
+      LauncherPromptStaticEvidence 'after_type' $last
+      return
+    }
+    Start-Sleep -Milliseconds 200
+  }while([DateTime]::UtcNow -lt $deadline)
+  LauncherPromptStaticEvidence 'after_type_timeout' $last
+  throw 'Actual typed launcher prompt not independently read back'
+}
 function LauncherPhase([string]$Phase){$script:LauncherPhase=$Phase;Write-Host ('LAUNCHER_PHASE '+$Phase)}
 $editor=$null;$appProcess=$null
 $editState=Join-Path $FixtureRoot 'launcher-editor-state.txt'
@@ -213,12 +279,7 @@ try{
   if(!$prompt -or !$send){throw 'Exact command strip prompt and Start control not independently observed'}
   if($send.Enabled){throw 'Start enabled without entered task'}
   LauncherPhase 'prompt_and_initial_disabled_start'
-  $prompt.Element.SetFocus()
-  if(![FreefallLauncherFixture]::Focused($overlay)){throw 'Shortcut strip did not own keyboard focus'}
-  LauncherPhase 'owned_overlay_keyboard_focus'
-  [System.Windows.Forms.SendKeys]::SendWait('Synthetic launcher fixture only')
-  $pattern=$null
-  if(!$prompt.Element.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern,[ref]$pattern) -or ([System.Windows.Automation.ValuePattern]$pattern).Current.Value -cne 'Synthetic launcher fixture only'){throw 'Actual typed launcher prompt not independently read back'}
+  TypeLauncherPromptOnce $overlay
   LauncherPhase 'typed_prompt_exact_readback'
   $controls=@(OverlayControls $overlay)
   $send=@($controls|Where-Object {$_.Id -ceq 'send' -and $_.Name -ceq 'Start' -and $_.Type -ceq 'Button'})
@@ -264,6 +325,9 @@ try{
     controls='Exact command strip prompt and Start control not independently observed'
     initial_start='Start enabled without entered task'
     overlay_focus='Shortcut strip did not own keyboard focus'
+    prompt_initial='Owned launcher prompt not initially empty'
+    edit_focus='Exact owned prompt keyboard focus not verified before typing'
+    edit_focus_changed='Exact owned prompt keyboard focus changed before typing'
     typed_readback='Actual typed launcher prompt not independently read back'
     typed_start='Unavailable hosted desktop/model must keep Start disabled'
     idle_next='Idle hosted command strip unexpectedly exposes next-command input'
