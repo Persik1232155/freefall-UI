@@ -1,0 +1,88 @@
+name: Installed published Linux DEV GUI and package verification
+on:
+  push:
+    branches:
+      - verify-published-linux-installed
+permissions:
+  contents: read
+concurrency:
+  group: verify-published-linux-installed-${{ github.sha }}
+  cancel-in-progress: false
+jobs:
+  appimage:
+    if: github.repository == 'Persik1232155/freefall-UI' && github.ref == 'refs/heads/verify-published-linux-installed'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Fetch exact published AppImage and signed GUI dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libdbus-1-dev libpipewire-0.3-dev libx11-dev libxdo-dev xvfb xdotool imagemagick tesseract-ocr tesseract-ocr-eng dbus-x11 xauth iproute2 python3-gi gir1.2-gtk-3.0 at-spi2-core x11-utils xclip curl ca-certificates
+          tag=desktop-v0.5.8-windows-desktop-background-dev-51925579237
+          url="https://github.com/Persik1232155/freefall-UI/releases/download/$tag/Freefall-Desktop-0.5.8-linux-x86_64-r2.AppImage"
+          curl --fail --location --proto '=https' --tlsv1.2 --retry 2 -o "$RUNNER_TEMP/published-linux.AppImage" "$url"
+          test "$(stat -c %s "$RUNNER_TEMP/published-linux.AppImage")" = 276335096
+          printf '%s  %s\n' f118c52814373196cfdd7bb7085a79c7531de230baddb3cb87f9fb07a2e68951 "$RUNNER_TEMP/published-linux.AppImage" | sha256sum --strict -c -
+          chmod 755 "$RUNNER_TEMP/published-linux.AppImage"
+          curl --fail --location --proto '=https' --tlsv1.2 --retry 2 -o "$RUNNER_TEMP/opencode-2.6.7.tgz" https://registry.npmjs.org/@opencode/cli-linux-x64/-/cli-linux-x64-2.6.7.tgz
+          printf '%s  %s\n' fdde270813c51927d3b1344f91465c253b92141c476639b72048be7a4448a1ab "$RUNNER_TEMP/opencode-2.6.7.tgz" | sha256sum --strict -c -
+      - name: Actual released AppImage GUI clean profile, OpenCode, refusals, Background actions, Stop and relaunch
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$(mktemp -d "$RUNNER_TEMP/published-linux-gui.XXXXXXXX")"
+          trap 'rm -rf "$root"' EXIT
+          chmod 700 "$root"
+          timeout 900 sudo unshare --net --fork -- bash -c 'set -e; ip link set lo up; runuser -u "$1" -- bash "$2" "$3" full "$4" "$5"' _ "$(id -un)" "$PWD/desktop/scripts/verify-published-x11.sh" "$RUNNER_TEMP/published-linux.AppImage" "$root" "$RUNNER_TEMP/opencode-2.6.7.tgz"
+  arch:
+    if: github.repository == 'Persik1232155/freefall-UI' && github.ref == 'refs/heads/verify-published-linux-installed'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Exact published Arch package and official Arch Linux isolated image
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          mkdir "$RUNNER_TEMP/arch-published"
+          tag=desktop-v0.5.8-windows-desktop-background-dev-51925579237
+          url="https://github.com/Persik1232155/freefall-UI/releases/download/$tag/freefall-desktop-bin-0.5.8-2-x86_64.pkg.tar.zst"
+          curl --fail --location --proto '=https' --tlsv1.2 --retry 2 -o "$RUNNER_TEMP/arch-published/freefall.pkg.tar.zst" "$url"
+          test "$(stat -c %s "$RUNNER_TEMP/arch-published/freefall.pkg.tar.zst")" = 251958395
+          printf '%s  %s\n' 41bda79807e10ef17854a0a67e8636811db844d5a32597fe00df5087157569b1 "$RUNNER_TEMP/arch-published/freefall.pkg.tar.zst" | sha256sum --strict -c -
+          mkdir "$RUNNER_TEMP/arch-published/scripts"
+          cp desktop/scripts/verify-published-x11*.py desktop/scripts/verify-published-x11.sh desktop/scripts/verify_direct_ui.py desktop/scripts/verify_task_controls.py desktop/scripts/verify_native_accessibility.py desktop/scripts/verify_owned_task.py desktop/scripts/verify_prompt_envelope.py "$RUNNER_TEMP/arch-published/scripts/"
+          docker pull docker.io/library/archlinux:base-20261220.0.641360
+          docker image inspect docker.io/library/archlinux:base-20261220.0.641360 --format '{{json .RepoDigests}}'
+          cat > "$RUNNER_TEMP/arch-published/Dockerfile" <<'DOCKER'
+          FROM docker.io/library/archlinux:base-20261220.0.641360
+          RUN pacman -Syu --noconfirm --needed archlinux-keyring xorg-server-xvfb xorg-xauth xorg-xprop xdotool imagemagick tesseract tesseract-data-eng dbus python python-gobject gtk3 at-spi2-core xclip iproute2 ttf-dejavu
+          COPY freefall.pkg.tar.zst /opt/freefall.pkg.tar.zst
+          COPY scripts /opt/test-scripts
+          RUN printf '%s  %s\n' 41bda79807e10ef17854a0a67e8636811db844d5a32597fe00df5087157569b1 /opt/freefall.pkg.tar.zst | sha256sum --strict -c - && pacman -U --noconfirm /opt/freefall.pkg.tar.zst && pacman -Q freefall-desktop-bin && pacman -Qkk freefall-desktop-bin && useradd --create-home --uid 1000 tester && install -d -m700 -o tester -g tester /home/tester/verify
+          DOCKER
+          docker build --pull=false -t freefall-published-arch-test "$RUNNER_TEMP/arch-published"
+      - name: Clean installed Arch package GUI, reinstall same exact package, and relaunch same private profile
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm --network none --tmpfs /tmp:exec,mode=1777 freefall-published-arch-test bash -c '
+            set -e
+            timeout 180 runuser -u tester -- bash /opt/test-scripts/verify-published-x11.sh /usr/bin/freefall-desktop-launch arch-first /home/tester/verify -
+            pacman -U --noconfirm /opt/freefall.pkg.tar.zst
+            pacman -Q freefall-desktop-bin
+            pacman -Qkk freefall-desktop-bin
+            timeout 180 runuser -u tester -- bash /opt/test-scripts/verify-published-x11.sh /usr/bin/freefall-desktop-launch arch-reinstall /home/tester/verify -
+            echo PUBLISHED_ARCH_REINSTALL_RELAUNCH_PASS
+          '
