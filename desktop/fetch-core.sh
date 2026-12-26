@@ -41,6 +41,11 @@ git -C "$source" apply "$fresh_patch"
 printf '%s  %s\n' "$scope_sha" "$scope_patch" "$scope_manifest_sha" "$scope_manifest" | sha256sum --strict -c -
 git -C "$source" apply --check "$scope_patch"
 git -C "$source" apply "$scope_patch"
+test_host_patch="$desktop/core-patches/upstream-desktop-background-test-host.patch"
+test_host_sha=ea0fd32d67937536dcbf4985d81a137dacb96b0589f2290f978a1dcb03aa0ac5
+printf '%s  %s\n' "$test_host_sha" "$test_host_patch" | sha256sum --strict -c -
+git -C "$source" apply --check "$test_host_patch"
+git -C "$source" apply "$test_host_patch"
 python3 "$desktop/scripts/apply-linux-desktop-background.py" "$source"
 git -C "$source" diff --check
 git -C "$source" diff --exit-code -- clients/Cargo.lock

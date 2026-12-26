@@ -1,0 +1,14 @@
+--- a/tests/test_desktop_scope.py
++++ b/tests/test_desktop_scope.py
+@@ -272,6 +272,11 @@
+         await s.close()
+ 
+     async def test_existing_safety_confirmation_not_bypassed_by_desktop_scope(self):
++        from pytest import MonkeyPatch
++        from brain_host import as_brain_host
++        monkeypatch = MonkeyPatch()
++        self.addCleanup(monkeypatch.undo)
++        as_brain_host(monkeypatch, "windows")
+         s = await self.create()
+         await self.approve(s)
+         await s.receive(jpeg(1))
