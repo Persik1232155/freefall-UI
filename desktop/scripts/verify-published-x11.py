@@ -230,9 +230,19 @@ try:
    try:return wid not in xd('search','--onlyvisible','--name','^(Freefall|Freefall Desktop)$').split()
    except subprocess.CalledProcessError:return True
   wait_for(main_hidden,10,'app_native_close_did_not_hide_main')
-  cfg=root/'bspwmrc';done=root/'bspwm-ready';cfg.write_text('#!/bin/sh\nset -eu\nbspc config border_width 0\nbspc config window_gap 0\nbspc config focus_follows_pointer false\nbspc config pointer_follows_focus false\nbspc config click_to_focus any\nbspc rule -a "*" state=floating\nprintf ready > '+str(done)+'\n');cfg.chmod(0o700)
-  wm=subprocess.Popen(['/usr/bin/bspwm','-c',str(cfg)],cwd=root,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
-  wait_for(lambda:done.is_file() and wm.poll() is None,15,'actual_signed_bspwm_not_ready')
+  cfg=root/'bspwmrc';done=root/'bspwm-ready';wm_log=root/'bspwm.log';cfg_log=root/'bspwm-config.log';sock=root/'wm.sock';assert len(os.fsencode(sock))<100
+  os.environ['BSPWM_SOCKET']=str(sock)
+  settings=[('border','config border_width 0'),('gap','config window_gap 0'),('focus_pointer','config focus_follows_pointer false'),('pointer_focus','config pointer_follows_focus false'),('click_focus','config click_to_focus any'),('floating','rule -a "*" state=floating')]
+  shell=['#!/bin/sh','set -eu','exec >'+str(cfg_log)+' 2>&1']
+  for stage_name,args in settings:shell.extend(["printf '%s\\n' "+stage_name,"/usr/bin/bspc "+args,"printf 'OK\\n'"])
+  shell.append("printf ready > "+str(done));cfg.write_text('\n'.join(shell)+'\n');cfg.chmod(0o700)
+  print('ACTUAL_WM_SIGNED_VERSION '+command('/usr/bin/bspwm','-v',stdout=subprocess.PIPE,text=True).stdout.strip(),flush=True)
+  print('ACTUAL_WM_XRANDR '+command('xrandr','--query',stdout=subprocess.PIPE,text=True).stdout[:1200],flush=True)
+  with wm_log.open('wb') as out:wm=subprocess.Popen(['/usr/bin/bspwm','-c',str(cfg)],cwd=root,stdout=out,stderr=subprocess.STDOUT,start_new_session=True,env=os.environ.copy())
+  try:
+   wait_for(lambda:done.is_file() and wm.poll() is None,20,'actual_signed_bspwm_not_ready')
+  finally:
+   print('ACTUAL_WM_START_EVIDENCE '+json.dumps({'exit':wm.poll(),'socketExists':sock.exists(),'configRan':cfg_log.exists(),'configStages':cfg_log.read_text(errors='replace')[:1200] if cfg_log.exists() else '', 'wmLog':wm_log.read_text(errors='replace')[:1200]},separators=(',',':')),flush=True)
   def owned_focus_id(top):
    raw=int(xd('getwindowfocus','-f'));current=raw
    for _ in range(12):

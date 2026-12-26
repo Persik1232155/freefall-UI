@@ -1,0 +1,68 @@
+name: Exact final retained Linux launcher and real-model verification
+on:
+  push:
+    branches:
+      - linux-final-retained-verify
+permissions:
+  contents: read
+concurrency:
+  group: linux-final-retained-${{ github.sha }}
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.repository == 'Persik1232155/freefall-UI' && github.ref == 'refs/heads/linux-final-retained-verify'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        phase: [launcher, real]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Fetch exact unpublished draft AppImage with existing repo permission and verify all metadata
+        id: fetch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          gh api repos/Persik1232155/freefall-UI/releases/498362987 > "$RUNNER_TEMP/exact-private-draft.json"
+          python3 - "$RUNNER_TEMP/exact-private-draft.json" <<'PY'
+          import json,sys
+          d=json.load(open(sys.argv[1]));assert d['id']==498362987 and d['draft'] is True and d['published_at'] is None and d['target_commitish']=='11e85306a2f25a12cb6ce85b54e0286552c63ed5' and d['tag_name']=='desktop-v0.5.8-linux-final-private-test-51943126997' and d['name']=='[PRIVATE UNVERIFIED TEST] Freefall Desktop 0.5.8 Linux'
+          expected={946205751:('Freefall-Desktop-0.5.8-linux-x86_64-r4.AppImage',276380152,'fbad98dcb277e64f6e011e884acc7e4428b2c35916853168dabee4eb8116eddb'),946206470:('freefall-desktop-bin-0.5.8-4-x86_64.pkg.tar.zst',251937982,'385fe8fe4e715bf77baa8341c88d39401dde5b1288ae7b1f8173a6f354e53821'),946208809:('SHA256SUMS-desktop-0.5.8-r4.txt',228,'09f3158989316bb7dd0a4191c26dc056d23e61d3e1a31c883863985f2e1974f4'),946208883:('CORE-BUILD-linux.txt',773,'002fad8e3cff36ac163eb5260f72aa2f0c6903c533752f73fc5990964ec62c93')};actual={a['id']:(a['name'],a['size'],a['digest'].removeprefix('sha256:')) for a in d['assets'] if a['state']=='uploaded'};assert len(d['assets'])==len(actual) and actual==expected
+          PY
+          gh api --method GET repos/Persik1232155/freefall-UI/releases/assets/946205751 -H 'Accept: application/octet-stream' > "$RUNNER_TEMP/retained.AppImage"
+          test "$(stat -c %s "$RUNNER_TEMP/retained.AppImage")" = 276380152
+          printf '%s  %s\n' fbad98dcb277e64f6e011e884acc7e4428b2c35916853168dabee4eb8116eddb "$RUNNER_TEMP/retained.AppImage" | sha256sum --strict -c -
+          chmod 755 "$RUNNER_TEMP/retained.AppImage"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libdbus-1-dev libpipewire-0.3-dev libx11-dev libxdo-dev xvfb xdotool imagemagick tesseract-ocr tesseract-ocr-eng dbus-x11 xauth iproute2 python3-gi gir1.2-gtk-3.0 at-spi2-core x11-utils xclip xcompmgr fonts-dejavu bspwm x11-xserver-utils
+      - name: Independent actual retained AppImage native launcher exact editable geometry and global Stop
+        if: matrix.phase == 'launcher' && steps.fetch.conclusion == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$(mktemp -d "$RUNNER_TEMP/retained-launcher.XXXXXXXX")";trap 'rm -rf "$root"' EXIT;chmod 700 "$root"
+          timeout 900 sudo unshare --net --fork -- bash -c 'set -e; ip link set lo up; runuser -u "$1" -- bash "$2" "$3" launcher "$4" -' _ "$(id -un)" "$PWD/desktop/scripts/verify-published-x11.sh" "$RUNNER_TEMP/retained.AppImage" "$root"
+      - name: One actual local Qwen3VL-2B model GUI task with independent action and cursor oracles
+        id: realmodel
+        if: matrix.phase == 'real' && steps.fetch.conclusion == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          assets="$RUNNER_TEMP/freefall-real-vision";mkdir "$assets"
+          curl --fail --location --proto '=https' --tlsv1.2 --retry 2 -o "$assets/runtime.tgz" https://github.com/ggml-org/llama.cpp/releases/download/b10688/llama-b10688-bin-ubuntu-x64.tar.gz
+          curl --fail --location --proto '=https' --tlsv1.2 --retry 2 -o "$assets/Qwen3VL-2B-Instruct-Q4_K_M.gguf" https://huggingface.co/Qwen/Qwen3-VL-2B-Instruct-GGUF/resolve/52d6c8ffea26cc873ac5ad116f8631268d7eb503/Qwen3VL-2B-Instruct-Q4_K_M.gguf
+          curl --fail --location --proto '=https' --tlsv1.2 --retry 2 -o "$assets/mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf" https://huggingface.co/Qwen/Qwen3-VL-2B-Instruct-GGUF/resolve/52d6c8ffea26cc873ac5ad116f8631268d7eb503/mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf
+          (cd "$assets" && printf '%s\n' '138e6de69f8ef6ce8383e4f7b36911084c0d6014b0a5b9ad6a3c6b1c59b86247  runtime.tgz' '089d75c52f4b7ffc56ba998ffc50aae89fcafc755f9e7208aacca281dca6c2ae  Qwen3VL-2B-Instruct-Q4_K_M.gguf' 'f9a68fabba69c3b81e153367b2c7521030b0fa8bb0de400c9599c8e6725f9c82  mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf' | sha256sum --strict -c - && tar -xzf runtime.tgz)
+          test -x "$assets/llama-b10688/llama-server"
+          root="$(mktemp -d "$RUNNER_TEMP/appimage-model.XXXXXXXX")";trap 'rm -rf "$root"' EXIT;chmod 700 "$root"
+          timeout 600 sudo unshare --net --fork -- bash -c 'set -e; ip link set lo up; runuser -u "$1" -- env FREEFALL_VISION_ASSETS="$5" bash "$2" "$3" real "$4" -' _ "$(id -un)" "$PWD/desktop/scripts/verify-published-x11.sh" "$RUNNER_TEMP/retained.AppImage" "$root" "$assets"
+          cat "$root/actual-model-result.json"
