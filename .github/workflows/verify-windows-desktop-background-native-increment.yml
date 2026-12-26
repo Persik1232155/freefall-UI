@@ -1,0 +1,69 @@
+name: Native DesktopBackground candidate compile and owned fixture proof (NOT RELEASE)
+on:
+  push:
+    branches:
+      - verify-windows-desktop-background-native-increment
+    paths:
+      - '.github/workflows/verify-windows-desktop-background-native-increment.yml'
+      - 'desktop/verification-desktop-background-native/**'
+permissions:
+  contents: read
+jobs:
+  native-candidate:
+    if: github.repository == 'Persik1232155/freefall-UI' && github.ref == 'refs/heads/verify-windows-desktop-background-native-increment'
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: walidboulanouar/freefall
+          ref: 88520b21c6afdb85ad616d3486ca6cf988a40eeb
+          path: native-upstream
+          persist-credentials: false
+      - name: Apply exact isolated candidate source
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          if ((git -C native-upstream rev-parse HEAD).Trim() -ne '88520b21c6afdb85ad616d3486ca6cf988a40eeb') { throw 'upstream mismatch' }
+          @'
+          from pathlib import Path
+          import shutil
+          src=Path("desktop/verification-desktop-background-native")
+          dst=Path("native-upstream/clients")
+          files={"desktop_scope.rs":"core/src/desktop_scope.rs","backend.rs":"core/src/backend.rs","windows_desktop_scope.rs":"windows/src/win/desktop_scope.rs","capture.rs":"windows/src/win/capture.rs","input.rs":"windows/src/win/input.rs","desktop_scope_native.rs":"windows/tests/desktop_scope_native.rs"}
+          for name,target in files.items():
+              p=dst/target
+              p.parent.mkdir(parents=True,exist_ok=True)
+              shutil.copyfile(src/name,p)
+          for p,line in [(dst/"core/src/lib.rs","pub mod desktop_scope;"),(dst/"windows/src/win/mod.rs","pub mod desktop_scope;")]:
+              content=p.read_text()
+              assert line not in content
+              p.write_text(content+"\n"+line+"\n")
+          p=dst/"windows/Cargo.toml"
+          content=p.read_text()
+          for f in ["Win32_Security","Win32_System_StationsAndDesktops"]:
+              assert '"'+f+'"' not in content
+          needle='    "Win32_Foundation",'
+          assert content.count(needle)==1
+          p.write_text(content.replace(needle,needle+'\n    "Win32_Security",\n    "Win32_System_StationsAndDesktops",'))
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { throw 'candidate overlay failed' }
+      - name: Compile native code and run pure client guards
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          rustup toolchain install 1.101.0 --profile minimal --no-self-update
+          if ($LASTEXITCODE -ne 0) { throw 'rust toolchain unavailable' }
+          rustup run 1.101.0 cargo test --locked --manifest-path native-upstream/clients/Cargo.toml -p freefall-client-core --lib
+          if ($LASTEXITCODE -ne 0) { throw 'core tests failed' }
+          rustup run 1.101.0 cargo test --locked --manifest-path native-upstream/clients/Cargo.toml -p freefall-windows --test desktop_scope_native --no-run
+          if ($LASTEXITCODE -ne 0) { throw 'native increment compile failed' }
+      - name: Actual owned two-app fixture only (no model, no network)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          rustup run 1.101.0 cargo test --locked --manifest-path native-upstream/clients/Cargo.toml -p freefall-windows --test desktop_scope_native -- --nocapture --test-threads=1
+          if ($LASTEXITCODE -ne 0) { throw 'native fixture verification failed or blocked; NOT RELEASE' }
