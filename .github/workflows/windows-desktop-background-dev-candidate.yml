@@ -117,6 +117,15 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Patched Windows client build failed' }
           $env:RUSTFLAGS = $oldFlags
           $client = Join-Path $source 'clients/target/release/freefall-windows.exe'
+          $probeOut=@(& $client --desktop-status)
+          $probeCode=$LASTEXITCODE
+          if ($probeOut.Count -ne 1) { throw 'Unexpected desktop status protocol output' }
+          $probeLine=[string]$probeOut[0]
+          if ($probeCode -eq 0 -and $probeLine -ceq 'desktop-background-v1 available') {
+            Write-Host 'PASS actual candidate readiness probe: ordinary desktop available (no screen capture)'
+          } elseif ($probeCode -eq 2 -and $probeLine -cmatch '^desktop-background-v1 unavailable (windows_initialization_failed|desktop_station_unavailable|desktop_locked_or_secure|token_unverified|elevated_token|uiaccess_token|session_unavailable|integrity_unsupported|capture_initialization_failed|display_count_unsupported|capture_geometry_unavailable)$') {
+            Write-Host ('PASS actual candidate readiness probe: '+$Matches[1]+' (no screen capture)')
+          } else { throw 'Actual native readiness probe protocol failed' }
           python -I "$source/scripts/ci/check_msi.py" imports "$client"
           if ($LASTEXITCODE -ne 0) { throw 'Windows client DLL dependency check failed' }
           python desktop/scripts/finish-windows-core.py "$source" desktop/src-tauri/resources/core/windows "$client" "$patch" "$observer" "$fresh" "$server"
@@ -239,7 +248,7 @@ jobs:
           }
           $existing = Invoke-WebRequest -Method Get -Uri "$api/git/ref/tags/$tag" -Headers $headers -SkipHttpErrorCheck
           if([int]$existing.StatusCode -ne 404){throw 'Draft staging tag already exists or could not be checked; refusing overwrite'}
-          $body = @{tag_name=$tag;target_commitish=$env:GITHUB_SHA;name='[PRIVATE DEV - UNVERIFIED] Freefall Desktop 0.5.8 Windows DesktopBackground';draft=$true;prerelease=$false;generate_release_notes=$false;body="Private developer candidate after package integrity gate ONLY. Build source $env:GITHUB_SHA; run $env:GITHUB_RUN_ID. DesktopBackground actual hosted runtime unverified: ordinary input desktop token unavailable on hosted runner. Native runtime fail-closed; single display, eligible ordinary applications only, restricted action subset. Do not publish or present as tested release."} | ConvertTo-Json -Compress
+          $body = @{tag_name=$tag;target_commitish=$env:GITHUB_SHA;name='[PRIVATE DEV - UNVERIFIED] Freefall Desktop 0.5.8 Windows DesktopBackground';draft=$true;prerelease=$false;generate_release_notes=$false;body="Private developer candidate with desktop readiness diagnostics and stable-window validation deferred to actual consented capture. Package integrity gate ONLY. Build source $env:GITHUB_SHA; run $env:GITHUB_RUN_ID. DesktopBackground actual hosted runtime unverified: ordinary input desktop token unavailable on hosted runner. Native runtime fail-closed; single display, eligible ordinary applications only, restricted action subset. Do not publish or present as tested release."} | ConvertTo-Json -Compress
           $draft=Invoke-RestMethod -Method Post -Uri "$api/releases" -Headers $headers -ContentType 'application/json' -Body $body
           if(!$draft.id -or !$draft.draft -or $draft.tag_name -cne $tag -or $draft.target_commitish -cne $env:GITHUB_SHA -or $draft.published_at){throw 'Server did not confirm the requested unpublished draft'}
           [long]$releaseID=$draft.id

@@ -196,39 +196,76 @@ pub async fn verify_engine_integrity(app: AppHandle) -> IntegrityResult {
     }
 }
 
+fn desktop_probe_reply(success:bool,code:Option<i32>,bytes:&[u8])->&'static str{
+    if bytes.len()>256{return "probe_invalid"}
+    let Ok(raw)=std::str::from_utf8(bytes)else{return "probe_invalid"};
+    let raw=raw.trim_end_matches(['\r','\n']);
+    if success&&raw=="desktop-background-v1 available"{return "ready"}
+    if success||code!=Some(2){return "probe_invalid"}
+    match raw.strip_prefix("desktop-background-v1 unavailable "){
+        Some("unsupported_build")=>"unsupported_build",
+        Some("windows_initialization_failed")=>"windows_initialization_failed",
+        Some("desktop_station_unavailable")=>"desktop_station_unavailable",
+        Some("desktop_locked_or_secure")=>"desktop_locked_or_secure",
+        Some("token_unverified")=>"token_unverified",
+        Some("elevated_token")=>"elevated_token",
+        Some("uiaccess_token")=>"uiaccess_token",
+        Some("session_unavailable")=>"session_unavailable",
+        Some("integrity_unsupported")=>"integrity_unsupported",
+        Some("capture_initialization_failed")=>"capture_initialization_failed",
+        Some("display_count_unsupported")=>"display_count_unsupported",
+        Some("capture_geometry_unavailable")=>"capture_geometry_unavailable",
+        _=>"probe_invalid",
+    }
+}
+
 #[cfg(windows)]
-fn desktop_background_probe(path:&Path)->bool{
+fn desktop_background_probe(path:&Path)->&'static str{
     use std::os::windows::process::CommandExt;
-    if option_env!("FREEFALL_DESKTOP_BACKGROUND_CANDIDATE")!=Some("1")||verify_engine(path).is_err(){return false}
+    if option_env!("FREEFALL_DESKTOP_BACKGROUND_CANDIDATE")!=Some("1"){return "unsupported_build"}
+    if !path.is_dir(){return "runtime_missing"}
+    if verify_engine(path).is_err(){return "runtime_integrity"}
     let client=path.join(crate::windows_core::CLIENT);
     let mut command=Command::new(&client);command.arg("--desktop-status").env_clear().stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).creation_flags(0x08000000);
     if let Some(parent)=client.parent(){command.current_dir(parent);}
     for (k,v) in process_env(){command.env(k,v);}
-    let Ok(mut child)=command.spawn()else{return false};let deadline=Instant::now()+Duration::from_secs(3);
-    loop{match child.try_wait(){Ok(Some(status))=>{let mut bytes=Vec::new();let ok=child.stdout.take().is_some_and(|o|o.take(256).read_to_end(&mut bytes).is_ok());return status.success()&&ok&&String::from_utf8_lossy(&bytes).trim()=="desktop-background-v1 available";},Ok(None) if Instant::now()<deadline=>thread::sleep(Duration::from_millis(25)),_=>{let _=child.kill();let _=child.wait();return false;}}}
+    let Ok(mut child)=command.spawn()else{return "probe_launch_failed"};
+    let deadline=Instant::now()+Duration::from_secs(8);
+    loop{
+        match child.try_wait(){
+            Ok(Some(status))=>{
+                let mut bytes=Vec::new();let ok=child.stdout.take().is_some_and(|o|o.take(257).read_to_end(&mut bytes).is_ok());
+                return if ok{desktop_probe_reply(status.success(),status.code(),&bytes)}else{"probe_invalid"};
+            },
+            Ok(None) if Instant::now()<deadline=>thread::sleep(Duration::from_millis(25)),
+            Ok(None)=>{let _=child.kill();let _=child.wait();return "probe_timeout";},
+            Err(_)=>{let _=child.kill();let _=child.wait();return "probe_launch_failed";}
+        }
+    }
 }
 #[cfg(not(windows))]
-fn desktop_background_probe(_: &Path)->bool{false}
+fn desktop_background_probe(_: &Path)->&'static str{"unsupported_build"}
 
-fn desktop_background_status(app:&AppHandle,fresh:bool)->bool{
-    if option_env!("FREEFALL_DESKTOP_BACKGROUND_CANDIDATE")!=Some("1"){return false}
-    static CACHE:std::sync::OnceLock<Mutex<Option<(Instant,bool)>>> = std::sync::OnceLock::new();
+fn desktop_background_status(app:&AppHandle,fresh:bool)->&'static str{
+    if option_env!("FREEFALL_DESKTOP_BACKGROUND_CANDIDATE")!=Some("1"){return "unsupported_build"}
+    static CACHE:std::sync::OnceLock<Mutex<Option<(Instant,&'static str)>>> = std::sync::OnceLock::new();
     let mut cache=CACHE.get_or_init(||Mutex::new(None)).lock().unwrap_or_else(|e|e.into_inner());
     if !fresh{if let Some((at,value))=*cache{if at.elapsed()<Duration::from_secs(3){return value}}}
-    let value=engine_path(app).ok().is_some_and(|p|desktop_background_probe(&p));*cache=Some((Instant::now(),value));value
+    let value=engine_path(app).map_or("runtime_missing",|p|desktop_background_probe(&p));*cache=Some((Instant::now(),value));value
 }
 
 #[tauri::command]
 pub fn engine_status(app: AppHandle, state: State<'_, RunnerState>) -> EngineStatus {
     let available = engine_path(&app).is_ok_and(|p| if cfg!(windows) { p.is_dir() } else { p.is_file() });
-    let desktop_background_available=available&&desktop_background_status(&app,false);
+    let desktop_background_reason=if available{desktop_background_status(&app,false)}else{"runtime_missing"};
+    let desktop_background_available=desktop_background_reason=="ready";
     let guard = state.0.lock().unwrap_or_else(|e| e.into_inner());
     let active = guard.active.as_ref();
     let (display_session, display_available) = display_session();
     EngineStatus {
         available,
         desktop_background_available,
-        desktop_background_reason:if desktop_background_available{"Desktop background candidate capability detected."}else{"Whole-desktop background control is not available on this build or desktop session."}.into(),
+        desktop_background_reason:desktop_background_reason.into(),
         running: active.is_some(),
         awaiting_consent: active.is_some_and(|a| a.awaiting_consent),
         run_id: active.map(|a| a.id),
@@ -288,7 +325,12 @@ struct DiagnosticEvent {
 fn classify_failure(line: &str) -> Option<Diagnostic> {
     let l = line.to_ascii_lowercase();
     let any = |needles: &[&str]| needles.iter().any(|n| l.contains(n));
-    let (code, message) = if any(&["already in use", "eaddrinuse"]) && any(&["address", "port", "eaddrinuse"]) {
+    let exact = l.trim().strip_prefix("error:").or_else(||l.trim().strip_prefix("capture:")).or_else(||l.trim().strip_prefix("log:")).unwrap_or("").trim();
+    let (code, message) = if exact=="desktop_no_eligible_windows" {
+        ("desktop-no-eligible-windows", "No eligible ordinary app window is visible. Open the intended app on the active desktop and retry.")
+    } else if matches!(exact,"desktop_capture_unverified"|"desktop_capture_target_changed"|"desktop_display_unverified"|"desktop_capture_scope_unverified"|"unknown display") {
+        ("desktop-capture-unverified", "Freefall could not verify a stable desktop frame. Keep the intended windows visible and retry.")
+    } else if any(&["already in use", "eaddrinuse"]) && any(&["address", "port", "eaddrinuse"]) {
         ("port-busy", "The local brain reported a port collision. Stop the current session and retry.")
     } else if any(&["libpipewire-0.3.so", "needs pipewire's library"]) {
         ("pipewire-library", "Freefall cannot load the host PipeWire library. Install your distribution’s PipeWire library and restart Freefall.")
@@ -570,7 +612,7 @@ fn await_remote_consent(app:&AppHandle,state:&RunnerState,id:u64,challenge:&'sta
 pub async fn start_task(app: AppHandle, state: State<'_, RunnerState>, request: TaskRequest) -> Result<StartResult, String> {
     valid_request(&request)?;
     let path = engine_path(&app)?;
-    if request.desktop_background&&!desktop_background_status(&app,true){return Err("Whole-desktop background control is unavailable on this desktop session.".into());}
+    if request.desktop_background{let reason=desktop_background_status(&app,true);if reason!="ready"{return Err(format!("Desktop background unavailable: {reason}."));}}
     let (bridge,provider_env)=if let Some(selection)=request.open_code_service_selection_id.as_deref(){
         if request.use_open_code_key||request.api_key.is_some(){return Err("Choose one credential method for this task.".into());}
         (Some(BackendPlan::Service(crate::providers::opencode_service::plan(&app,selection).await?)),Vec::new())
@@ -986,7 +1028,7 @@ fn run(
 ) -> Result<u32, String> {
     verify_engine(path)?;
     if stopped(state, id) { return Ok(130); }
-    if request.desktop_background&&!desktop_background_probe(path){return Err("Whole-desktop background control is unavailable on this desktop session.".into());}
+    if request.desktop_background{let reason=desktop_background_probe(path);if reason!="ready"{return Err(format!("Desktop background unavailable: {reason}."));}}
     #[cfg(windows)]
     crate::windows_platform::ensure_parent_job()?;
     let service_limit=match bridge.as_ref(){Some(BackendPlan::Service(plan))=>Some(plan.profile.max_output_tokens),_=>None};
@@ -1159,6 +1201,18 @@ fn run(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn desktop_probe_reports_fixed_reasons_without_untrusted_output(){
+        if std::env::var("FREEFALL_DESKTOP_BACKGROUND_CANDIDATE").as_deref()==Ok("1"){assert_eq!(option_env!("FREEFALL_DESKTOP_BACKGROUND_CANDIDATE"),Some("1"));}
+        assert_eq!(super::desktop_probe_reply(true,Some(0),b"desktop-background-v1 available\r\n"),"ready");
+        assert_eq!(super::desktop_probe_reply(false,Some(2),b"desktop-background-v1 unavailable elevated_token\r\n"),"elevated_token");
+        assert_eq!(super::desktop_probe_reply(false,Some(2),b"desktop-background-v1 unavailable display_count_unsupported\n"),"display_count_unsupported");
+        assert_eq!(super::desktop_probe_reply(false,Some(2),b"desktop-background-v1 unavailable arbitrary details\n"),"probe_invalid");
+        assert_eq!(super::desktop_probe_reply(true,Some(0),b"desktop-background-v1 unavailable elevated_token\n"),"probe_invalid");
+        assert_eq!(super::desktop_probe_reply(false,Some(1),b"desktop-background-v1 unavailable elevated_token\n"),"probe_invalid");
+        assert_eq!(super::desktop_probe_reply(true,Some(0),b"desktop-background-v1 available\nextra"),"probe_invalid");
+    }
+
     use super::*;
     fn request(mode: &str) -> TaskRequest {
         TaskRequest { text: "--yes; bad".into(), mode: mode.into(), desktop_background:false, private_target: None, seconds: None, max_width: None, api_key: None, use_open_code_key:false,open_code_service_selection_id:None }

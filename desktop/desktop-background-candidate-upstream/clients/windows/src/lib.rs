@@ -164,27 +164,23 @@ fn real(a: &Args, owner_token: Option<String>, _: impl FnMut(String)) -> Result<
 
 #[cfg(windows)]
 fn desktop_status()->i32 {
-    use freefall_client_core::backend::{Capture,Input};
-    if win::init().is_err() || !win::desktop_scope::ordinary_input_desktop() {
-        println!("desktop-background-v1 unavailable");
-        return 2;
+    fn unavailable(reason:&str)->i32{
+        println!("desktop-background-v1 unavailable {reason}");
+        2
     }
+    if let Err(reason)=win::desktop_scope::ordinary_client_reason(){return unavailable(reason)}
+    if win::init().is_err(){return unavailable("windows_initialization_failed")}
     let Ok(capture)=win::capture::WinCapture::new(None) else {
-        println!("desktop-background-v1 unavailable");
-        return 2;
+        return unavailable("capture_initialization_failed");
     };
-    let input=win::input::WinInput::default();
-    if capture.displays().len()!=1 || !capture.desktop_available() || !input.desktop_available() {
-        println!("desktop-background-v1 unavailable");
-        return 2;
-    }
+    if let Err(reason)=capture.desktop_availability_reason(){return unavailable(reason)}
     println!("desktop-background-v1 available");
     0
 }
 
 #[cfg(not(windows))]
 fn desktop_status()->i32 {
-    println!("desktop-background-v1 unavailable");
+    println!("desktop-background-v1 unavailable unsupported_build");
     2
 }
 

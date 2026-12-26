@@ -55,21 +55,23 @@ fn receives_input(h: HANDLE) -> bool {
     }
 }
 
-pub fn ordinary_input_desktop() -> bool {
+pub fn ordinary_input_desktop_reason() -> Result<(), &'static str> {
     unsafe {
-        let Ok(station) = GetProcessWindowStation() else { return false };
+        let station = GetProcessWindowStation().map_err(|_| "desktop_station_unavailable")?;
         if !object_name(HANDLE(station.0)).is_some_and(|s| s.eq_ignore_ascii_case("WinSta0")) {
-            return false;
+            return Err("desktop_station_unavailable");
         }
-        let Ok(thread) = GetThreadDesktop(GetCurrentThreadId()) else { return false };
-        let Ok(input) = OpenInputDesktop(DESKTOP_CONTROL_FLAGS(0), false, DESKTOP_READOBJECTS) else { return false };
+        let thread = GetThreadDesktop(GetCurrentThreadId()).map_err(|_| "desktop_locked_or_secure")?;
+        let input = OpenInputDesktop(DESKTOP_CONTROL_FLAGS(0), false, DESKTOP_READOBJECTS).map_err(|_| "desktop_locked_or_secure")?;
         let ordinary = object_name(HANDLE(thread.0)).is_some_and(|s| s.eq_ignore_ascii_case("Default"))
             && object_name(HANDLE(input.0)).is_some_and(|s| s.eq_ignore_ascii_case("Default"))
             && receives_input(HANDLE(thread.0)) && receives_input(HANDLE(input.0));
         let _ = CloseDesktop(input);
-        ordinary
+        ordinary.then_some(()).ok_or("desktop_locked_or_secure")
     }
 }
+
+pub fn ordinary_input_desktop() -> bool { ordinary_input_desktop_reason().is_ok() }
 
 fn fixed_token_info<T: Default>(token: HANDLE, info: TOKEN_INFORMATION_CLASS) -> Option<T> {
     let mut value = T::default();
@@ -88,53 +90,60 @@ struct Identity {
     auth_high: i32,
 }
 
-fn token_identity(pid: u32) -> Option<Identity> {
-    let process = Handle(unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()? });
+fn token_identity_result(pid: u32) -> Result<Identity, &'static str> {
+    let process = Handle(unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).map_err(|_| "token_unverified")? });
     let mut raw = HANDLE::default();
-    unsafe { OpenProcessToken(process.0, TOKEN_QUERY, &mut raw).ok()?; }
+    unsafe { OpenProcessToken(process.0, TOKEN_QUERY, &mut raw).map_err(|_| "token_unverified")?; }
     let token = Handle(raw);
-    let elevated: u32 = fixed_token_info(token.0, TokenElevation)?;
-    let ui_access: u32 = fixed_token_info(token.0, TokenUIAccess)?;
-    let session: u32 = fixed_token_info(token.0, TokenSessionId)?;
-    let stats: TOKEN_STATISTICS = fixed_token_info(token.0, TokenStatistics)?;
-    if elevated != 0 || ui_access != 0 || session == 0 {
-        return None;
-    }
+    let elevated: u32 = fixed_token_info(token.0, TokenElevation).ok_or("token_unverified")?;
+    let ui_access: u32 = fixed_token_info(token.0, TokenUIAccess).ok_or("token_unverified")?;
+    let session: u32 = fixed_token_info(token.0, TokenSessionId).ok_or("token_unverified")?;
+    let stats: TOKEN_STATISTICS = fixed_token_info(token.0, TokenStatistics).ok_or("token_unverified")?;
+    if elevated != 0 { return Err("elevated_token"); }
+    if ui_access != 0 { return Err("uiaccess_token"); }
+    if session == 0 { return Err("session_unavailable"); }
     let mut length = 0u32;
     let mut buffer = [0usize; 128];
     unsafe {
         GetTokenInformation(token.0, TokenIntegrityLevel, Some(buffer.as_mut_ptr().cast::<c_void>()),
-            size_of_val(&buffer) as u32, &mut length).ok()?;
+            size_of_val(&buffer) as u32, &mut length).map_err(|_| "token_unverified")?;
         if length < size_of::<TOKEN_MANDATORY_LABEL>() as u32 || length as usize > size_of_val(&buffer) {
-            return None;
+            return Err("token_unverified");
         }
         let label = &*buffer.as_ptr().cast::<TOKEN_MANDATORY_LABEL>();
         let sid = label.Label.Sid;
         let base = buffer.as_ptr() as usize;
         let addr = sid.0 as usize;
-        if addr < base || addr.checked_add(12)? > base.checked_add(length as usize)?  {
-            return None;
+        if addr < base || addr.checked_add(12).ok_or("token_unverified")? > base.checked_add(length as usize).ok_or("token_unverified")?  {
+            return Err("token_unverified");
         }
         let count = GetSidSubAuthorityCount(sid);
         if count.is_null() || *count == 0 || *count > 15 {
-            return None;
+            return Err("token_unverified");
         }
-        if addr.checked_add(8+4*(*count as usize))? > base.checked_add(length as usize)? || !IsValidSid(sid).as_bool() {
-            return None;
+        if addr.checked_add(8+4*(*count as usize)).ok_or("token_unverified")? > base.checked_add(length as usize).ok_or("token_unverified")? || !IsValidSid(sid).as_bool() {
+            return Err("token_unverified");
         }
         let sub = GetSidSubAuthority(sid, (*count as u32)-1);
         if sub.is_null() {
-            return None;
+            return Err("token_unverified");
         }
         let rid = *sub;
         if !(0x1000..0x3000).contains(&rid) {
-            return None;
+            return Err("integrity_unsupported");
         }
     }
-    Some(Identity { session, auth_low: stats.AuthenticationId.LowPart, auth_high: stats.AuthenticationId.HighPart })
+    Ok(Identity { session, auth_low: stats.AuthenticationId.LowPart, auth_high: stats.AuthenticationId.HighPart })
 }
 
-pub fn ordinary_client()->bool{ordinary_input_desktop()&&token_identity(unsafe{GetCurrentProcessId()}).is_some()}
+fn token_identity(pid: u32) -> Option<Identity> { token_identity_result(pid).ok() }
+
+pub fn ordinary_client_reason()->Result<(), &'static str>{
+    token_identity_result(unsafe{GetCurrentProcessId()})?;
+    ordinary_input_desktop_reason()
+}
+
+pub fn ordinary_client()->bool{ordinary_client_reason().is_ok()}
 
 fn rect_of(raw: &RawWindow) -> Option<DesktopRect> {
     let [l,t,r,b] = raw.bounds;

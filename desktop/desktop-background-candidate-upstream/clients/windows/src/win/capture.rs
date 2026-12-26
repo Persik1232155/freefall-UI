@@ -332,6 +332,17 @@ pub struct WinCapture {
 }
 
 impl WinCapture {
+    pub fn desktop_availability_reason(&self)->Result<(), &'static str>{
+        if self.target.is_some(){return Err("capture_geometry_unavailable")}
+        desktop_scope::ordinary_client_reason()?;
+        let current=monitors();
+        if current.len()!=1{return Err("display_count_unsupported")}
+        let [l,t,r,b]=current[0].rect;
+        let (Ok(w),Ok(h))=(u32::try_from(i64::from(r)-i64::from(l)),u32::try_from(i64::from(b)-i64::from(t)))else{return Err("capture_geometry_unavailable")};
+        if w==0||h==0||w>100_000||h>100_000{return Err("capture_geometry_unavailable")}
+        Ok(())
+    }
+
     pub fn new(target: Option<TargetBinding>) -> Result<WinCapture, String> {
         let mut session = 0u32;
         // SAFETY: a plain out-parameter call on this process's own id.
@@ -427,13 +438,7 @@ fn intersect(a: [f64; 4], b: [f64; 4]) -> Option<[f64; 4]> {
 }
 
 impl Capture for WinCapture {
-    fn desktop_available(&self)->bool{
-        if self.target.is_some()||!desktop_scope::ordinary_client(){return false}
-        let current=monitors();let [m]=current.as_slice()else{return false};
-        let [l,t,r,b]=m.rect;let (Ok(w),Ok(h))=(u32::try_from(i64::from(r)-i64::from(l)),u32::try_from(i64::from(b)-i64::from(t)))else{return false};
-        let snap=desktop_scope::snapshot(1,DesktopRect{x:i64::from(l),y:i64::from(t),w,h});
-        snap.complete&&snap.windows.iter().any(|w|w.eligible)&&desktop_scope::snapshot(1,snap.region)==snap
-    }
+    fn desktop_available(&self)->bool{self.desktop_availability_reason().is_ok()}
     fn refresh(&mut self) {
         self.refresh_layout();
     }
