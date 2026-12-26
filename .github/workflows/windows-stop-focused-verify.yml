@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          fetch-depth: 5
+          fetch-depth: 10
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: windows-core
@@ -38,8 +38,8 @@ jobs:
           node desktop/stop-terminal-test.cjs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $changed=@(git diff --name-only b436a07d08e73db680137f530ec70a33b373ebc9 HEAD)
-          $expected=@('.github/workflows/windows-service-candidate.yml','.github/workflows/windows-stop-focused-verify.yml','desktop/windows-service-probe/gui-start.mjs','desktop/windows-service-probe/uia-driver.ps1','desktop/windows-service-probe/terminal-ui-evidence.mjs')
-          if(Compare-Object ($changed|Sort-Object) ($expected|Sort-Object)){throw 'Focused verification product source differs from b436'}
+          $expected=@('.github/workflows/windows-service-candidate.yml','.github/workflows/windows-stop-focused-verify.yml','desktop/windows-service-probe/gui-start.mjs','desktop/windows-service-probe/uia-driver.ps1','desktop/windows-service-probe/terminal-ui-evidence.mjs','desktop/core-patches/upstream-fresh-consent.patch','desktop/src-tauri/src/runner.rs','desktop/scripts/finish-windows-core.py','desktop/scripts/verify-windows-candidate.py')
+          if(Compare-Object ($changed|Sort-Object) ($expected|Sort-Object)){throw 'Focused verification source differs from exact reviewed consent and fixture changes'}
           $tar="$env:RUNNER_TEMP/freefall-core/windows-core.tar"
           if((Get-FileHash -LiteralPath $tar -Algorithm SHA256).Hash.ToLowerInvariant() -ne '17bc81bdfd6919fa418d9b7795fcf807ebb168682b430b526344faefc5ca7e3a'){throw 'Exact previously validated upstream archive identity mismatch'}
           New-Item -ItemType Directory -Force desktop/src-tauri/resources/core | Out-Null
@@ -54,7 +54,7 @@ jobs:
           rustup toolchain install 1.101.0 --profile minimal
           if ($LASTEXITCODE -ne 0) { throw 'Rust setup failed' }
           rustup override set 1.101.0
-      - name: Rebuild official upstream client and brain with exact timer and observer patches
+      - name: Rebuild official upstream client and brain with exact timer, observer and fresh consent patches
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -79,9 +79,16 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Observer patch check failed' }
           git -C "$source" apply "$observer"
           if ($LASTEXITCODE -ne 0) { throw 'Observer patch failed' }
+          $fresh = Join-Path $env:RUNNER_TEMP 'upstream-fresh-consent.patch'
+          python -c "import hashlib,pathlib,subprocess,sys; content=subprocess.check_output(['git','show','HEAD:desktop/core-patches/upstream-fresh-consent.patch']); assert hashlib.sha256(content).hexdigest()=='b7e869a41530ac922804fed31ccd2cc0cdeedf76fac2e88301fe204f8ec5c1c8'; pathlib.Path(sys.argv[1]).write_bytes(content)" "$fresh"
+          if ($LASTEXITCODE -ne 0) { throw 'Read reviewed fresh consent patch failed' }
+          git -C "$source" apply --check "$fresh"
+          if ($LASTEXITCODE -ne 0) { throw 'Fresh consent patch check failed' }
+          git -C "$source" apply "$fresh"
+          if ($LASTEXITCODE -ne 0) { throw 'Fresh consent patch failed' }
           git -C "$source" diff --exit-code -- clients/Cargo.lock
           if ($LASTEXITCODE -ne 0) { throw 'Unexpected upstream Cargo.lock change' }
-          python -c "import subprocess,sys; root,*patches=sys.argv[1:]; allowed={line.split(chr(9),2)[2] for p in patches for line in subprocess.check_output(['git','-C',root,'apply','--numstat',p],text=True).splitlines()}; changed=set(subprocess.check_output(['git','-C',root,'diff','--name-only','HEAD'],text=True).splitlines())|set(subprocess.check_output(['git','-C',root,'ls-files','--others','--exclude-standard'],text=True).splitlines()); assert changed==allowed and changed; print('Exact reviewed changed paths:',sorted(changed))" "$source" "$patch" "$observer"
+          python -c "import subprocess,sys; root,*patches=sys.argv[1:]; allowed={line.split(chr(9),2)[2] for p in patches for line in subprocess.check_output(['git','-C',root,'apply','--numstat',p],text=True).splitlines()}; changed=set(subprocess.check_output(['git','-C',root,'diff','--name-only','HEAD'],text=True).splitlines())|set(subprocess.check_output(['git','-C',root,'ls-files','--others','--exclude-standard'],text=True).splitlines()); assert changed==allowed and changed; print('Exact reviewed changed paths:',sorted(changed))" "$source" "$patch" "$observer" "$fresh"
           if ($LASTEXITCODE -ne 0) { throw 'Upstream reviewed patch path verification failed' }
           git -C "$source" diff --check
           if ($LASTEXITCODE -ne 0) { throw 'Reviewed patch diff failed' }
@@ -94,7 +101,7 @@ jobs:
           $client = Join-Path $source 'clients/target/release/freefall-windows.exe'
           python -I "$source/scripts/ci/check_msi.py" imports "$client"
           if ($LASTEXITCODE -ne 0) { throw 'Windows client DLL dependency check failed' }
-          python desktop/scripts/finish-windows-core.py "$source" desktop/src-tauri/resources/core/windows "$client" "$patch" "$observer"
+          python desktop/scripts/finish-windows-core.py "$source" desktop/src-tauri/resources/core/windows "$client" "$patch" "$observer" "$fresh"
           if ($LASTEXITCODE -ne 0) { throw 'Patched Windows runtime verification failed' }
       - name: Prepare hash-pinned Windows OpenCode resource
         shell: pwsh
@@ -143,6 +150,8 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
+          cargo test --release --locked --features tauri/custom-protocol remembered_or_command_line_consent_never_unlocks_gui
+          if($LASTEXITCODE){exit $LASTEXITCODE}
           cargo build --release --locked --features tauri/custom-protocol
           if($LASTEXITCODE){exit $LASTEXITCODE}
       - name: Verify private native staging and actual deterministic Stop gate
@@ -170,7 +179,7 @@ jobs:
             Copy-Item -LiteralPath 'desktop/src-tauri/resources/core/WINDOWS-CORE-SHA256','desktop/src-tauri/resources/core/CORE-BUILD.txt' -Destination $core
             & $copy (Resolve-Path 'desktop/src-tauri/resources/opencode-companion').Path $companion /E /COPY:DAT /DCOPY:DAT /R:1 /W:1 /NFL /NDL /NJH /NJS /NP
             if($LASTEXITCODE -ge 8){throw 'Native verified companion staging failed'}
-            python -c "import hashlib,importlib.util,pathlib,sys; root=pathlib.Path(sys.argv[1]); spec=importlib.util.spec_from_file_location('prepare',pathlib.Path('desktop/scripts/prepare-windows-core.py')); p=importlib.util.module_from_spec(spec);spec.loader.exec_module(p); source=pathlib.Path('desktop/src-tauri/resources/core'); provenance=(root/'CORE-BUILD.txt').read_bytes();assert provenance==(source/'CORE-BUILD.txt').read_bytes(); f=dict(x.split(': ',1) for x in provenance.decode('ascii').splitlines()); assert f['Upstream commit']=='88520b21c6afdb85ad616d3486ca6cf988a40eeb' and f['Timer patch SHA-256']=='78e954c5a5ab084f900990597c459eeaf43274da5607acd8d3d4ad1dabe197d6' and f['Observer patch SHA-256']=='2603c509aa9976cc85dbe51ad4b0a7d631ebd11d6ac6a43132012ba0bb05f597' and f['Original MSI SHA-256']==p.MSI_SHA; assert p.tree_digest(root/'windows')==(f['Windows core tree SHA-256'],int(f['Windows core files']));assert (root/'WINDOWS-CORE-SHA256').read_text().strip()==f['Windows core tree SHA-256'];assert hashlib.sha256((root/'windows/client/bin/freefall-windows.exe').read_bytes()).hexdigest()==f['Windows client SHA-256']; print('Direct private native core exact provenance and all file digests verified')" $core
+            python -c "import hashlib,importlib.util,pathlib,sys; root=pathlib.Path(sys.argv[1]); spec=importlib.util.spec_from_file_location('prepare',pathlib.Path('desktop/scripts/prepare-windows-core.py')); p=importlib.util.module_from_spec(spec);spec.loader.exec_module(p); source=pathlib.Path('desktop/src-tauri/resources/core'); provenance=(root/'CORE-BUILD.txt').read_bytes();assert provenance==(source/'CORE-BUILD.txt').read_bytes(); f=dict(x.split(': ',1) for x in provenance.decode('ascii').splitlines()); assert f['Upstream commit']=='88520b21c6afdb85ad616d3486ca6cf988a40eeb' and f['Timer patch SHA-256']=='78e954c5a5ab084f900990597c459eeaf43274da5607acd8d3d4ad1dabe197d6' and f['Observer patch SHA-256']=='2603c509aa9976cc85dbe51ad4b0a7d631ebd11d6ac6a43132012ba0bb05f597' and f['Fresh consent patch SHA-256']=='b7e869a41530ac922804fed31ccd2cc0cdeedf76fac2e88301fe204f8ec5c1c8' and f['Original MSI SHA-256']==p.MSI_SHA; assert p.tree_digest(root/'windows')==(f['Windows core tree SHA-256'],int(f['Windows core files']));assert (root/'WINDOWS-CORE-SHA256').read_text().strip()==f['Windows core tree SHA-256'];assert hashlib.sha256((root/'windows/client/bin/freefall-windows.exe').read_bytes()).hexdigest()==f['Windows client SHA-256']; print('Direct private native core exact provenance and all file digests verified')" $core
             if($LASTEXITCODE){exit $LASTEXITCODE}
             python desktop/scripts/verify-opencode-companion-windows.py $companion $env:FREEFALL_OPENCODE_MANIFEST
             if($LASTEXITCODE){exit $LASTEXITCODE}

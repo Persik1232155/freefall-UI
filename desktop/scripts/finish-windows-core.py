@@ -8,16 +8,18 @@ import sys
 UPSTREAM = "88520b21c6afdb85ad616d3486ca6cf988a40eeb"
 PATCH_SHA = "78e954c5a5ab084f900990597c459eeaf43274da5607acd8d3d4ad1dabe197d6"
 OBSERVER_SHA = "2603c509aa9976cc85dbe51ad4b0a7d631ebd11d6ac6a43132012ba0bb05f597"
+FRESH_CONSENT_SHA = "b7e869a41530ac922804fed31ccd2cc0cdeedf76fac2e88301fe204f8ec5c1c8"
 PATHS = ("config.py", "server/session.py", "brain/loop.py", "cli.py")
 
 spec = importlib.util.spec_from_file_location("prepare", pathlib.Path(__file__).with_name("prepare-windows-core.py"))
 prepare = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(prepare)
 
-source, runtime, client, patch, observer = (pathlib.Path(x).resolve() for x in sys.argv[1:])
+source, runtime, client, patch, observer, fresh_consent = (pathlib.Path(x).resolve() for x in sys.argv[1:])
 assert subprocess.check_output(["git", "-C", str(source), "rev-parse", "HEAD"], text=True).strip() == UPSTREAM
 assert hashlib.sha256(patch.read_bytes()).hexdigest() == PATCH_SHA
 assert hashlib.sha256(observer.read_bytes()).hexdigest() == OBSERVER_SHA
+assert hashlib.sha256(fresh_consent.read_bytes()).hexdigest() == FRESH_CONSENT_SHA
 assert prepare.tree_digest(runtime) == (prepare.TREE_SHA, prepare.FILE_COUNT)
 package = runtime / "runtime/brain/python/Lib/site-packages/freefall"
 assert package.is_dir()
@@ -44,6 +46,6 @@ assert count == prepare.FILE_COUNT - removed and tree != prepare.TREE_SHA
 print(f"Removed {removed} stale bytecode files for the four patched modules")
 client_sha = hashlib.sha256(client.read_bytes()).hexdigest()
 (runtime.parent / "WINDOWS-CORE-SHA256").write_text(tree + "\n", encoding="ascii", newline="\n")
-lines = ["Core: Freefall v0.3.1+desktop-timer.1", f"Upstream commit: {UPSTREAM}", f"Timer patch SHA-256: {PATCH_SHA}", f"Observer patch SHA-256: {OBSERVER_SHA}", f"Original MSI SHA-256: {prepare.MSI_SHA}", f"Windows core tree SHA-256: {tree}", f"Windows core files: {count}", f"Windows client SHA-256: {client_sha}"]
+lines = ["Core: Freefall v0.3.1+desktop-timer.1", f"Upstream commit: {UPSTREAM}", f"Timer patch SHA-256: {PATCH_SHA}", f"Observer patch SHA-256: {OBSERVER_SHA}", f"Fresh consent patch SHA-256: {FRESH_CONSENT_SHA}", f"Original MSI SHA-256: {prepare.MSI_SHA}", f"Windows core tree SHA-256: {tree}", f"Windows core files: {count}", f"Windows client SHA-256: {client_sha}"]
 (runtime.parent / "CORE-BUILD.txt").write_text("\n".join(lines) + "\n", encoding="ascii", newline="\n")
 print("\n".join(lines))

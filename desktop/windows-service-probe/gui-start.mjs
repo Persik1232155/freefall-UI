@@ -20,6 +20,7 @@ const {root,home,project}=JSON.parse(fixture.stdout);
 const cli=path.join(home,'.opencode','bin','opencode.exe');
 for(const d of ['config','data','cache','state','appdata','localappdata','temp','.opencode/bin'].map(x=>path.join(home,x)))await mkdir(d,{recursive:true});
 
+const rememberedConsent=path.join(home,'.freefall','client-consent.json');const rememberedBytes='{"accepted":[]}\n';await mkdir(path.dirname(rememberedConsent),{recursive:true});await writeFile(rememberedConsent,rememberedBytes,{mode:0o600});const attestRememberedConsent=async()=>assert.equal(await readFile(rememberedConsent,'utf8'),rememberedBytes,'Existing synthetic remembered consent was read as permission or modified');
 const modelAlias='claude-fable-5-1@default',wireID=real?'qwen3-vl-2b-instruct':'fixture-vision-wire',providerID='fixture-gateway',key=real?randomBytes(32).toString('base64url'):'synthetic-key-for-loopback-only';
 const editorFile=path.join(root,'editor-value.txt'),expected='FREEFALL TEST OK';
 let editor=null,coreApproved=false,llama=null,llamaURL=null,receipts=[];
@@ -272,11 +273,11 @@ try{
      assert.equal(calls,n);assert.equal(captured.length,n);assert.equal(closed,n);assert.equal(ended,0);assert.equal(issues.length,0);assert(editorUnchanged);
      assert(terminalReceipts.available&&terminalReceipts.owner&&terminalReceipts.accepted&&terminalReceipts.commandsOk===0&&terminalReceipts.commandsFailed===0,'No-action original terminal receipt not verified');
      assert.deepEqual(terminal,{active:'no',run:active.run,terminal:active.run,outcome:'stopped'});
-     consentStage='stopped-await-new-task';console.log('PASS actual native Windows '+method+' Stop: matching native run, old terminal cleared, peer EOF, quiet, no action and distinct visible Stopped');return active.run;
+     await attestRememberedConsent();consentStage='stopped-await-new-task';console.log('PASS actual native Windows '+method+' Stop: matching native run, old terminal cleared, peer EOF, quiet, no action and distinct visible Stopped');return active.run;
    }catch(err){await terminalFailureEvidence('stopped',terminal);throw err}
  };
- const nextScopedTask=async(previousCalls,reference)=>{
-   coreApproved=false;taskOrdinal++;consentStage='new-task-before-remote-consent';
+ const nextScopedTask=async(previousCalls,reference,afterRefusal=false)=>{
+   coreApproved=false;if(!afterRefusal)taskOrdinal++;consentStage='new-task-before-remote-consent';
    await click('New task','Button');await waitText('Assistant');
    assert.equal(calls,previousCalls);assert.equal(blockedRequests.length,0);
    await eventually(()=>found('Your task','Edit','exact','prompt').length===1,'Clean native task composer');
@@ -284,7 +285,7 @@ try{
    assert(attestEditor());assert.equal(await readFile(editorFile,'utf8'),'');
    await click('Start','Button','exact','start-task');await dialog('Start task?','Start task',[reference,recipient,'Task timeout: 300 seconds','separate native screen-sharing consent']);assert.equal(calls,previousCalls);await click('Start task','Button','exact','dialog-confirm');
    await dialog('OpenCode service remote consent','Allow this recipient',[providerID,modelAlias,wireID,recipient,'2.6.7','compatible OpenCode runtime','No screen capture or model inference starts before you accept','Original Freefall consent and stop controls still apply']);assert.equal(calls,previousCalls);consentStage='new-task-remote-consent-click';await click('Allow this recipient','Button','exact','dialog-confirm');
-   consentStage='new-task-awaiting-original-consent';await coreConsentState();assert.equal(calls,previousCalls);assert.equal(blockedRequests.length,0);assert(attestEditor());consentStage='new-task-original-consent-click';coreApproved=true;await click('Allow this recipient','Button','exact','dialog-confirm');consentStage='active-scoped-task';
+   consentStage='new-task-awaiting-original-consent';await coreConsentState();await attestRememberedConsent();assert.equal(calls,previousCalls);assert.equal(blockedRequests.length,0);assert(attestEditor());consentStage='new-task-original-consent-click';coreApproved=true;await click('Allow this recipient','Button','exact','dialog-confirm');consentStage='active-scoped-task';
  };
  const verifyInvalidTerminal=async(previous)=>{
    let terminal=null;
@@ -407,13 +408,22 @@ if(!real&&phase!=='stop'){
       assertNoModelCalls();assert.equal(modalTitle(controls()),'Screen sharing consent');assert.equal(await readFile(editorFile,'utf8'),'');
       await writeFile(path.join(root,'ghost-armed'),'consent');
     }
-    consentStage='first-original-consent-click';coreApproved=true;await click('Allow this recipient','Button','exact','dialog-confirm');consentStage='active-scoped-task';
+    if(phase==='stop'){
+      await attestRememberedConsent();
+      consentStage='original-refusal';await click('Cancel');
+      await eventually(()=>!hasText('Screen sharing consent')&&found('Stop','Button','exact','stop-task').length===0,'Actual fresh original sharing refusal',30000);
+      assertNoModelCalls();assert.equal(blockedRequests.length,0);assert.equal(captured.length,0);assert.equal(await readFile(editorFile,'utf8'),'');await attestRememberedConsent();
+      console.log('PASS actual fresh original consent refused with existing remembered consent unmodified; no request, capture or editor change');
+      await nextScopedTask(0,reference,true);
+    }else{
+      consentStage='first-original-consent-click';coreApproved=true;await click('Allow this recipient','Button','exact','dialog-confirm');consentStage='active-scoped-task';
+    }
     if(phase==='stop'){
       const prior=await verifyHeldStop('composer',1);
       await nextScopedTask(1,reference);
       const next=await verifyHeldStop('escape',2,prior);
       await nextScopedTask(2,reference);
-      await verifyInvalidTerminal(next);
+      await verifyInvalidTerminal(next);await attestRememberedConsent();
     }else{
     await awaitNativeEditorAction();
     assert(calls>=1&&captured.length>=1&&captured.every(c=>c.image&&c.tools===0));

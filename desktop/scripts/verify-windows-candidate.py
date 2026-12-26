@@ -17,6 +17,7 @@ assert fields['Core'] == 'Freefall v0.3.1+desktop-timer.1'
 assert fields['Upstream commit'] == '88520b21c6afdb85ad616d3486ca6cf988a40eeb'
 assert fields['Timer patch SHA-256'] == '78e954c5a5ab084f900990597c459eeaf43274da5607acd8d3d4ad1dabe197d6'
 assert fields['Observer patch SHA-256'] == '2603c509aa9976cc85dbe51ad4b0a7d631ebd11d6ac6a43132012ba0bb05f597'
+assert fields['Fresh consent patch SHA-256'] == 'b7e869a41530ac922804fed31ccd2cc0cdeedf76fac2e88301fe204f8ec5c1c8'
 assert fields['Original MSI SHA-256'] == prepare.MSI_SHA
 for line in (candidate/'SHA256SUMS-windows-0.5.8.txt').read_text().splitlines():
     digest, filename = line.split('  ',1)

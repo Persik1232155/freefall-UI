@@ -45,6 +45,7 @@ struct Active {
     awaiting_consent: bool,
     #[cfg(windows)]
     disclosure_seen: bool,
+    fresh_core_approved: bool,
     remote_challenge: Option<&'static str>,
     remote_consent: RemoteConsent,
     writer: Option<PtyWriter>,
@@ -339,6 +340,7 @@ fn update_phase(state: &RunnerState, id: u64, phase: &'static str, consent: bool
     let Some(active) = s.active.as_mut().filter(|a| a.id == id && !a.stop) else {
         return false;
     };
+    if phase == "running" && !active.fresh_core_approved { return false; }
     active.phase = phase;
     active.awaiting_consent = consent;
     #[cfg(windows)]
@@ -547,7 +549,7 @@ pub async fn start_task(app: AppHandle, state: State<'_, RunnerState>, request: 
     let id = guard.next;
     guard.last_diagnostic = None;
     guard.last_terminal = None;
-    guard.active = Some(Active { id, phase: "starting", stop: false, awaiting_consent: false, #[cfg(windows)] disclosure_seen: false, remote_challenge:bridge.as_ref().map(BackendPlan::challenge), remote_consent:RemoteConsent::default(), writer: None, brain_port: None, brain_connection: "starting" });
+    guard.active = Some(Active { id, phase: "starting", stop: false, awaiting_consent: false, #[cfg(windows)] disclosure_seen: false, fresh_core_approved: false, remote_challenge:bridge.as_ref().map(BackendPlan::challenge), remote_consent:RemoteConsent::default(), writer: None, brain_port: None, brain_connection: "starting" });
     drop(guard);
     let shared = state.inner().clone();
     emit_state(&app, id, "starting", Some(if bridge.is_some(){"Preparing the OpenCode recipient disclosure."}else{"Starting the bundled local engine."}.into()), None);
@@ -572,7 +574,7 @@ pub fn answer_consent(state: State<'_, RunnerState>, run_id: u64, accepted: bool
         if !accepted{active.stop=true;}
         return Ok(());
     }
-    if challenge_id.as_deref()!=Some(CORE_CHALLENGE)&&(active.remote_challenge.is_some()||challenge_id.is_some()){return Err("No matching Freefall core disclosure.".into());}
+    if challenge_id.as_deref()!=Some(CORE_CHALLENGE){return Err("No matching Freefall core disclosure.".into());}
     let writer = active.writer.as_ref().ok_or("Freefall input is not available.")?.clone();
     active.awaiting_consent = false;
     active.phase = "starting";
@@ -580,7 +582,9 @@ pub fn answer_consent(state: State<'_, RunnerState>, run_id: u64, accepted: bool
     let response: &[u8] = if cfg!(windows) { if accepted { b"y\r" } else { b"n\r" } } else if accepted { b"y\n" } else { b"n\n" };
     input.write_all(response)
         .and_then(|_| input.flush())
-        .map_err(|_| "Could not send the consent response.".into())
+        .map_err(|_| "Could not send the consent response.".to_string())?;
+    active.fresh_core_approved = accepted;
+    Ok(())
 }
 
 fn set_stop(state: &RunnerState, id: Option<u64>) -> Result<u64, String> {
@@ -829,7 +833,7 @@ impl Transcript {
                     self.owner_verified = true;
                     events.push(TranscriptEvent::OwnerVerified);
                 }
-                if self.owner_verified && !self.gate_complete && line.starts_with("consent: accepted ") {
+                if self.owner_verified && self.prompt_seen && !self.gate_complete && line.starts_with("consent: accepted for ") {
                     self.gate_complete = true;
                     events.push(TranscriptEvent::GateReady);
                 }
@@ -943,6 +947,7 @@ fn run(
     client_env.extend([
         ("FREEFALL_OWNER_TOKEN".into(), token.clone()),
         ("FREEFALL_OWNER_BRAIN".into(), brain_url.clone()),
+        ("FREEFALL_DESKTOP_FRESH_CONSENT".into(), "1".into()),
     ]);
     let _ghost=crate::ghost_cursor::GhostRun::start(app,state,id,request.private_target.as_deref().is_some_and(|s|!s.trim().is_empty())).map(|(guard,env)|{client_env.extend(env);guard});
     let brain_env = owned_brain_env(&request, provider_env, token);
@@ -1103,7 +1108,7 @@ mod tests {
     }
     fn terminal_fixture_state(id: u64) -> RunnerState {
         let state = RunnerState::default();
-        state.0.lock().unwrap().active = Some(Active { id, phase: "running", stop: false, awaiting_consent: false, #[cfg(windows)] disclosure_seen: true, remote_challenge: None, remote_consent: RemoteConsent::default(), writer: None, brain_port: None, brain_connection: "reachable" });
+        state.0.lock().unwrap().active = Some(Active { id, phase: "running", stop: false, awaiting_consent: false, #[cfg(windows)] disclosure_seen: true, fresh_core_approved: true, remote_challenge: None, remote_consent: RemoteConsent::default(), writer: None, brain_port: None, brain_connection: "reachable" });
         state
     }
 
@@ -1212,6 +1217,19 @@ mod tests {
         assert_eq!(rest, vec![TranscriptEvent::Consent(prompt.clone())]);
         assert!(parser.push(b"y\r\nconsent: accepted for Anthropic\r\n", None).contains(&TranscriptEvent::GateReady));
         assert!(parser.push(prompt.as_bytes(), None).is_empty());
+    }
+    #[test]
+    fn remembered_or_command_line_consent_never_unlocks_gui() {
+        let prompt = format!("{CONSENT_START}Anthropic, while this run lasts. {CONSENT_END}");
+        let mut parser = Transcript::default();
+        parser.push(b"brain verified: it is the brain this launch started\n", None);
+        for line in [b"consent: accepted on an earlier run for these recipients\n".as_slice(), b"consent: accepted with --yes for Anthropic\n".as_slice(), b"consent: accepted for Anthropic\n".as_slice()] {
+            assert!(!parser.push(line, None).contains(&TranscriptEvent::GateReady));
+        }
+        assert_eq!(parser.push(prompt.as_bytes(), None), vec![TranscriptEvent::Consent(prompt)]);
+        assert!(!parser.push(b"consent: accepted on an earlier run for these recipients\n", None).contains(&TranscriptEvent::GateReady));
+        assert!(!parser.push(b"consent: accepted with --yes for Anthropic\n", None).contains(&TranscriptEvent::GateReady));
+        assert!(parser.push(b"consent: accepted for Anthropic\n", None).contains(&TranscriptEvent::GateReady));
     }
     #[cfg(windows)]
     #[test]
