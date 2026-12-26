@@ -23,10 +23,21 @@ for(const d of ['config','data','cache','state','appdata','localappdata','temp',
 const modelAlias='claude-fable-5-1@default',wireID=real?'qwen3-vl-2b-instruct':'fixture-vision-wire',providerID='fixture-gateway',key=real?randomBytes(32).toString('base64url'):'synthetic-key-for-loopback-only';
 const editorFile=path.join(root,'editor-value.txt'),expected='FREEFALL TEST OK';
 let editor=null,coreApproved=false,llama=null,llamaURL=null,receipts=[];
+let taskOrdinal=1,consentStage='initial-no-original-consent',lastStopAt=null;const timeline=Date.now(),approvedSessions=new Map(),blockedRequests=[];
 let calls=0,ended=0,closed=0,issues=[],captured=[],waiters=[],gatewayStage='idle',gatewayFailureStage=null;
 const gateway=http.createServer(async(req,res)=>{try{
- if(req.url==='/v1/models'){res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify({data:[{id:wireID}]}));return;}
- assert.notEqual(phase,'decline');assert(coreApproved,'Model request preceded genuine core screen consent');
+ const uri=new URL(req.url,'http://127.0.0.1'),method=['GET','POST','HEAD'].includes(req.method)?req.method:'other',kind=uri.pathname==='/v1/models'?(uri.search?'models-with-query':'models'):uri.pathname==='/v1/chat/completions'?'chat-completions':'other';
+ if(method==='GET'&&kind==='models'){res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify({data:[{id:wireID}]}));return;}
+ const header=typeof req.headers['x-opencode-session-id']==='string'&&req.headers['x-opencode-session-id'].length>0&&req.headers['x-opencode-session-id'].length<=128?req.headers['x-opencode-session-id']:null;
+ const prior=approvedSessions.get(taskOrdinal-1),current=approvedSessions.get(taskOrdinal);
+ const relation=header===null?'absent':prior&&header===prior?'same-prior-task':current&&header===current?'same-current-task':prior||current?'different-session':'first-observed';
+ const unapproved=phase==='decline'||!coreApproved;
+ const wrongSession=phase==='stop'&&taskOrdinal>1&&(!header||!prior||relation==='same-prior-task'||current&&header!==current);
+ if(unapproved||wrongSession||method!=='POST'||kind!=='chat-completions'){
+   const receipt={taskOrdinal,stage:consentStage,method,kind,relation,reason:unapproved?'before-original-consent-or-after-stop':wrongSession?'unverified-or-prior-session':'unexpected-route',elapsedMs:Date.now()-timeline,msAfterStop:lastStopAt===null?null:Date.now()-lastStopAt};
+   blockedRequests.push(receipt);issues.push('provider-request-blocked');gatewayFailureStage=consentStage;console.log('Blocked actual native provider request',JSON.stringify(receipt));res.writeHead(403,{'Content-Type':'text/plain'});res.end('synthetic consent guard rejected');return;
+ }
+ if(header&&!current)approvedSessions.set(taskOrdinal,header);
  const n=++calls;gatewayStage='request-received';let raw='';for await(const chunk of req){raw+=chunk;if(raw.length>24*1024*1024)throw Error('Synthetic request exceeds limit');}const body=JSON.parse(raw);
  assert.equal(req.url,'/v1/chat/completions');assert.equal(body.model,wireID);assert.equal(req.headers.authorization,'Bearer '+key);assert.equal(body.tools?.length??0,0);gatewayStage='body-attested';
  const parts=body.messages.flatMap(m=>Array.isArray(m.content)?m.content:[]).filter(p=>p.type==='image_url');const imageWire=parts.at(-1)?.image_url?.url;assert(/^data:image\/(?:png|jpeg);base64,/.test(imageWire||''));
@@ -158,7 +169,7 @@ try{
    try{const counts=JSON.parse(q.stdout.trim());if(!Array.isArray(counts)||counts.length!==3||!counts.every(n=>Number.isSafeInteger(n)&&n>=0))return {available:false};return {available:true,brain:counts[0],client:counts[1],managed:counts[2]};}catch{return {available:false};}
  };
 
- const gatewayEvidence=()=>({calls,ended,closed,captured:captured.length,receipts:receipts.length,issues:issues.length,stage:gatewayStage,failureStage:gatewayFailureStage});
+ const gatewayEvidence=()=>({calls,ended,closed,captured:captured.length,receipts:receipts.length,issues:issues.length,stage:gatewayStage,failureStage:gatewayFailureStage,blockedRequests});
  const originalConsentSignals=['Review recipients before allowing screen sharing.','Screen sharing was accepted for this session.','brain verified: it is the brain this launch started','consent: accepted for','no screen sent: you did not accept','no screen sent: Freefall needs your yes before the first frame','first capture sent no frame','No pending Freefall disclosure for this session.','No matching Freefall core disclosure for this session.','Freefall input is not available.','Could not send the consent response.'];
  const runLabels=['Awaiting consent','Starting','Running','Stopping','Finished','Completed','Ended','Error'];
  const freshApprovalInfo=()=>{
@@ -248,6 +259,7 @@ try{
    assert.equal(await readFile(editorFile,'utf8'),'');assert.equal(ended,0);assert.equal(closed,n-1);
    const active=await copyCurrentNativeOutcome();assert.equal(active.active,'yes');assert(/^[1-9][0-9]*$/.test(active.run));assert.equal(active.terminal,'none');assert.equal(active.outcome,'none');if(previous!==null)assert(Number(active.run)>Number(previous),'Old native stopped receipt survived new task');
    await click('Assistant','Button');await eventually(()=>found('Stop','Button','exact','stop-task').length===1,'Actual composer restored with Stop');
+   coreApproved=false;lastStopAt=Date.now();consentStage='stop-requested-'+method;
    if(method==='composer')await click('Stop','Button','exact','stop-task');else{const r=uia('escape-stop','Stop','Button','exact','','stop-task');assert(r.ok&&r.id==='stop-task'&&r.method==='native-escape-twice');console.log('PASS native focused Escape twice');}
    let terminal=null;
    try{
@@ -260,18 +272,19 @@ try{
      assert.equal(calls,n);assert.equal(captured.length,n);assert.equal(closed,n);assert.equal(ended,0);assert.equal(issues.length,0);assert(editorUnchanged);
      assert(terminalReceipts.available&&terminalReceipts.owner&&terminalReceipts.accepted&&terminalReceipts.commandsOk===0&&terminalReceipts.commandsFailed===0,'No-action original terminal receipt not verified');
      assert.deepEqual(terminal,{active:'no',run:active.run,terminal:active.run,outcome:'stopped'});
-     console.log('PASS actual native Windows '+method+' Stop: matching native run, old terminal cleared, peer EOF, quiet, no action and distinct visible Stopped');return active.run;
+     consentStage='stopped-await-new-task';console.log('PASS actual native Windows '+method+' Stop: matching native run, old terminal cleared, peer EOF, quiet, no action and distinct visible Stopped');return active.run;
    }catch(err){await terminalFailureEvidence('stopped',terminal);throw err}
  };
  const nextScopedTask=async(previousCalls,reference)=>{
+   coreApproved=false;taskOrdinal++;consentStage='new-task-before-remote-consent';
    await click('New task','Button');await waitText('Assistant');
-   assert.equal(calls,previousCalls);coreApproved=false;
+   assert.equal(calls,previousCalls);assert.equal(blockedRequests.length,0);
    await eventually(()=>found('Your task','Edit','exact','prompt').length===1,'Clean native task composer');
    await type('Your task','Type exactly FREEFALL TEST OK into the open editor field. Finish when the text is present.','prompt');
    assert(attestEditor());assert.equal(await readFile(editorFile,'utf8'),'');
    await click('Start','Button','exact','start-task');await dialog('Start task?','Start task',[reference,recipient,'Task timeout: 300 seconds','separate native screen-sharing consent']);assert.equal(calls,previousCalls);await click('Start task','Button','exact','dialog-confirm');
-   await dialog('OpenCode service remote consent','Allow this recipient',[providerID,modelAlias,wireID,recipient,'2.6.7','compatible OpenCode runtime','No screen capture or model inference starts before you accept','Original Freefall consent and stop controls still apply']);assert.equal(calls,previousCalls);await click('Allow this recipient','Button','exact','dialog-confirm');
-   await coreConsentState();assert.equal(calls,previousCalls);assert(attestEditor());coreApproved=true;await click('Allow this recipient','Button','exact','dialog-confirm');
+   await dialog('OpenCode service remote consent','Allow this recipient',[providerID,modelAlias,wireID,recipient,'2.6.7','compatible OpenCode runtime','No screen capture or model inference starts before you accept','Original Freefall consent and stop controls still apply']);assert.equal(calls,previousCalls);consentStage='new-task-remote-consent-click';await click('Allow this recipient','Button','exact','dialog-confirm');
+   consentStage='new-task-awaiting-original-consent';await coreConsentState();assert.equal(calls,previousCalls);assert.equal(blockedRequests.length,0);assert(attestEditor());consentStage='new-task-original-consent-click';coreApproved=true;await click('Allow this recipient','Button','exact','dialog-confirm');consentStage='active-scoped-task';
  };
  const verifyInvalidTerminal=async(previous)=>{
    let terminal=null;
@@ -291,6 +304,7 @@ try{
  const coreConsentState=async()=>{
    let lastSignal='',lastCount='',lastCountAt=0;
    const state=await eventually(()=>{
+     if(blockedRequests.length)return {kind:'blocked-provider-request',blockedRequests,counts:ownedCoreCounts(),lastSignal};
      const items=controls(),title=modalTitle(items),text=norm(items.map(x=>x.Name).join(' '));
      const matched=coreStartupSignals.filter(x=>text.includes(norm(x)));
      const signal=matched.join(' | ');
@@ -369,7 +383,7 @@ try{
     const clientProcesses=spawnSync(path.join(systemRoot,'System32','tasklist.exe'),['/FI','IMAGENAME eq freefall-windows.exe','/FO','CSV','/NH'],{encoding:'utf8',windowsHide:true});assert.equal(clientProcesses.status,0);assert(!clientProcesses.stdout.toLowerCase().includes('freefall-windows.exe'),'Core capture/client process started before native consent');
     console.log('PASS actual installed Windows WebView2 app using genuine native UIA controls: legacy saved connection, managed 2.6.7 selection, Start, exact native remote sharing consent, refusal, no capture or model call');
  }else{
-    await click('Allow this recipient','Button','exact','dialog-confirm');await coreConsentState();assertNoModelCalls();assert(attestEditor(),'Exact synthetic editor identity changed before original sharing consent');assert.equal(await readFile(editorFile,'utf8'),'');
+    consentStage='first-remote-consent-click';await click('Allow this recipient','Button','exact','dialog-confirm');consentStage='first-awaiting-original-consent';await coreConsentState();assertNoModelCalls();assert(attestEditor(),'Exact synthetic editor identity changed before original sharing consent');assert.equal(await readFile(editorFile,'utf8'),'');
 if(!real&&phase!=='stop'){
       const knownStages=new Set(['launched','drawing-loaded','compiled','baseline','pointer-unavailable','dpi-unavailable','pre-consent-visible','pre-consent-absent','ready','finished']);
       let observerStderr='',observerSpawnError=false,stage='none';
@@ -393,7 +407,7 @@ if(!real&&phase!=='stop'){
       assertNoModelCalls();assert.equal(modalTitle(controls()),'Screen sharing consent');assert.equal(await readFile(editorFile,'utf8'),'');
       await writeFile(path.join(root,'ghost-armed'),'consent');
     }
-    coreApproved=true;await click('Allow this recipient','Button','exact','dialog-confirm');
+    consentStage='first-original-consent-click';coreApproved=true;await click('Allow this recipient','Button','exact','dialog-confirm');consentStage='active-scoped-task';
     if(phase==='stop'){
       const prior=await verifyHeldStop('composer',1);
       await nextScopedTask(1,reference);
@@ -422,5 +436,5 @@ if(!real&&phase!=='stop'){
  if(query.status!==0)throw Error('Could not independently verify owned runtime shutdown');
  assert.equal(Number(query.stdout.trim()),0,'Owned synthetic OpenCode process survived disconnect');
 
-}catch(e){console.error(String(e));console.error('Native app exit code',app?.exitCode,'synthetic gateway evidence',JSON.stringify({calls,ended,closed,captured:captured.length,receipts:receipts.length,issues:issues.length,stage:gatewayStage,failureStage:gatewayFailureStage}));process.exitCode=1;}
+}catch(e){console.error(String(e));console.error('Native app exit code',app?.exitCode,'synthetic gateway evidence',JSON.stringify({calls,ended,closed,captured:captured.length,receipts:receipts.length,issues:issues.length,stage:gatewayStage,failureStage:gatewayFailureStage,blockedRequests}));process.exitCode=1;}
 finally{if(ghostProbe&&ghostProbe.exitCode===null&&ghostProbe.signalCode===null){ghostProbe.kill();await Promise.race([once(ghostProbe,'exit'),wait(4000)]);}if(app&&app.exitCode===null){app.kill();await Promise.race([once(app,'exit'),wait(10000)]);}if(legacy&&legacy.exitCode===null){legacy.stdin.end();await Promise.race([once(legacy,'exit'),wait(5000)]);}if(editor&&editor.exitCode===null){editor.kill();await Promise.race([once(editor,'exit'),wait(5000)]);}if(llama&&llama.exitCode===null){llama.kill();await Promise.race([once(llama,'exit'),wait(10000)]);}gateway.closeAllConnections();gateway.close();removeFirewall();if(realCliRoot){await rm(realCliRoot,{recursive:true,force:true});}await rm(root,{recursive:true,force:true});}
