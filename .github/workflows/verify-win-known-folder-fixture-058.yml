@@ -1,0 +1,131 @@
+name: Windows synthetic known-folder fixture preflight (no app)
+on:
+  push:
+    branches:
+      - verify-win-known-folder-fixture-058
+    paths:
+      - '.github/workflows/verify-win-known-folder-fixture-058.yml'
+permissions:
+  contents: read
+jobs:
+  known-folders:
+    if: github.repository == 'Persik1232155/freefall-UI' && github.ref == 'refs/heads/verify-win-known-folder-fixture-058'
+    runs-on: windows-2025
+    timeout-minutes: 5
+    steps:
+      - name: Compare exact old and canonical synthetic profile environments
+        shell: pwsh
+        timeout-minutes: 3
+        run: |
+          $ErrorActionPreference='Stop'
+          if($env:GITHUB_ACTIONS -cne 'true' -or $env:GITHUB_EVENT_NAME -cne 'push' -or $env:GITHUB_REPOSITORY -cne 'Persik1232155/freefall-UI' -or $env:GITHUB_REF -cne 'refs/heads/verify-win-known-folder-fixture-058'){throw 'Exact known-folder fixture scope mismatch'}
+          $root=Join-Path $env:RUNNER_TEMP ('ff-known-folder-'+[guid]::NewGuid().ToString('N'))
+          $created=$false
+          try{
+            New-Item -ItemType Directory -Path $root|Out-Null
+            $created=$true
+            $child=Join-Path $root 'known-folder-child.ps1'
+            $source=@'
+          param([Parameter(Mandatory=$true)][string]$Owned,[Parameter(Mandatory=$true)][string]$Scenario)
+          $ErrorActionPreference='Stop'
+          if($Scenario -cnotin @('baseline','old','canonical')){exit 20}
+          Add-Type -TypeDefinition @"
+          using System;
+          using System.Runtime.InteropServices;
+          public static class KnownFolderFixtureNative {
+            [DllImport("shell32.dll", ExactSpelling=true)]
+            public static extern int SHGetKnownFolderPath(ref Guid id, uint flags, IntPtr token, out IntPtr value);
+            [DllImport("ole32.dll", ExactSpelling=true)]
+            public static extern void CoTaskMemFree(IntPtr value);
+          }
+          "@
+          $folderIDs=[ordered]@{
+            profile='5E6C858F-0E22-4760-9AFE-EA3317B67173'
+            roaming='3EB685DB-65F9-4CF6-A03A-E3EF65729F3D'
+            local='F1B32785-6FBA-4FCF-9D55-7B8E7F157091'
+          }
+          $ownedFull=[IO.Path]::GetFullPath($Owned).TrimEnd([char]92)
+          $canonical=@{profile=$ownedFull;roaming=(Join-Path $ownedFull 'AppData/Roaming');local=(Join-Path $ownedFull 'AppData/Local')}
+          $old=@{profile=$ownedFull;roaming=(Join-Path $ownedFull 'appdata');local=(Join-Path $ownedFull 'localappdata')}
+          $rows=@()
+          foreach($folder in $folderIDs.Keys){
+            foreach($flags in @(0,16384)){
+              $id=[guid]$folderIDs[$folder]
+              $ptr=[IntPtr]::Zero
+              $hr=-1;$inside=$false;$canonicalExact=$false;$oldExact=$false
+              try{
+                $hr=[KnownFolderFixtureNative]::SHGetKnownFolderPath([ref]$id,[uint32]$flags,[IntPtr]::Zero,[ref]$ptr)
+                if($hr -eq 0 -and $ptr -ne [IntPtr]::Zero){
+                  $value=[Runtime.InteropServices.Marshal]::PtrToStringUni($ptr)
+                  if($value -and [IO.Path]::IsPathFullyQualified($value)){
+                    $full=[IO.Path]::GetFullPath($value).TrimEnd([char]92)
+                    $inside=[string]::Equals($full,$ownedFull,[StringComparison]::OrdinalIgnoreCase) -or $full.StartsWith($ownedFull+[char]92,[StringComparison]::OrdinalIgnoreCase)
+                    $canonicalExact=[string]::Equals($full,[IO.Path]::GetFullPath($canonical[$folder]),[StringComparison]::OrdinalIgnoreCase)
+                    $oldExact=[string]::Equals($full,[IO.Path]::GetFullPath($old[$folder]),[StringComparison]::OrdinalIgnoreCase)
+                  }
+                }
+              }finally{if($ptr -ne [IntPtr]::Zero){[KnownFolderFixtureNative]::CoTaskMemFree($ptr)}}
+              $rows+=,[pscustomobject]@{folder=$folder;flags=$flags;hresult=$hr;inside_owned=$inside;exact_canonical=$canonicalExact;exact_old=$oldExact}
+            }
+          }
+          ConvertTo-Json -InputObject $rows -Compress
+          '@
+            [IO.File]::WriteAllText($child,$source,[Text.UTF8Encoding]::new($false))
+            $tokens=$null;$errors=$null
+            $null=[System.Management.Automation.Language.Parser]::ParseFile($child,[ref]$tokens,[ref]$errors)
+            if($errors.Count){throw 'Exact child known-folder parser rejected fixture'}
+            $hostExe=(Get-Command pwsh -ErrorAction Stop).Source
+            function Probe([string]$scenario){
+              $owned=Join-Path $root $scenario
+              New-Item -ItemType Directory -Path $owned|Out-Null
+              $psi=[Diagnostics.ProcessStartInfo]::new()
+              $psi.FileName=$hostExe
+              $psi.UseShellExecute=$false
+              $psi.RedirectStandardOutput=$true
+              $psi.RedirectStandardError=$true
+              foreach($arg in @('-NoProfile','-NonInteractive','-File',$child,'-Owned',$owned,'-Scenario',$scenario)){$psi.ArgumentList.Add($arg)}
+              foreach($key in @('GH_TOKEN','GITHUB_TOKEN')){$null=$psi.Environment.Remove($key)}
+              if($scenario -cne 'baseline'){
+                $roaming=if($scenario -ceq 'canonical'){Join-Path $owned 'AppData/Roaming'}else{Join-Path $owned 'appdata'}
+                $local=if($scenario -ceq 'canonical'){Join-Path $owned 'AppData/Local'}else{Join-Path $owned 'localappdata'}
+                $envShape=@{HOME=$owned;USERPROFILE=$owned;XDG_CONFIG_HOME=(Join-Path $owned 'config');XDG_DATA_HOME=(Join-Path $owned 'data');XDG_CACHE_HOME=(Join-Path $owned 'cache');XDG_STATE_HOME=(Join-Path $owned 'state');APPDATA=$roaming;LOCALAPPDATA=$local;WEBVIEW2_USER_DATA_FOLDER=(Join-Path $owned 'webview')}
+                foreach($key in $envShape.Keys){
+                  New-Item -ItemType Directory -Force -Path $envShape[$key]|Out-Null
+                  $psi.Environment[$key]=$envShape[$key]
+                }
+              }
+              $p=[Diagnostics.Process]::new()
+              $p.StartInfo=$psi
+              try{
+                if(!$p.Start()){throw 'Exact known-folder child failed start'}
+                $out=$p.StandardOutput.ReadToEndAsync()
+                $err=$p.StandardError.ReadToEndAsync()
+                if(!$p.WaitForExit(30000)){try{$p.Kill($true)}catch{};throw 'Exact known-folder child timed out'}
+                if($p.ExitCode -ne 0 -or !$out.Wait(2000) -or !$err.Wait(2000) -or $err.Result.Length -or $out.Result.Length -gt 8192){throw 'Exact known-folder child rejected or invalid output'}
+                try{$rows=@(ConvertFrom-Json -InputObject $out.Result)}catch{throw 'Exact known-folder child receipt invalid'}
+                if($rows.Count -ne 6){throw 'Exact known-folder child receipt count invalid'}
+                foreach($folder in @('profile','roaming','local')){
+                  foreach($flags in @(0,16384)){
+                    $match=@($rows|Where-Object {$_.folder -ceq $folder -and $_.flags -eq $flags})
+                    if($match.Count -ne 1){throw 'Exact known-folder child receipt union invalid'}
+                    $r=$match[0]
+                    if($r.hresult -isnot [long] -and $r.hresult -isnot [int]){throw 'Exact known-folder HRESULT invalid'}
+                    if($r.inside_owned -isnot [bool] -or $r.exact_canonical -isnot [bool] -or $r.exact_old -isnot [bool] -or ($r.hresult -ne 0 -and ($r.inside_owned -or $r.exact_canonical -or $r.exact_old)) -or (($r.exact_canonical -or $r.exact_old) -and !$r.inside_owned)){throw 'Exact known-folder static receipt invalid'}
+                    Write-Host ('KNOWN_FOLDER scenario='+$scenario+' folder='+$folder+' flags='+$flags+' HRESULT='+$r.hresult+' inside_owned='+$r.inside_owned+' exact_canonical='+$r.exact_canonical+' exact_old='+$r.exact_old)
+                  }
+                }
+                return ,$rows
+              }finally{$p.Dispose()}
+            }
+            $baseline=Probe 'baseline'
+            $old=Probe 'old'
+            $canonical=Probe 'canonical'
+            $safe=@($canonical|Where-Object {$_.flags -eq 0 -and $_.hresult -eq 0 -and $_.inside_owned -and $_.exact_canonical})
+            if($safe.Count -ne 3){throw 'Canonical known folders do not resolve inside exact isolated profile; no app launched'}
+            Write-Host 'PASS canonical synthetic known folder resolution exact; no app or settings accessed'
+          }catch{
+            Write-Host 'STOP synthetic known-folder preflight incomplete or outside owned profile; no app or settings accessed'
+            throw 'Synthetic known-folder preflight failed closed'
+          }finally{
+            if($created -and (Test-Path -LiteralPath $root)){try{Remove-Item -LiteralPath $root -Recurse -Force}catch{throw 'Exact known-folder fixture cleanup failed'}}
+          }
