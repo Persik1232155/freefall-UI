@@ -25,7 +25,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          fetch-depth: 1
+          fetch-depth: 2
+      - name: Verify exact final product parent and staging-only changes
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          if((git rev-parse HEAD) -cne $env:GITHUB_SHA -or (git rev-parse HEAD^) -cne '2d5462d8bb546b6f7d86602e6b0e7f24213fbc4e'){throw 'Exact final source parent mismatch'}
+          $expected=@('.github/workflows/verify-windows-combined-next-cost-058.yml','desktop/scripts/verify-windows-launcher.ps1')|Sort-Object
+          $changed=@(git diff --name-only HEAD^ HEAD)|Sort-Object
+          if($LASTEXITCODE -or ($changed -join '|') -cne ($expected -join '|')){throw 'Unexpected final staging source modification'}
+          if((git rev-parse 'HEAD:desktop/scripts/verify-windows-launcher.ps1') -cne '2a94e8655b4bb04d0831da91ddcb84b58fe72e13'){throw 'Exact verified launcher fixture mismatch'}
+          git diff --exit-code
+          if($LASTEXITCODE){throw 'Final staging checkout worktree changed'}
+          Write-Host 'PASS exact final product parent and two staging test paths'
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: windows-core
@@ -281,3 +293,40 @@ jobs:
           if($LASTEXITCODE){exit $LASTEXITCODE}
           if((Get-FileHash -LiteralPath $new -Algorithm SHA256).Hash.ToLowerInvariant() -cne $newSha){throw 'Exact package bytes changed during installed verification'}
           Write-Host 'PASS actual installed runtime integrity verification and unchanged exact installer bytes'
+          $names=@('Freefall-Desktop-0.5.8-integrity-repair-DEV-windows-x86_64-setup.exe','SHA256SUMS-windows-0.5.8.txt','CORE-BUILD-windows.txt','opencode-companion.manifest')|Sort-Object
+          $items=@(Get-ChildItem -LiteralPath $candidate -Force)
+          if(@($items|Where-Object {$_.PSIsContainer -or ($_.Attributes -band [IO.FileAttributes]::ReparsePoint)}).Count -or (($items.Name|Sort-Object) -join '|') -cne ($names -join '|')){throw 'Unexpected final staging candidate files'}
+          $checksum=@(Get-Content -LiteralPath (Join-Path $candidate 'SHA256SUMS-windows-0.5.8.txt'))
+          if($checksum.Count -ne 1 -or $checksum[0] -cne ($newSha+'  Freefall-Desktop-0.5.8-integrity-repair-DEV-windows-x86_64-setup.exe')){throw 'Final staging checksum mismatch'}
+          $hashes=[ordered]@{}
+          foreach($name in $names){$hashes[$name]=(Get-FileHash -LiteralPath (Join-Path $candidate $name) -Algorithm SHA256).Hash.ToLowerInvariant()}
+          $proof=[ordered]@{
+            schema='freefall-windows-verified-staging-v1'
+            source_commit=$env:GITHUB_SHA
+            product_parent='2d5462d8bb546b6f7d86602e6b0e7f24213fbc4e'
+            launcher_fixture_blob='2a94e8655b4bb04d0831da91ddcb84b58fe72e13'
+            run_id=$env:GITHUB_RUN_ID
+            run_attempt=$env:GITHUB_RUN_ATTEMPT
+            job=$env:GITHUB_JOB
+            package='DEV NSIS x86_64'
+            installer_sha256=$newSha
+            packaged_shell_sha256=(Get-FileHash -LiteralPath $newApps[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            file_sha256=$hashes
+            verified='exact package payload and native runtime, clean install, versioned upgrade, prior uninstall race, trusted repair, tamper rejection, six Diagnostics integrity receipts, physical model selection and persistence, idle accessible cost groups, elevated readiness failclosed, actual global shortcut and single-input readback'
+            limitation='Hosted elevated Windows only; ordinary active capture, active next-command privacy and real model inference unverified'
+          }
+          $proof|ConvertTo-Json -Depth 5|Set-Content -LiteralPath (Join-Path $candidate 'WINDOWS-VERIFICATION.json') -Encoding utf8NoBOM
+      - name: Stage verified Windows installer and exact provenance
+        if: success()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: freefall-windows-0.5.8-verified-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/freefall-windows-candidate/Freefall-Desktop-0.5.8-integrity-repair-DEV-windows-x86_64-setup.exe
+            ${{ runner.temp }}/freefall-windows-candidate/SHA256SUMS-windows-0.5.8.txt
+            ${{ runner.temp }}/freefall-windows-candidate/CORE-BUILD-windows.txt
+            ${{ runner.temp }}/freefall-windows-candidate/opencode-companion.manifest
+            ${{ runner.temp }}/freefall-windows-candidate/WINDOWS-VERIFICATION.json
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
