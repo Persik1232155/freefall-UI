@@ -1,0 +1,30 @@
+name: Archive and remove retired 0.5.8 test refs
+on:
+  push:
+    branches: [archive-0.5.8-tests]
+permissions:
+  contents: read
+jobs:
+  cleanup:
+    if: github.repository == 'Persik1232155/freefall-UI' && github.ref == 'refs/heads/archive-0.5.8-tests' && github.event.head_commit.message == 'Clean retired 0.5.8 test releases and refs after verified publication'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: write
+      actions: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Confirm exact archive, published assets and preserved sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = '36a8cc26d232cdbc2231b41214732e7fc93ad21d'
+          git diff --name-only HEAD^ HEAD | sort | diff -u <(printf '%s\n' '.github/workflows/cleanup-retired-058.yml' 'desktop/scripts/cleanup-retired-058.py') -
+      - name: Remove only retired test releases and refs after verification
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 desktop/scripts/cleanup-retired-058.py
