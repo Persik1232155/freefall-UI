@@ -1,0 +1,43 @@
+name: Publish verified Freefall Desktop 0.5.8
+on:
+  push:
+    branches:
+      - release-0.5.8
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: freefall-desktop-0.5.8-publish
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'Persik1232155/freefall-UI' && github.ref == 'refs/heads/release-0.5.8' && github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Verify the exact release coordination source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = e71ce305729eabf9ad3d06e3380f699de7bdaf34
+          test "$GITHUB_EVENT_NAME" = push && test "$GITHUB_RUN_ATTEMPT" = 1
+          actual="$(git diff --name-only HEAD^ HEAD | sort)"
+          expected="$(printf '%s\n' .github/workflows/publish-verified-release-058.yml RELEASE-0.5.8.md desktop/scripts/publish-verified-release-058.py | sort)"
+          test "$actual" = "$expected"
+          git diff --exit-code
+          python3 -m py_compile desktop/scripts/publish-verified-release-058.py
+      - name: Verify exact new artifacts and publish one release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 desktop/scripts/publish-verified-release-058.py
