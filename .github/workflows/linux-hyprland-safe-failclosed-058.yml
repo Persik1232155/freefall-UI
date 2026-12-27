@@ -1,4 +1,4 @@
-name: Linux safe fallback native deterministic regression (test only)
+name: Linux safe native deterministic verification and artifact staging
 on:
   push:
     branches:
@@ -26,7 +26,7 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$GITHUB_EVENT_NAME" = push && test "$GITHUB_RUN_ATTEMPT" = 1
-          test "$(git rev-parse HEAD^)" = b1499aa2e88ec83dd85ec11e33fe485729625fc0
+          test "$(git rev-parse HEAD^)" = b0f58b02c5d311418be7dc5f8584a027631d8325
           test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/linux-hyprland-safe-failclosed-058.yml
           printf '%s  %s\n' ce313d0ad09189b90ec5f8f0ab5bd80df9850d71135a6f2fdabbb4f73bdcdf8a desktop/desktop-background-linux-candidate-upstream/manifest.json | sha256sum --strict -c -
           node desktop/build-locales.cjs
@@ -208,9 +208,40 @@ jobs:
               smoke={'packagedOpenboxLauncherVerified':False,'outcome':'failed','failedStage':'optional_fixture_receipt_missing_or_invalid','launcherHeldModelStop':False,'packagedOpenboxBackgroundCaptureVerified':False}
           files=['Freefall-Desktop-0.5.8-linux-x86_64-r5.AppImage','freefall-desktop-bin-0.5.8-5-x86_64.pkg.tar.zst','SHA256SUMS-desktop-0.5.8-r5.txt','CORE-BUILD-linux.txt'];assets={n:{'size':(p/n).stat().st_size,'sha256':hashlib.file_digest((p/n).open('rb'),'sha256').hexdigest()} for n in files};proof={'schema':1,'development':True,'source':source,'run':int(run),'packageIntegrity':True,'nativeX11FixturePassed':True,'actualCoreOpenboxFixture':wm,'packagedOpenboxGuiVerified':False,'packagedOpenboxLauncherVerified':smoke['packagedOpenboxLauncherVerified'],'packagedOpenboxLauncherSmoke':smoke,'originalFreshRecipientRefusal':True,'actualDesktopGhostAndLauncher':True,'nativeGhostHideAck':True,'archInstalledRelaunch':True,'waylandUnavailable':True,'waylandActualGuiFailClosed':wayland['guiVerified'],'waylandEvidence':wayland,'openCodeGui':op,'launcherGui':launcher,'actualGui':native,'realModel':None,'actualModelTested':False,'realModelCertification':False,'deterministicProtocolFixturesOnly':True,'stockHyprlandNativeVerified':False,'scope':'Local single-display X11 compatible direct-root opaque 24-bit native AT-SPI windows. Same-tree native core Openbox reparented fixture exercised two independently verified eligible clients, decoration/unknown masks, pointer/focus and Stop. Packaged GUI verified direct-root and bspwm launcher path; optional packaged Openbox launcher-only outcome is recorded separately, never a background capture or running-model Stop claim. Wayland core fail-closed; optional Weston GUI evidence recorded separately; no stock Hyprland native shortcut or desktop action certification. No actual model scenario. Undecidable and protected surfaces refused. No physical pointer takeover.','assets':assets};(p/'FREEFALL-LINUX-DEVELOPMENT.json').write_text(json.dumps(proof,indent=2,sort_keys=True)+'\n');print('LINUX_SAFE_DETERMINISTIC_PROOF '+json.dumps(proof,separators=(',',':')))
           PY
-      - name: Confirm exact test-only verification (no package export)
+      - name: Verify the five exact staged files after mandatory native gates
         if: success() && steps.proof.conclusion == 'success'
         shell: bash
         run: |
           set -euo pipefail
-          echo 'PASS Linux isolated safety candidate: mandatory deterministic native privacy and existing non-LLM gates; no actual model, stock Hyprland certification, release or upload'
+          cd "$RUNNER_TEMP/freefall-linux-openbox"
+          sha256sum --strict -c SHA256SUMS-desktop-0.5.8-r5.txt
+          python3 - "$GITHUB_SHA" "$GITHUB_RUN_ID" <<'PY'
+          import hashlib,json,pathlib,sys
+          names=['Freefall-Desktop-0.5.8-linux-x86_64-r5.AppImage','freefall-desktop-bin-0.5.8-5-x86_64.pkg.tar.zst','SHA256SUMS-desktop-0.5.8-r5.txt','CORE-BUILD-linux.txt']
+          proof=pathlib.Path('FREEFALL-LINUX-DEVELOPMENT.json')
+          for name in names+[proof.name]:
+              p=pathlib.Path(name);assert p.is_file() and not p.is_symlink() and p.stat().st_size>0
+          d=json.loads(proof.read_text())
+          assert d['source']==sys.argv[1] and d['run']==int(sys.argv[2]) and d['packageIntegrity'] is True and d['nativeX11FixturePassed'] is True and d['actualModelTested'] is False and d['realModelCertification'] is False and d['stockHyprlandNativeVerified'] is False
+          assert set(d['assets'])==set(names)
+          for name in names:
+              p=pathlib.Path(name);assert d['assets'][name]=={'size':p.stat().st_size,'sha256':hashlib.file_digest(p.open('rb'),'sha256').hexdigest()}
+          print('LINUX_STAGED_PROOF_SHA256 '+hashlib.file_digest(proof.open('rb'),'sha256').hexdigest())
+          PY
+      - name: Stage verified Linux files only (no release)
+        if: success() && steps.proof.conclusion == 'success'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: freefall-linux-0.5.8-verified-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/freefall-linux-openbox/Freefall-Desktop-0.5.8-linux-x86_64-r5.AppImage
+            ${{ runner.temp }}/freefall-linux-openbox/freefall-desktop-bin-0.5.8-5-x86_64.pkg.tar.zst
+            ${{ runner.temp }}/freefall-linux-openbox/SHA256SUMS-desktop-0.5.8-r5.txt
+            ${{ runner.temp }}/freefall-linux-openbox/CORE-BUILD-linux.txt
+            ${{ runner.temp }}/freefall-linux-openbox/FREEFALL-LINUX-DEVELOPMENT.json
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+          overwrite: false
+          include-hidden-files: false
+          archive: true
