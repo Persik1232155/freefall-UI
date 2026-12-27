@@ -1,0 +1,269 @@
+{
+  "schema": 1,
+  "purpose": "Preserve exact source history for retired test branches; this is not a merged build or product release.",
+  "snapshot_utc": "2026-12-27T00:45:00Z",
+  "refs": [
+    {
+      "name": "linux-desktop-background-dev-candidate",
+      "sha": "a98c97a3f9d9df2c99f39f000214c21dc2a9b24e"
+    },
+    {
+      "name": "linux-expense-webkit-source-verify-058",
+      "sha": "a5bc19bdd8cc28a67fcfe61990c816acbc590176"
+    },
+    {
+      "name": "linux-final-native-verify",
+      "sha": "11e85306a2f25a12cb6ce85b54e0286552c63ed5"
+    },
+    {
+      "name": "linux-final-retained-verify",
+      "sha": "335426918d11c512347edc573d5d9033d8198243"
+    },
+    {
+      "name": "linux-next-expense-native-verify-058",
+      "sha": "a3ca05ad6ffdcf76d73facf161e41de0ac71225d"
+    },
+    {
+      "name": "linux-openbox-native-verify",
+      "sha": "33b8c368f7116118ac8d969823d7de59c8d8feff"
+    },
+    {
+      "name": "linux-overnight-native-verify",
+      "sha": "330fa683c8ce69582ca21ac80dd1c58216bcfb1b"
+    },
+    {
+      "name": "linux-retained-draft-gui-retest",
+      "sha": "33c2b861fcfe32713eaadf44b94e81ebba06b45a"
+    },
+    {
+      "name": "publish-linux-058-fresh-consent-draft",
+      "sha": "85b896903cd90b39abd8619fa656d27f08727a64"
+    },
+    {
+      "name": "publish-linux-to-desktop-background-dev-51927105408",
+      "sha": "c40cd9788ab77b8045413328052de3f01a3e07eb"
+    },
+    {
+      "name": "publish-windows-058-exact-transfer",
+      "sha": "8ac727885771cf45f1f167a2bd3185475861c0b4"
+    },
+    {
+      "name": "publish-windows-058-gh-transfer",
+      "sha": "be860218fcc4d86a057dc6e77091bdba2eaaaf12"
+    },
+    {
+      "name": "publish-windows-058-receipt-transfer",
+      "sha": "1a955aaa7b1a330e2f518dce8defc03427d21dac"
+    },
+    {
+      "name": "publish-windows-desktop-background-dev-20261226",
+      "sha": "6042588764c04c2cae5ee315f84b862223a2747d"
+    },
+    {
+      "name": "publish-windows-desktop-background-fix-51925579237",
+      "sha": "61653b0b154b612803a76be5d72ed7eb5e33ff36"
+    },
+    {
+      "name": "remove-current-release-058-20261226",
+      "sha": "d4f07e9863b04fee4075c791be4a91ae6d90a667"
+    },
+    {
+      "name": "verify-linux-fresh-consent-058",
+      "sha": "a2dcdbbd2774f3554827726cd74b85bc0cad952e"
+    },
+    {
+      "name": "verify-linux-release-restart-058",
+      "sha": "bb026458d16d62c64e9b5c88ad79002e23f2c7ea"
+    },
+    {
+      "name": "verify-macos-fresh-consent-arm64-058",
+      "sha": "021c78250afdc36f1b334a41453dbe9a9aebfbe4"
+    },
+    {
+      "name": "verify-macos-managed-058",
+      "sha": "2b93edec1202869ad97c20586b4b2d4da4e229e1"
+    },
+    {
+      "name": "verify-macos-opencode-267-modern",
+      "sha": "e785267590dda62dd1154c0fd5f2bfce12f06407"
+    },
+    {
+      "name": "verify-macos-opencode-267",
+      "sha": "647a4a2bd7545e29b7905e44edd46248f84c3c76"
+    },
+    {
+      "name": "verify-managed-runtime",
+      "sha": "575b6ece5b8b96d3ce170e76f0a4bb07a62c4c6a"
+    },
+    {
+      "name": "verify-native-controls-058",
+      "sha": "84392fac1b9f0ac87ca3686057c73f9ebd0ac2d5"
+    },
+    {
+      "name": "verify-native-folder-sandbox-058",
+      "sha": "867d9dc7246adc8a7c1edef6fd5fc4734d52ad73"
+    },
+    {
+      "name": "verify-native-ghost-lifecycle-058",
+      "sha": "2df91f360eb582df072ac39d9f7a27b6a7c2b23d"
+    },
+    {
+      "name": "verify-native-stop-058",
+      "sha": "5ce7f87edd16321f9458436f6a9c302cdbd12046"
+    },
+    {
+      "name": "verify-native-task-controls-058",
+      "sha": "08c571d82b9a7773d8948797c38d3ef6bee674bf"
+    },
+    {
+      "name": "verify-native-wm-reparent-prototype",
+      "sha": "a9d52e2e710abf5d33bdb5a44641af496f3148a8"
+    },
+    {
+      "name": "verify-published-linux-installed",
+      "sha": "63065047713f2f2aaef482d81829e895fe4af3ab"
+    },
+    {
+      "name": "verify-qwen35-4b-preflight-058",
+      "sha": "c193e0d00040807b32cec06cf73ec10ded1d5f90"
+    },
+    {
+      "name": "verify-qwen35-nonthinking-058",
+      "sha": "ab3ab6bd9875a7bb87996a2cdcf1c1e3e530a0af"
+    },
+    {
+      "name": "verify-tao-openbox-focus-preflight",
+      "sha": "cbf1c90a4e5d07d8a840fa2f288c440d9604fdd0"
+    },
+    {
+      "name": "verify-win-known-folder-fixture-058",
+      "sha": "7bbcaf42db0c5ba9df673ea4874d855849197455"
+    },
+    {
+      "name": "verify-win-owned-nav-regression-058",
+      "sha": "954948d904fe6c1a24a3b49a2a506f68e6820f19"
+    },
+    {
+      "name": "verify-windows-combined-installed-launcher-058",
+      "sha": "93eb93d1d166c1bcd389c039d0257b78b7e48423"
+    },
+    {
+      "name": "verify-windows-combined-launcher-diag-058",
+      "sha": "1d8177f5402212a5b25fd5ae03fffcf3ae131773"
+    },
+    {
+      "name": "verify-windows-desktop-background-native-increment",
+      "sha": "e6f0b25169fe270dd1d2f0d510de3ae1dcc56251"
+    },
+    {
+      "name": "verify-windows-expense-next",
+      "sha": "1ed3b6ce86278f4276b2c7e5f43a1fd1b23f8c6c"
+    },
+    {
+      "name": "verify-windows-installed-integrity-058",
+      "sha": "8635f98437a70da20b8c29ac3ad369884068a9d8"
+    },
+    {
+      "name": "verify-windows-integrity-repair",
+      "sha": "94cf3696e799189c84ba2f3a4f332a0b22f8a28e"
+    },
+    {
+      "name": "verify-windows-integrity-retained-058",
+      "sha": "a2df396aae77ae9bf182675a315ef594b3578aac"
+    },
+    {
+      "name": "verify-windows-launcher-integrity-058",
+      "sha": "3cbc11ba67dc703091aa7b76c15c71151b931486"
+    },
+    {
+      "name": "verify-windows-standard-account-readiness",
+      "sha": "41752007fdc9b9c5a48bd5a0d0e2598c39547d4f"
+    },
+    {
+      "name": "windows-058-app-verify",
+      "sha": "a34e65cf8c268e217fe834328faca776ef760767"
+    },
+    {
+      "name": "windows-058-companion-response-probe",
+      "sha": "dae338abd4e0d78f7d01906491bf2f3a2fb28125"
+    },
+    {
+      "name": "windows-058-composer-probe",
+      "sha": "c398baa189862e57f7be96f9f1b6d57f1fe7b7c4"
+    },
+    {
+      "name": "windows-058-core-start-probe",
+      "sha": "6f755512b62881d38276cfed254f5bc45ad32f28"
+    },
+    {
+      "name": "windows-058-final-verify",
+      "sha": "b436a07d08e73db680137f530ec70a33b373ebc9"
+    },
+    {
+      "name": "windows-058-ghost-paint-probe",
+      "sha": "97300d9fefba8dbe83641ff7505fb2afd5771880"
+    },
+    {
+      "name": "windows-058-gui-supervisor-probe",
+      "sha": "937ed0c90c231cd72dcc3076b75a98814e6666e7"
+    },
+    {
+      "name": "windows-058-host-capability",
+      "sha": "c969634bcb506115b28656ef541c684501632d1a"
+    },
+    {
+      "name": "windows-058-installed-connection-probe",
+      "sha": "c754826eefaff40baafa722eb29edaab6afbf186"
+    },
+    {
+      "name": "windows-058-package-fresh",
+      "sha": "917f2e4978dbeba6f0a0e6024bd09f4cb4a2f78d"
+    },
+    {
+      "name": "windows-058-platform-ui-probe",
+      "sha": "1782a156d389d660ad743f589b8c3c61d63ed9ca"
+    },
+    {
+      "name": "windows-058-portable-verify",
+      "sha": "02884a8caf505f7a42d80c6587878978b87c1e38"
+    },
+    {
+      "name": "windows-058-resource-path-probe",
+      "sha": "7863d4c1d7467b7eb14ccb3cc2e6ac6d01029959"
+    },
+    {
+      "name": "windows-058-resource-regression",
+      "sha": "60cf577935a9f107189ba587d3b4532002404df2"
+    },
+    {
+      "name": "windows-058-runtime-pins",
+      "sha": "7f2e871391110d673f42b985e359b7bd776cfe93"
+    },
+    {
+      "name": "windows-058-stop-verify",
+      "sha": "c3ec08181b1a21c6545613e5b40204ad20aad97f"
+    },
+    {
+      "name": "windows-058-uia-driver-probe",
+      "sha": "057de4d3bd655f66b223829ddbe3b1484da88c3c"
+    },
+    {
+      "name": "windows-desktop-background-dev-candidate",
+      "sha": "0f616667cba066077f6dabae26eebe9ba5bc7cc4"
+    }
+  ],
+  "dev_tags": [
+    {
+      "name": "desktop-v0.5.8-fresh-consent",
+      "sha": "a2dcdbbd2774f3554827726cd74b85bc0cad952e"
+    },
+    {
+      "name": "desktop-v0.5.8-windows-desktop-background-dev-51921636013",
+      "sha": "e2ed27588cd0981525757235042c759804b3528c"
+    },
+    {
+      "name": "desktop-v0.5.8-windows-desktop-background-dev-51925579237",
+      "sha": "0f616667cba066077f6dabae26eebe9ba5bc7cc4"
+    }
+  ]
+}
